@@ -17,7 +17,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | `makemigrations` / schema diffing | Planned | deliberately deferred (roadmap M3) |
 | Schema-vs-metadata check (`check_schema`) | Partial | opt-in per model; cannot see CHECK constraints or triggers |
 | SQLite | Done | WAL for file databases |
-| PostgreSQL | Done | ADR-0011. Whole suite runs on PostgreSQL 17 (ORM, 45 integration tests, smoke, browser) and in CI. Other versions untested |
+| PostgreSQL | Done | ADR-0011. The whole suite runs on PostgreSQL 17 (ORM, integration, smoke, browser) and in CI. Other versions untested |
 | MySQL / MariaDB | Planned | not started |
 
 ## Admin API
@@ -87,6 +87,6 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Project commands (`migrate`, `runserver`, users, permissions) | Done | `blog/tests/cli.rs` |
 | Global tool forwards project commands | Done | runs `cargo run -- <cmd>` in the current directory |
 | Published crates (crates.io) | Planned | roadmap M4 |
-| CI workflow | Partial | defined and every step passes locally; never executed on GitHub yet |
+| CI workflow | Done | SQLite and PostgreSQL legs (Redis service for both), release smoke on both databases, browser tests, docs site; green on GitHub. Fails if a service-backed test is skipped |
 | Benchmark harness | Partial | runs; no published results; an anomaly is open (known-issues.md) |
 | Release process, MSRV policy | Planned | roadmap M4 |

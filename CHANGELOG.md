@@ -57,6 +57,14 @@ Nothing has been released. Everything below is on `main`.
   built-in session purge and opt-in audit-log retention (`--audit-retention-days`).
 * **OpenAPI 3.0.3 + Swagger UI**: generated from model metadata, per user; `/admin/api/openapi.json` and `/admin/api/docs/`.
 * Production-setup guide, ADR-0011 to ADR-0014.
+* CI on GitHub: SQLite and PostgreSQL legs with Redis, release smoke on both, browser tests on both; it fails if any service-backed
+  test was skipped.
+
+### Fixed
+
+* Audit pruning deleted entries and wrote its `audit_pruned` note as two steps; they are now one transaction (found by the first
+  PostgreSQL CI run).
+* Removed unused Vite scaffold files from the admin frontend.
 
 ### Changed
 

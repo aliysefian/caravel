@@ -22,6 +22,9 @@ published posts in the audit log), run by `blog worker` and covered by `tests/jo
 Public (unauthenticated) endpoint, used by the benchmarks: `GET /api/posts` → newest 25 published posts as
 `[{"id","title","content","published"}]`.
 
+The admin's API description and Swagger UI are at `/admin/api/openapi.json` and `/admin/api/docs/` (after signing in); routes the blog adds itself,
+such as `/api/posts`, are not part of that description.
+
 Admin API example:
 
 ```bash

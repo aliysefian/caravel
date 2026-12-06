@@ -141,6 +141,10 @@ Every sign-in (and failed sign-in), create, edit and delete is recorded with who
 each field's old and new value. The `grant` and `revoke` commands appear too, recorded as the actor `cli`. Passwords and
 session tokens are never written to it.
 
+The log grows until you tell Caravel to trim it. Running `caravel worker --audit-retention-days 365` (see
+[Production setup](/caravel/guides/production/)) deletes entries older than a year, and records in the log itself how many it removed.
+Nothing is ever deleted unless you opt in.
+
 <Why title="What the audit log is, and is not">
 The entry is written after the change succeeds, in a separate step, and anyone who can write to the database file can edit
 it. So it is a reliable trail for honest mistakes and routine accountability, **not** tamper-proof evidence. Making the entry

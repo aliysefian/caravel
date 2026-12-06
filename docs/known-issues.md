@@ -37,8 +37,5 @@
 
 ## Repository housekeeping
 
-* Vite scaffold leftovers are unused and could not be removed by the automated session (a safety check blocked the
-  `rm`): `crates/caravel-admin/frontend/README.md`, `frontend/public/icons.svg`, `frontend/src/assets/`.
 * Two `ignore`d doctest snippets (illustrative code in `AdminSite` and `migrations()` docs).
-* The GitHub Actions workflow was never run in GitHub; each step was run locally instead.
 * `/tmp` temp directories from earlier E2E runs (before the cleanup fix) may linger on the dev machine.

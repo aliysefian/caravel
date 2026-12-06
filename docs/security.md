@@ -49,7 +49,8 @@ implemented and covered by the tests named; the limitations are real.
    no time-limited grants. Permissions are managed from the CLI only (no UI), and there is no password change/reset or MFA.
    A user with `change` but not `view` can still modify records they cannot list. Superuser is all-or-nothing.
    **Audit log:** best-effort and *not* tamper-proof — written after the change commits (a failed insert is logged, not
-   fatal), anyone with database write access can alter it, there is no retention policy, and denied attempts are not logged.
+   fatal), anyone with database write access can alter it, denied attempts are not logged, and retention is opt-in (`worker
+   --audit-retention-days N` prunes old entries; deletion and its `audit_pruned` note are one transaction).
 4. **Password policy is length-only** (no breach checks, no complexity rules). Argon2 parameters are the library
    defaults, not tuned for the deployment hardware.
 5. **Sessions:** no concurrent-session limits, no "log out everywhere"; expired rows are purged opportunistically at

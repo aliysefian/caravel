@@ -35,5 +35,5 @@ transaction. Pruning is opt-in; nothing deletes audit entries by default.
 * **Not transactional with the change.** The entry is written after the change commits; if that insert fails the error is
   logged and the change stands. A crash in between loses the entry.
 * **Not tamper-proof:** anyone with database write access can edit or delete rows; there is no hash chain or external sink.
-* No retention/rotation, no log of denied (403/404) attempts, no per-record history view.
+* Retention is opt-in (see above); there is no rotation or export, no log of denied (403/404) attempts, and no per-record history view.
 * A user holding `change` can read the record they edit only if they can also `view` it — by design, not prevented.

@@ -73,9 +73,12 @@ run accept `SMOKE_DATABASE_URL` / `SMOKE_REDIS_URL` / `E2E_DATABASE_URL` for the
 | smoke | `scripts/smoke.sh target/release/blog` | release binary with minimal PATH |
 | browser | `cd e2e && npx playwright test` | login, Post create/edit/delete, server validation display, search/filter/sort/pagination, XSS-as-text, mobile drawer, two-session edit/delete conflicts, view-only user, audit log page |
 
-### Last local run (aarch64 Linux, Rust 1.100.1, Node 26)
+### Last verified run (2026-12-06)
 
-All suites above passed locally on 2026-12-06: 80 Rust tests (4 ignored: illustrative doctests and the scaffold test,
-which was run separately and passed), 14 Playwright tests, the smoke test, `fmt --check` and `clippy -D warnings`
-clean, frontend lint and typecheck clean. The GitHub Actions workflow itself has **not** been executed (no remote
-yet); it runs the same commands.
+Locally (aarch64 Linux, Rust 1.100.1, Node 26, PostgreSQL 17, Redis 7): **110 Rust tests pass on SQLite and again on PostgreSQL**
+(6 ignored: illustrative doctests and the scaffold test, which was run separately and passed), nothing skipped; **16 Playwright
+tests pass on both databases**; the release-binary smoke test passes on SQLite and on PostgreSQL with a Redis-backed `worker`;
+`fmt --check`, `clippy -D warnings`, frontend lint/typecheck and the docs-site build with its link check are clean.
+
+On GitHub, the CI workflow (SQLite and PostgreSQL legs with service containers, release smoke tests, browser tests) and the
+Website workflow both pass for the latest commit.

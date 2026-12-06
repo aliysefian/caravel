@@ -33,7 +33,7 @@ pub struct Model {
 * **Redis**-shared login rate limits across instances, and **background jobs** ([apalis](https://docs.rs/apalis)) with a `worker` command, built-in session purge and opt-in audit-log retention
 * `check_schema::<M>()` test helper: model metadata vs. the real SQLite table
 * **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 17), explicit migrations (`migrate`), CLI: `new`, `migrate`, `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`, `worker`
-* CI definition, benchmark harness (no published results)
+* CI on GitHub (SQLite and PostgreSQL legs), benchmark harness (no published results)
 
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 

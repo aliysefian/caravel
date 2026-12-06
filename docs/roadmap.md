@@ -21,7 +21,7 @@ One model, one database, one admin, end to end. Details in [features.md](feature
 
 Goal: a team can run it on an internal network without reading the source first.
 
-* ⬜ Run CI on GitHub and fix what differs from local runs; add `cargo audit` and `npm audit`
+* ✅ CI runs on GitHub on both databases; ⬜ add `cargo audit` and `npm audit`
 * ⬜ Explain the benchmark anomaly (Rust targets slower than Django in a throwaway run); profile the sqlx/SQLite path;
   publish a first measured result set with its environment file
 * ⬜ User and permission management in the UI (list users, create, deactivate, grant/revoke) with audit entries
@@ -29,7 +29,7 @@ Goal: a team can run it on an internal network without reading the source first.
 * ⬜ Audit log: write in the same transaction as the change; CSV export (retention is done: `worker --audit-retention-days`)
 * ⬜ UI: deep links to records (`#/posts/42`), dirty-form warning, keyboard shortcuts, dark-mode toggle
 * ⬜ Pin an MSRV and test it in CI; test on x86_64 Linux and macOS
-* ⬜ Remove Vite scaffold leftovers; `LICENSE-*` and `SECURITY.md` in place (✅ added)
+* ✅ Vite scaffold leftovers removed; `LICENSE-*` and `SECURITY.md` in place
 
 ## M3 — Richer models ⬜
 

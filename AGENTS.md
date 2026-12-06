@@ -49,4 +49,3 @@ cargo build --release --locked -p blog && scripts/smoke.sh target/release/blog
 * Routes outside `AdminSite::router()` don't get base layers unless wrapped in `caravel_http::apply_base_layers`.
 * `scripts/smoke.sh` refuses to run if its port is occupied (a stale server once masked failures).
 * `qc.clear()` in the UI detaches the session observer; remove specific queries instead.
-* Vite scaffold leftovers (`frontend/public/icons.svg`, `frontend/src/assets/`, `frontend/README.md`) are unused.
