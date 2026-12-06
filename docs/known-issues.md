@@ -11,7 +11,8 @@
 * **ID model.** Only one auto-increment integer primary key; the API routes parse ids as `i64`.
 * **Feature coverage of fields:** no dates/decimals/enums/relations/uniqueness/custom validators.
 * **Distribution.** Not published; generated projects use path dependencies. `frontend/dist` is not committed, so a
-  crates.io package would need it included. MSRV unknown.
+  crates.io package would need it included. MSRV unknown. The bare crate name `caravel` is taken on crates.io; the
+  six `caravel-*` names were free on 2026-12-06.
 * **sea-orm / TanStack Table 9 are new major versions** with churn risk; ADR-0002 lists observed API differences.
 
 ## Behavioural limitations

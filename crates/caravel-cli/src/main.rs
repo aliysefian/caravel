@@ -43,6 +43,30 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Forwarded to the project: create a restricted account.
+    #[command(disable_help_flag = true)]
+    Createuser {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: grant a user actions on a model.
+    #[command(disable_help_flag = true)]
+    Grant {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: revoke granted actions.
+    #[command(disable_help_flag = true)]
+    Revoke {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: show a user's privileges.
+    #[command(disable_help_flag = true)]
+    Permissions {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -65,6 +89,10 @@ fn main() -> ExitCode {
         Cmd::Migrate { args } => forward("migrate", args),
         Cmd::Runserver { args } => forward("runserver", args),
         Cmd::Createsuperuser { args } => forward("createsuperuser", args),
+        Cmd::Createuser { args } => forward("createuser", args),
+        Cmd::Grant { args } => forward("grant", args),
+        Cmd::Revoke { args } => forward("revoke", args),
+        Cmd::Permissions { args } => forward("permissions", args),
     }
 }
 

@@ -61,4 +61,4 @@ implemented and covered by the tests named; the limitations are real.
 10. Not reviewed: behaviour under HTTP/2, slow-loris style attacks beyond the 30 s request timeout, and large-scale
     DoS.
 
-Report vulnerabilities privately to the maintainers *(contact process to be defined before any public release)*.
+Report vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).

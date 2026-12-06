@@ -1,0 +1,98 @@
+# Admin HTTP API
+
+Base path: `/admin/api`. All bodies are JSON; requests with a body must send `Content-Type: application/json`
+(anything else is **415**). Every response carries the security headers listed in ADR-0006.
+
+## Authentication and CSRF
+
+| Method & path | Body / headers | Response |
+|---|---|---|
+| `POST /login` | `{"username","password"}` | `200 {"user":{"username"},"csrf_token"}` + `Set-Cookie: caravel_admin_session=…; Path=/admin; HttpOnly; SameSite=Strict[; Secure]`. `401` on failure (same body for unknown user, inactive user and wrong password). `429` + `Retry-After` when rate-limited. `403` if `Origin` is present and not trusted. |
+| `POST /logout` | session cookie + `X-CSRF-Token` | `204`, clears the cookie, deletes the session server-side |
+| `GET /session` | session cookie | `200 {"user","csrf_token","permissions":{"is_superuser","models":{slug:[actions]}}}` |
+
+Every other endpoint requires the session cookie (**401** otherwise). Every non-GET request additionally requires
+`X-CSRF-Token: <csrf_token>` (**403** otherwise) and, if the browser sends `Origin`, it must match `Host` or be listed
+in `trusted_origins` (**403**).
+
+## Models
+
+| Method & path | Response |
+|---|---|
+| `GET /models` | `{"models":[ModelMeta…],"permissions":{…}}` — only models the caller may `view` |
+| `GET /models/{slug}` | `ModelMeta` |
+
+`ModelMeta`: `name, slug, verbose_name, verbose_name_plural, fields[]`.
+`FieldMeta`: `name, label, kind (integer|string|text|boolean), max_length, nullable, primary_key, auto, editable,
+blank, sortable, filterable, searchable`.
+
+## Records
+
+| Method & path | Permission | Headers | Response |
+|---|---|---|---|
+| `GET /models/{slug}/records` | view | — | `200 {"results":[…],"total","page","per_page"}` |
+| `POST /models/{slug}/records` | add | | `201` record + `ETag` |
+| `GET /models/{slug}/records/{id}` | view | | `200` record + `ETag` |
+| `PUT /models/{slug}/records/{id}` | change | `If-Match` **required** | `200` record + new `ETag`; full replacement, all required fields |
+| `PATCH /models/{slug}/records/{id}` | change | `If-Match` **required** | `200` record + new `ETag`; only supplied fields |
+| `DELETE /models/{slug}/records/{id}` | delete | `If-Match` **required** | `204` |
+
+### List query parameters
+
+| Parameter | Meaning | Rules |
+|---|---|---|
+| `page` | 1-based page | ≥ 1 |
+| `per_page` | page size | 1 … 100 (default 25) |
+| `sort` | `field` ascending or `-field` descending | field must be `sortable`; default `-<pk>`; ties broken by pk |
+| `q` | case-insensitive substring over all `searchable` fields | `%`, `_`, `\` are literal |
+| `filter.<field>` | equality | field must be `filterable`; value parsed to the field's type (`true/false/1/0` for booleans) |
+
+Any other parameter, or a field outside the allowlist, is **400**.
+
+### Permissions semantics
+
+* Unknown slug, or the caller holds neither `view` nor the requested action → **404** (existence not revealed).
+* Caller can `view` but lacks the requested action → **403**.
+* Superusers hold every action on every model.
+
+### Concurrency
+
+* Reads return `ETag: "<32 hex>"` — a hash of the record's current field values.
+* `PUT`/`PATCH`/`DELETE` must send `If-Match: "<etag>"`. Missing → **428**. `*`, lists, unquoted or non-hex → **400**.
+  Stale → **412** and nothing is written. The write itself is a single conditional SQL statement, so two clients
+  holding the same ETag cannot both succeed.
+
+## Audit log (superusers only)
+
+`GET /audit?page=&per_page=` → `{"results":[{id, at, username, event, model, record_id, detail}], total, page, per_page}`,
+newest first. Any other parameter is **400**; non-superusers get **403**.
+
+Events: `login`, `login_failed`, `logout`, `create` (`detail.after`), `update` (`detail.changes = {field: {from, to}}`),
+`delete` (`detail.before`), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`.
+Long string values are clipped to 1000 characters. Passwords and tokens are never recorded.
+
+## Errors
+
+```json
+{ "error": { "code": "validation_error", "message": "The submitted data is invalid.",
+             "fields": { "title": ["This field may not be blank."], "__all__": ["…"] } } }
+```
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `bad_request` | malformed JSON, bad query parameter, bad `If-Match` syntax |
+| 401 | `unauthorized` | no/invalid/expired session; failed login |
+| 403 | `forbidden` | CSRF or Origin failure; lacking permission on a viewable model; audit log as non-superuser |
+| 404 | `not_found` | unknown route, slug, id, or a model the caller cannot see |
+| 412 | `precondition_failed` | `If-Match` does not match the current record |
+| 413 | `payload_too_large` | body over 1 MiB |
+| 415 | `unsupported_media_type` | missing `Content-Type: application/json` |
+| 422 | `validation_error` | per-field problems in `fields` |
+| 428 | `precondition_required` | update/delete without `If-Match` |
+| 429 | `rate_limited` | login attempts exhausted; see `Retry-After` |
+| 500 | `internal_error` | generic; details are only in the server log |
+
+## Public example endpoint (blog only)
+
+`GET /api/posts` — newest 25 published posts, unauthenticated. Part of the example application and the benchmark,
+not of the admin.

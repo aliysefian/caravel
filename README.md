@@ -33,6 +33,8 @@ pub struct Model {
 * SQLite, explicit migrations (`migrate`), CLI: `new`, `migrate`, `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`
 * CI definition, benchmark harness (no published results)
 
+The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
+
 **Not implemented** (proposed only; see [docs/roadmap.md](docs/roadmap.md)): `makemigrations`/schema diffing,
 relations, other databases, user/permission management UI, password reset/MFA, plugin system, templates/forms
 outside the admin, publication to crates.io. Read [docs/security.md](docs/security.md) and
@@ -98,7 +100,20 @@ All database tests use real SQLite files (`tempfile`), not mocks. Details and th
 
 ## Documentation
 
-[Architecture](docs/architecture.md) · [ADRs](docs/adr/README.md) · [Development](docs/development.md) ·
-[Model attributes](docs/models.md) · [Blog example](docs/blog-example.md) · [Security](docs/security.md) ·
-[Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) · [Benchmarks](bench/README.md) ·
-[Contributor/agent guide](AGENTS.md)
+Start at [docs/README.md](docs/README.md). Most-wanted pages:
+
+| | |
+|---|---|
+| [Feature matrix](docs/features.md) | what is done, partial, planned — with the test behind each item |
+| [Requirements](docs/requirements.md) · [Configuration](docs/configuration.md) · [Deployment](docs/deployment.md) | running it |
+| [API](docs/api.md) · [CLI](docs/cli.md) · [Models](docs/models.md) | references |
+| [Architecture](docs/architecture.md) · [ADRs](docs/adr/README.md) | how and why |
+| [Security](docs/security.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | the honest parts |
+| [Blog example](docs/blog-example.md) · [Benchmarks](bench/README.md) | examples and measurement |
+| [CONTRIBUTING](CONTRIBUTING.md) · [SECURITY](SECURITY.md) · [CHANGELOG](CHANGELOG.md) · [AGENTS](AGENTS.md) | project |
+
+## License
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. "Django" is a registered
+trademark of the Django Software Foundation; Caravel is an independent project inspired by its design and is not
+affiliated with or endorsed by the DSF.

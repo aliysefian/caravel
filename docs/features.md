@@ -1,0 +1,88 @@
+# Feature matrix
+
+Status values: **Done** (implemented and covered by the listed tests), **Partial** (works with the stated gap),
+**Planned** (not started; see [roadmap.md](roadmap.md)). Nothing marked Done is mocked.
+
+## Models and data
+
+| Feature | Status | Notes / evidence |
+|---|---|---|
+| `#[derive(AdminModel)]` on a SeaORM entity | Done | ADR-0003; `orm/tests/crud.rs`, `orm/tests/ui/` |
+| Field types `i32`, `i64`, `String`, `bool`, `Option<_>` | Done | compile error for anything else |
+| Dates, decimals, enums, UUIDs, JSON | Planned | roadmap M3 |
+| Relations / foreign keys in the admin | Planned | roadmap M3 |
+| `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
+| Uniqueness and custom validators | Planned | roadmap M3 |
+| Explicit migrations (`migrate`, `--status`) | Done | ADR-0005; `blog/tests/migrations.rs` |
+| `makemigrations` / schema diffing | Planned | deliberately deferred (roadmap M3) |
+| Schema-vs-metadata check (`check_schema`) | Partial | opt-in per model; cannot see CHECK constraints or triggers |
+| SQLite | Done | WAL for file databases |
+| PostgreSQL / MySQL | Planned | roadmap M4 |
+
+## Admin API
+
+| Feature | Status | Notes / evidence |
+|---|---|---|
+| Model discovery and metadata | Done | filtered by permissions; `blog/tests/api.rs`, `permissions.rs` |
+| List: pagination (≤ 100/page) | Done | `pagination_sorting_filtering_search` |
+| Allowlisted sort, equality filters, substring search | Done | LIKE wildcards escaped; `sql_injection_regression` |
+| Create / retrieve / replace / patch / delete | Done | `full_crud_lifecycle` |
+| Structured 422 validation errors | Done | `invalid_input_is_rejected_with_structured_errors` |
+| Mass-assignment and unknown-field rejection | Done | same |
+| Optimistic concurrency (ETag / If-Match, atomic) | Done | ADR-0009; `blog/tests/concurrency.rs` |
+| Safe error bodies (no SQL / internals) | Done | `errors_do_not_leak_internals` |
+| Bulk actions, export (CSV/JSON) | Planned | roadmap M3 |
+| Full-text search, range filters | Planned | roadmap M3 |
+| Read caching (`If-None-Match` / 304) | Planned | — |
+
+## Admin UI
+
+| Feature | Status | Notes / evidence |
+|---|---|---|
+| Login, logout, session restore on reload | Done | e2e `auth.spec.ts` |
+| Model navigation (sidebar; drawer on mobile) | Done | e2e `responsive.spec.ts` |
+| Searchable, sortable, paginated tables | Done | e2e `posts.spec.ts` |
+| Dynamic create/edit forms from metadata | Done | one `RecordDialog` for every model |
+| Server validation shown per field (`aria-invalid`, `aria-describedby`) | Done | e2e |
+| Delete confirmation | Done | e2e |
+| Loading / empty / error states | Done | e2e, Skeleton + Alert components |
+| Conflict banner with "Load latest version" | Done | e2e `x-conflicts.spec.ts` (two real sessions) |
+| Permission-aware controls | Done | cosmetic; the server decides. e2e `x-permissions.spec.ts` |
+| Audit log page (superusers) | Done | e2e |
+| Deep links to a record, dirty-form warning | Planned | roadmap M2 |
+| User / permission management screens | Planned | roadmap M2 |
+| Dark mode | Partial | CSS variables defined; no toggle |
+| Internationalisation | Planned | — |
+| Embedded in the binary, no Node at runtime | Done | ADR-0007; `admin/tests/assets.rs`, `scripts/smoke.sh` |
+
+## Security
+
+| Feature | Status | Notes / evidence |
+|---|---|---|
+| Argon2id password hashing | Done | library default parameters |
+| Hashed server-side sessions, idle + absolute expiry | Done | `sessions_expire_server_side` |
+| HttpOnly / SameSite=Strict cookies, `Secure` behind TLS | Done | `login_logout_and_session_cookie_attributes` |
+| CSRF token + Origin check; JSON-only content type | Done | `csrf_is_required_for_every_state_changing_request` |
+| Login rate limiting (per user, per IP) | Partial | in-memory, per process; ADR-0006 |
+| No default credentials | Done | `account_creation_rules` |
+| Per-model permissions, superusers | Done | ADR-0010; `blog/tests/permissions.rs` |
+| Audit log | Partial | best-effort, not tamper-proof; ADR-0010 |
+| Security headers (CSP, nosniff, frame-ancestors none…) | Done | `security_headers_on_every_response` |
+| Body size limit, request timeout | Done | `oversized_bodies_are_refused` |
+| Localhost-only default, `--behind-tls-proxy` gate | Done | `cli.rs`, smoke test |
+| TLS in-process | Planned (maybe never) | a reverse proxy is the intended design |
+| Password change / reset, MFA | Planned | roadmap M2 |
+| Groups / roles, row- or field-level permissions | Planned | roadmap M3 |
+| `cargo audit` / `npm audit` in CI | Planned | roadmap M2 |
+
+## Tooling
+
+| Feature | Status | Notes / evidence |
+|---|---|---|
+| `caravel new` scaffold | Done | path dependencies; `scaffold_e2e` compiles and migrates the result |
+| Project commands (`migrate`, `runserver`, users, permissions) | Done | `blog/tests/cli.rs` |
+| Global tool forwards project commands | Done | runs `cargo run -- <cmd>` in the current directory |
+| Published crates (crates.io) | Planned | roadmap M4 |
+| CI workflow | Partial | defined and every step passes locally; never executed on GitHub yet |
+| Benchmark harness | Partial | runs; no published results; an anomaly is open (known-issues.md) |
+| Release process, MSRV policy | Planned | roadmap M4 |

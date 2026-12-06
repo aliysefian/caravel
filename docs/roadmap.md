@@ -1,29 +1,65 @@
-# Implementation roadmap
+# Roadmap
 
-Only the **vertical slice** is implemented. Everything below is *proposed* and needs approval before work starts
-(the brief forbids expanding scope unprompted).
+Milestones, not dates. Everything after **M1** is *proposed*: the project keeps a narrow scope, and work beyond
+the current milestone needs agreement first (open an issue). Status: ✅ done · 🔧 in progress · ⬜ planned.
 
-## Done since the first slice
-Metadata↔schema consistency check (`check_schema`), per-model permissions, audit log, optimistic concurrency
-(ADR-0009, ADR-0010).
+## M1 — Vertical slice ✅ (on `main`)
 
-## Next (hardening)
+One model, one database, one admin, end to end. Details in [features.md](features.md) and the
+[CHANGELOG](../CHANGELOG.md).
 
-1. Profile the Rust/SQLite request path (see known issues) and run `bench/run.sh` properly on quiet hardware; publish
-   raw results with the environment file.
-2. `cargo audit`/`npm audit` in CI; run the workflow on GitHub and fix what differs.
-3. User and permission management in the UI, password change/reset, MFA; make audit writes transactional with the change;
-   audit retention and export.
-4. Dirty-form guard and deep links to records in the UI; an optional field-level merge helper after conflicts.
-5. Remove Vite scaffold leftovers; decide packaging (embed `dist` in published crates).
+* ✅ `AdminModel` derive composed with SeaORM; typed CRUD adapter; explicit registry
+* ✅ Admin JSON API with validation, allowlists, structured errors
+* ✅ Embedded metadata-driven React UI
+* ✅ Auth (Argon2id, sessions, CSRF, rate limits), per-model permissions, audit log
+* ✅ Optimistic concurrency (ETag / If-Match, atomic)
+* ✅ Explicit migrations, `check_schema`
+* ✅ CLI (`new`, `migrate`, `runserver`, user and permission commands)
+* ✅ Test pyramid incl. real-SQLite integration and browser tests; CI definition; benchmark harness
 
-## Then
+## M2 — Trustworthy enough for a small team 🔧
 
-6. More field types (dates, decimals, enums, foreign keys with selects), unique/custom validators.
-7. `makemigrations` and schema diffing (explicitly deferred; must stay non-destructive and reviewable).
-8. PostgreSQL support, shared session/rate-limit stores for multi-instance deployments.
-9. Publish to crates.io, define MSRV, security contact and release process.
+Goal: a team can run it on an internal network without reading the source first.
+
+* ⬜ Run CI on GitHub and fix what differs from local runs; add `cargo audit` and `npm audit`
+* ⬜ Explain the benchmark anomaly (Rust targets slower than Django in a throwaway run); profile the sqlx/SQLite path;
+  publish a first measured result set with its environment file
+* ⬜ User and permission management in the UI (list users, create, deactivate, grant/revoke) with audit entries
+* ⬜ Password change (self-service) and admin-initiated reset; optional TOTP second factor
+* ⬜ Audit log: write in the same transaction as the change; retention/rotation command; CSV export
+* ⬜ UI: deep links to records (`#/posts/42`), dirty-form warning, keyboard shortcuts, dark-mode toggle
+* ⬜ Pin an MSRV and test it in CI; test on x86_64 Linux and macOS
+* ⬜ Remove Vite scaffold leftovers; `LICENSE-*` and `SECURITY.md` in place (✅ added)
+
+## M3 — Richer models ⬜
+
+Goal: most "CRUD over a few tables" applications need no custom code.
+
+* ⬜ Field types: dates/times (chrono), decimals, enums (select), UUID primary keys, JSON
+* ⬜ Foreign keys: `#[admin(fk)]`, select/autocomplete widgets, related-record display
+* ⬜ Validators: unique (DB-backed), ranges, regex, custom `fn` hooks; model-level `clean()`
+* ⬜ List features: range and multi-value filters, full-text search (SQLite FTS5), column chooser, CSV/JSON export,
+  bulk delete/update with confirmation (permission-checked, audited)
+* ⬜ Read caching: `If-None-Match` → 304
+* ⬜ `makemigrations`: generate a migration *file* from the difference between models and the current schema for the
+  developer to review and commit. Never applied automatically; never destructive without an explicit flag in the file
+* ⬜ Groups/roles; row-level permission hook
+
+## M4 — Beyond one box ⬜
+
+* ⬜ PostgreSQL (SeaORM already supports it; migrations, `check_schema` and tests need generalising)
+* ⬜ Shared session store and rate limiter (database-backed first, then optional Redis) for multi-instance deployments
+* ⬜ Publish crates to crates.io (`caravel-core`, `-http`, `-orm`, `-macros`, `-admin`, `-cli` are free as of
+  2026-12-06); embed `frontend/dist` in the published `caravel-admin` package; `cargo install caravel-cli`
+* ⬜ Release process: tagged versions, changelog discipline, signed artifacts, security advisories
+* ⬜ Benchmarks of the authenticated admin API against an equivalent Django admin setup
 
 ## Later / maybe
 
-Application-level forms and templates, background tasks, plugin points — only if the slice proves the model.
+Application-level forms and templates outside the admin, background jobs, WebSocket live updates, plugin points,
+OpenAPI document generation, i18n. Only if the earlier milestones prove the model is worth it.
+
+## Explicitly not planned
+
+Python bindings or Django compatibility; a custom HTTP server, async runtime or database driver; automatic
+destructive migrations; default credentials; running without authentication.

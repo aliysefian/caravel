@@ -1,0 +1,60 @@
+# Contributing
+
+Thanks for considering a contribution. This page is the short version; [AGENTS.md](AGENTS.md) has the full set of
+rules that both humans and AI agents working on the repository must follow.
+
+## Before you start
+
+* Open an issue first for anything beyond a small fix. The project deliberately keeps a narrow scope
+  (see [docs/roadmap.md](docs/roadmap.md)); features outside it need agreement before code.
+* Security problems go through [SECURITY.md](SECURITY.md), not issues.
+
+## Setup
+
+See [docs/development.md](docs/development.md). In short: Rust stable, Node ≥ 22 (build time only), then
+
+```bash
+(cd crates/caravel-admin/frontend && npm ci && npm run build)
+cargo build --workspace
+```
+
+## Checks that must pass
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test -p caravel-cli --locked --test scaffold_e2e -- --ignored
+(cd crates/caravel-admin/frontend && npm run lint && npx tsc -b)
+cargo build --release --locked -p blog && scripts/smoke.sh target/release/blog
+(cd e2e && npm ci && npx playwright install chromium && npx playwright test)
+```
+
+CI runs the same commands ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+## Rules of the house
+
+* **Never trust the client.** Validation, permission checks, allowlists and preconditions live on the server.
+  New client-controlled input needs a hostile test case.
+* **Every admin endpoint** goes through the `Authed` extractor and the `model()` permission guard; every write requires
+  `If-Match` and writes an audit entry. Test the 401 / 403 / 404 matrix.
+* **Migrations are explicit files** with stable names. Never rename or edit a migration that could already be applied
+  somewhere.
+* **Macro changes** need a trybuild case (`crates/caravel-orm/tests/ui/`). Read the `.stderr` snapshot before accepting it.
+* **Don't claim what isn't tested.** Add limitations to `docs/known-issues.md`. Never commit benchmark numbers that
+  were not produced by `bench/run.sh`, with their `environment.txt`.
+* **Significant decisions get an ADR** in `docs/adr/` (copy the structure of an existing one).
+* **No new framework crate** without an ADR and prior agreement (the limit is six).
+* Frontend components under `src/components/ui/` come from shadcn; check their imports (see ADR-0002). Everything else in
+  the UI must stay model-agnostic.
+
+## Commits and pull requests
+
+* Small, focused commits with a message that explains *why*.
+* Fill in the pull request template; link the issue; list the checks you ran.
+* Update docs in the same PR as the behaviour they describe.
+
+## License
+
+By contributing you agree that your contributions are licensed under the project's dual
+[MIT](LICENSE-MIT) / [Apache-2.0](LICENSE-APACHE) license.

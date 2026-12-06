@@ -1,0 +1,41 @@
+# Requirements
+
+## To run a built binary
+
+* Linux (tested: aarch64, kernel 6.17; x86_64 is expected to work but is not yet verified). macOS/Windows: untested.
+* Nothing else. SQLite is linked in; the admin UI is embedded. **No Node.js, no Python.**
+* Write access to the directory holding the SQLite file (WAL creates `-wal` and `-shm` files next to it).
+* For anything but local use: a TLS-terminating reverse proxy (see [deployment.md](deployment.md)).
+
+## To build
+
+| Tool | Version | Why |
+|---|---|---|
+| Rust (rustup, stable) | tested on 1.100.1; edition 2024 needs ≥ 1.85; MSRV not yet pinned | everything |
+| Node.js + npm | ≥ 22 (`.nvmrc` says 26) | compiling the admin UI; **build time only** |
+| C compiler | gcc or clang | `sqlx-sqlite` builds the bundled SQLite |
+
+Build order matters: the UI first (`npm ci && npm run build` in `crates/caravel-admin/frontend`), then
+`cargo build --release`. A release build **fails** if `frontend/dist/index.html` is missing, on purpose.
+
+## To develop and run the test suites
+
+Everything above, plus:
+
+* `sqlite3` CLI — benchmark seeding only
+* `curl` — `scripts/smoke.sh`
+* Playwright's Chromium — `npx playwright install chromium` inside `e2e/`
+* Disk: a clean debug + release build of the workspace is several GB in `target/`.
+
+## To run the benchmarks
+
+* `oha` (`cargo install oha --locked`), `taskset` (util-linux), Python 3 with `venv` (Django target), ≥ 6 CPU cores
+  to pin server and load generator on disjoint sets.
+
+## Operational requirements
+
+* **Administrator bootstrap:** `createsuperuser` must be run once; there are no default credentials.
+* **Backups:** the SQLite file plus its `-wal` file, or use `sqlite3 db ".backup"` while the server runs.
+* **Secrets:** none to manage. Session tokens are random per login and stored hashed; there is no signing key.
+* **Clock:** session expiry uses the server's wall clock.
+* **Time zone:** audit timestamps are Unix seconds (UTC); the UI shows them in the browser's local time.
