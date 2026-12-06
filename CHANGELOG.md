@@ -65,6 +65,8 @@ Nothing has been released. Everything below is on `main`.
 * Audit pruning deleted entries and wrote its `audit_pruned` note as two steps; they are now one transaction (found by the first
   PostgreSQL CI run).
 * Removed unused Vite scaffold files from the admin frontend.
+* The hand-written landing page is the site's home page again (the Starlight migration had replaced it with a plain splash);
+  the Starlight tutorial and docs sit beneath it.
 
 ### Changed
 
