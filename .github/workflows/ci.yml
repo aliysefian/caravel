@@ -85,6 +85,13 @@ jobs:
       - name: Unit, macro (compile-pass / compile-fail), integration and embedded-asset tests
         shell: bash
         run: cargo test --workspace --locked -- --nocapture 2>&1 | tee test.log
+      - name: Summarise failing tests as an annotation (job logs need a login to read)
+        if: failure()
+        shell: bash
+        run: |
+          msg=$(grep -E "^test .* FAILED|panicked at|^---- |left:|right:|error(\[|:)" -A3 test.log | head -80 \
+                | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Failing tests::${msg:-no failure lines found in test.log}"
       - name: Fail if any service-backed test was skipped
         run: |
           if grep -q "SKIPPED" test.log; then
