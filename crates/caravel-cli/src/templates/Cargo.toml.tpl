@@ -1,0 +1,14 @@
+[package]
+name = "{{name}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+caravel-admin = { path = "{{framework_path}}/crates/caravel-admin" }
+caravel-cli = { path = "{{framework_path}}/crates/caravel-cli" }
+caravel-orm = { path = "{{framework_path}}/crates/caravel-orm" }
+async-trait = "0.1"
+sea-orm = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros"] }
+sea-orm-migration = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

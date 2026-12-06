@@ -1,0 +1,5 @@
+error: unsupported field type; AdminModel supports i32, i64, String, bool and Option<_> of those
+ --> tests/ui/fail_unsupported_type.rs:8:15
+  |
+8 |     pub when: f64,
+  |               ^^^

@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+exclude = ["bench/axum-baseline"]
+members = [
+    "crates/caravel-core",
+    "crates/caravel-http",
+    "crates/caravel-orm",
+    "crates/caravel-macros",
+    "crates/caravel-admin",
+    "crates/caravel-cli",
+    "examples/blog",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+caravel-core = { path = "crates/caravel-core" }
+caravel-http = { path = "crates/caravel-http" }
+caravel-orm = { path = "crates/caravel-orm" }
+caravel-macros = { path = "crates/caravel-macros" }
+caravel-admin = { path = "crates/caravel-admin" }
+caravel-cli = { path = "crates/caravel-cli" }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing", "matched-path"] }
+tower = "0.5"
+tower-http = { version = "0.7", features = ["trace", "set-header", "limit", "timeout"] }
+sea-orm = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros", "with-json"] }
+sea-orm-migration = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive", "env"] }
+quote = "1"
+proc-macro2 = "1"
+async-trait = "0.1"
+rust-embed = "8"
+trybuild = "1"

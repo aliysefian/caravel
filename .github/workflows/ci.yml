@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  frontend:
+    name: Frontend (lint, typecheck, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates/caravel-admin/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: crates/caravel-admin/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - name: Typecheck
+        run: npx tsc -b
+      - name: Production build
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: admin-ui-dist
+          path: crates/caravel-admin/frontend/dist
+          if-no-files-found: error
+
+  rust:
+    name: Rust (fmt, clippy, tests)
+    needs: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: admin-ui-dist
+          path: crates/caravel-admin/frontend/dist
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Unit, macro (compile-pass / compile-fail), integration and embedded-asset tests
+        run: cargo test --workspace --locked
+      - name: Scaffold test (generates, compiles and migrates a new project)
+        run: cargo test -p caravel-cli --locked --test scaffold_e2e -- --ignored
+
+  release:
+    name: Release build + embedded binary smoke test
+    needs: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: admin-ui-dist
+          path: crates/caravel-admin/frontend/dist
+      - run: cargo build --release --locked -p blog -p caravel-cli
+      - name: Smoke test (runs with a minimal PATH; no Node.js involved)
+        run: scripts/smoke.sh target/release/blog
+      - name: Verify the release build refuses to embed a missing UI
+        run: |
+          mv crates/caravel-admin/frontend/dist /tmp/dist-away
+          if cargo build --release --locked -p caravel-admin 2>build.log; then
+            echo "release build succeeded without admin UI assets" >&2; exit 1
+          fi
+          grep -q "frontend/dist/index.html is missing" build.log
+          mv /tmp/dist-away crates/caravel-admin/frontend/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blog-release
+          path: target/release/blog
+          if-no-files-found: error
+
+  e2e:
+    name: Browser end-to-end (Playwright)
+    needs: release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: blog-release
+          path: ${{ runner.temp }}/bin
+      - run: chmod +x "$RUNNER_TEMP/bin/blog"
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+        env:
+          BLOG_BIN: ${{ runner.temp }}/bin/blog
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results

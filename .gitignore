@@ -1,0 +1,13 @@
+target/
+node_modules/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3*
+.env
+crates/caravel-admin/frontend/dist/
+bench/django/.venv/
+bench/axum-baseline/target/
+__pycache__/
+e2e/test-results/
+e2e/playwright-report/

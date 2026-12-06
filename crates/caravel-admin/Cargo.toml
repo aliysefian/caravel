@@ -1,0 +1,31 @@
+[package]
+name = "caravel-admin"
+description = "Metadata-driven admin: explicit registry, JSON API, auth, embedded UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+# `frontend/dist` is generated (npm run build) and must be present when packaging.
+
+[dependencies]
+caravel-core = { workspace = true }
+caravel-http = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+sea-orm = { workspace = true }
+sea-orm-migration = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+rust-embed = { workspace = true, features = ["debug-embed", "mime-guess"] }
+argon2 = "0.6"
+sha2 = "0.11"
+
+[dev-dependencies]
+caravel-orm = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+http-body-util = "0.1"
+tokio = { workspace = true }

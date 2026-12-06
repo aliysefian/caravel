@@ -1,0 +1,189 @@
+use sea_orm_migration::prelude::*;
+
+/// Migrations for the admin's own tables. Include them in the application's
+/// `MigratorTrait::migrations()` so that one `migrate` command applies
+/// everything:
+///
+/// ```ignore
+/// fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+///     let mut m = caravel_admin::migrations();
+///     m.push(Box::new(m20240101_create_post::Migration));
+///     m
+/// }
+/// ```
+pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+    vec![Box::new(CreateAdminAuth), Box::new(PermissionsAndAudit)]
+}
+
+struct CreateAdminAuth;
+
+// Explicit, stable name: it is recorded in users' databases, so it must never
+// derive from a file or type name that could be refactored.
+impl MigrationName for CreateAdminAuth {
+    fn name(&self) -> &str {
+        "m20260101_000000_caravel_admin_auth"
+    }
+}
+
+#[derive(DeriveIden)]
+enum AdminUsers {
+    Table,
+    Id,
+    Username,
+    PasswordHash,
+    IsActive,
+    CreatedAt,
+}
+
+#[derive(DeriveIden)]
+enum AdminSessions {
+    Table,
+    Id,
+    TokenHash,
+    UserId,
+    CsrfToken,
+    CreatedAt,
+    LastSeenAt,
+    ExpiresAt,
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for CreateAdminAuth {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table(AdminUsers::Table)
+                .col(ColumnDef::new(AdminUsers::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(AdminUsers::Username).string_len(150).not_null().unique_key())
+                .col(ColumnDef::new(AdminUsers::PasswordHash).text().not_null())
+                .col(ColumnDef::new(AdminUsers::IsActive).boolean().not_null().default(true))
+                .col(ColumnDef::new(AdminUsers::CreatedAt).big_integer().not_null())
+                .to_owned(),
+        )
+        .await?;
+        m.create_table(
+            Table::create()
+                .table(AdminSessions::Table)
+                .col(ColumnDef::new(AdminSessions::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(AdminSessions::TokenHash).string_len(64).not_null().unique_key())
+                .col(ColumnDef::new(AdminSessions::UserId).integer().not_null())
+                .col(ColumnDef::new(AdminSessions::CsrfToken).string_len(64).not_null())
+                .col(ColumnDef::new(AdminSessions::CreatedAt).big_integer().not_null())
+                .col(ColumnDef::new(AdminSessions::LastSeenAt).big_integer().not_null())
+                .col(ColumnDef::new(AdminSessions::ExpiresAt).big_integer().not_null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AdminSessions::Table, AdminSessions::UserId)
+                        .to(AdminUsers::Table, AdminUsers::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table(AdminSessions::Table).to_owned()).await?;
+        m.drop_table(Table::drop().table(AdminUsers::Table).to_owned()).await
+    }
+}
+
+// ---- 2: superuser flag, per-model permissions, audit log -------------------------------
+
+struct PermissionsAndAudit;
+
+impl MigrationName for PermissionsAndAudit {
+    fn name(&self) -> &str {
+        "m20260102_000000_caravel_admin_permissions_audit"
+    }
+}
+
+#[derive(DeriveIden)]
+enum AdminPermissions {
+    Table,
+    Id,
+    UserId,
+    ModelSlug,
+    Action,
+}
+
+#[derive(DeriveIden)]
+enum AdminAuditLog {
+    Table,
+    Id,
+    At,
+    UserId,
+    Username,
+    Event,
+    ModelSlug,
+    RecordId,
+    Detail,
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for PermissionsAndAudit {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        // New column defaults to *false* (safe by default); every administrator that
+        // exists before this migration was fully privileged, so keep them that way.
+        m.alter_table(
+            Table::alter()
+                .table(AdminUsers::Table)
+                .add_column(ColumnDef::new(IsSuperuser).boolean().not_null().default(false))
+                .to_owned(),
+        )
+        .await?;
+        m.get_connection().execute_unprepared("UPDATE admin_users SET is_superuser = 1").await?;
+
+        m.create_table(
+            Table::create()
+                .table(AdminPermissions::Table)
+                .col(ColumnDef::new(AdminPermissions::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(AdminPermissions::UserId).integer().not_null())
+                .col(ColumnDef::new(AdminPermissions::ModelSlug).string_len(100).not_null())
+                .col(ColumnDef::new(AdminPermissions::Action).string_len(10).not_null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AdminPermissions::Table, AdminPermissions::UserId)
+                        .to(AdminUsers::Table, AdminUsers::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .index(
+                    Index::create()
+                        .col(AdminPermissions::UserId)
+                        .col(AdminPermissions::ModelSlug)
+                        .col(AdminPermissions::Action)
+                        .unique(),
+                )
+                .to_owned(),
+        )
+        .await?;
+
+        // No foreign key on user_id: audit rows must outlive the user they describe.
+        m.create_table(
+            Table::create()
+                .table(AdminAuditLog::Table)
+                .col(ColumnDef::new(AdminAuditLog::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(AdminAuditLog::At).big_integer().not_null())
+                .col(ColumnDef::new(AdminAuditLog::UserId).integer().null())
+                .col(ColumnDef::new(AdminAuditLog::Username).string_len(150).not_null())
+                .col(ColumnDef::new(AdminAuditLog::Event).string_len(40).not_null())
+                .col(ColumnDef::new(AdminAuditLog::ModelSlug).string_len(100).null())
+                .col(ColumnDef::new(AdminAuditLog::RecordId).big_integer().null())
+                .col(ColumnDef::new(AdminAuditLog::Detail).text().null())
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table(AdminAuditLog::Table).to_owned()).await?;
+        m.drop_table(Table::drop().table(AdminPermissions::Table).to_owned()).await?;
+        m.get_connection()
+            .execute_unprepared("ALTER TABLE admin_users DROP COLUMN is_superuser")
+            .await
+            .map(|_| ())
+    }
+}
+
+#[derive(DeriveIden)]
+struct IsSuperuser;

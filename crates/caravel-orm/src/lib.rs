@@ -1,0 +1,48 @@
+//! SeaORM integration for Caravel.
+//!
+//! * [`AdminModel`] — implemented by `#[derive(AdminModel)]` on a SeaORM
+//!   `Model`; provides metadata and typed JSON conversion.
+//! * [`SeaAdapter`] — generic, typed CRUD that implements the type-erased
+//!   [`ModelAdapter`] trait from `caravel-core`.
+//! * [`connect`] — SQLite connection with safe defaults.
+
+mod adapter;
+mod connection;
+mod schema_check;
+pub use connection::connect;
+pub use schema_check::check_schema;
+
+pub use adapter::SeaAdapter;
+
+pub use caravel_core::{
+    AdapterError, FieldKind, FieldMeta, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page, PayloadMode,
+    Record, ValidationErrors, etag, validate_payload,
+};
+/// Derive macro; same name as the trait below (different namespace), like serde.
+pub use caravel_macros::AdminModel;
+pub use sea_orm;
+pub use serde_json;
+
+use sea_orm::EntityTrait;
+
+/// Implemented by `#[derive(AdminModel)]`. Do not implement by hand: the derive
+/// is what keeps `META`, the column lookup and the JSON conversion consistent.
+pub trait AdminModel: Sized + Send + Sync + 'static {
+    type Entity: EntityTrait<Model = Self>;
+
+    const META: ModelMeta;
+
+    /// Render as a JSON object keyed by field name.
+    fn to_record(&self) -> JsonMap;
+
+    /// Resolve a field name to its column. Only names from `META.fields`.
+    fn column_by_name(name: &str) -> Option<<Self::Entity as EntityTrait>::Column>;
+
+    fn pk_column() -> <Self::Entity as EntityTrait>::Column;
+
+    /// Copy already-validated JSON values into `active` with type checking.
+    fn apply(
+        active: &mut <Self::Entity as EntityTrait>::ActiveModel,
+        values: &JsonMap,
+    ) -> Result<(), ValidationErrors>;
+}

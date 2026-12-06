@@ -1,0 +1,222 @@
+use std::marker::PhantomData;
+
+use async_trait::async_trait;
+use caravel_core::{
+    AdapterError, FieldKind, Filter, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page, PayloadMode, Record,
+    SortDirection, etag, validate_payload,
+};
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, LikeExpr};
+use sea_orm::{
+    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
+    FromQueryResult, IntoActiveModel, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Value,
+};
+
+use crate::AdminModel;
+
+type ActiveOf<M> = <<M as AdminModel>::Entity as EntityTrait>::ActiveModel;
+
+/// Typed CRUD for one [`AdminModel`], exposed through the type-erased
+/// [`ModelAdapter`] trait. All SQL is built with SeaQuery and bound as
+/// parameters; client-supplied names are only ever resolved through
+/// [`AdminModel::column_by_name`] after passing the metadata allowlists.
+pub struct SeaAdapter<M> {
+    db: DatabaseConnection,
+    _model: PhantomData<fn() -> M>,
+}
+
+impl<M> SeaAdapter<M> {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db, _model: PhantomData }
+    }
+}
+
+fn internal(e: DbErr) -> AdapterError {
+    // Details go to the log only; clients get a generic message.
+    tracing::error!(error = %e, "database error");
+    AdapterError::Internal(e.to_string())
+}
+
+fn to_value(filter: &Filter, kind: FieldKind) -> Result<Value, AdapterError> {
+    use serde_json::Value as J;
+    match filter.parse_value(kind).map_err(AdapterError::BadRequest)? {
+        J::Number(n) => Ok(Value::BigInt(n.as_i64())),
+        J::Bool(b) => Ok(Value::Bool(Some(b))),
+        J::String(s) => Ok(Value::String(Some(s))),
+        _ => Err(AdapterError::BadRequest("unsupported filter value".into())),
+    }
+}
+
+fn json_to_value(v: &serde_json::Value) -> Value {
+    use serde_json::Value as J;
+    match v {
+        J::Number(n) => Value::BigInt(n.as_i64()),
+        J::Bool(b) => Value::Bool(Some(*b)),
+        J::String(s) => Value::String(Some(s.clone())),
+        _ => Value::String(None),
+    }
+}
+
+fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+impl<M> SeaAdapter<M>
+where
+    M: AdminModel + FromQueryResult,
+    ActiveOf<M>: ActiveModelTrait<Entity = M::Entity> + ActiveModelBehavior + Send,
+    M: IntoActiveModel<ActiveOf<M>>,
+{
+    /// "The row still looks exactly like this" — every column equal to the
+    /// values previously read. Used as an extra `WHERE` on the write itself, so the
+    /// compare-and-write is one atomic SQL statement, not check-then-act.
+    fn unchanged(record: &JsonMap) -> Condition {
+        let mut all = Condition::all();
+        for f in M::META.fields {
+            let col = M::column_by_name(f.name).expect("derive keeps these in sync");
+            all = match record.get(f.name) {
+                None | Some(serde_json::Value::Null) => all.add(col.is_null()),
+                Some(v) => all.add(col.eq(json_to_value(v))),
+            };
+        }
+        all
+    }
+
+    async fn exists(&self, id: i64) -> Result<bool, AdapterError> {
+        Ok(M::Entity::find().filter(M::pk_column().eq(id)).count(&self.db).await.map_err(internal)? > 0)
+    }
+
+    async fn find(&self, id: i64) -> Result<M, AdapterError> {
+        M::Entity::find()
+            .filter(M::pk_column().eq(id))
+            .one(&self.db)
+            .await
+            .map_err(internal)?
+            .ok_or(AdapterError::NotFound)
+    }
+}
+
+#[async_trait]
+impl<M> ModelAdapter for SeaAdapter<M>
+where
+    M: AdminModel + IntoActiveModel<ActiveOf<M>> + FromQueryResult,
+    ActiveOf<M>: ActiveModelTrait<Entity = M::Entity> + ActiveModelBehavior + Send,
+{
+    fn meta(&self) -> &'static ModelMeta {
+        &M::META
+    }
+
+    async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError> {
+        query.validate(&M::META)?;
+        let mut select = M::Entity::find();
+
+        for filter in &query.filters {
+            // validate() guarantees the field exists and is filterable.
+            let field = M::META.field(&filter.field).expect("validated");
+            let col = M::column_by_name(&filter.field).expect("derive keeps these in sync");
+            select = select.filter(col.eq(to_value(filter, field.kind)?));
+        }
+
+        if let Some(term) = query.search.as_deref().filter(|s| !s.is_empty()) {
+            let pattern = format!("%{}%", escape_like(term));
+            let mut any = Condition::any();
+            for field in M::META.fields.iter().filter(|f| f.searchable) {
+                let col = M::column_by_name(field.name).expect("derive keeps these in sync");
+                any = any.add(Expr::col(col).like(LikeExpr::new(pattern.clone()).escape('\\')));
+            }
+            select = select.filter(any);
+        }
+
+        let (sort_col, dir) = match &query.sort {
+            Some((name, dir)) => (M::column_by_name(name).expect("validated"), *dir),
+            None => (M::pk_column(), SortDirection::Desc),
+        };
+        let order = match dir {
+            SortDirection::Asc => Order::Asc,
+            SortDirection::Desc => Order::Desc,
+        };
+        // Tie-break on the primary key so pagination is deterministic.
+        select = select.order_by(sort_col, order.clone()).order_by(M::pk_column(), order);
+
+        let total = select.clone().count(&self.db).await.map_err(internal)?;
+        let offset = (query.page - 1)
+            .checked_mul(query.per_page)
+            .filter(|o| *o <= i64::MAX as u64)
+            .ok_or_else(|| AdapterError::BadRequest("page out of range".into()))?;
+        let rows = select.limit(query.per_page).offset(offset).all(&self.db).await.map_err(internal)?;
+        Ok(Page {
+            results: rows.iter().map(M::to_record).collect(),
+            total,
+            page: query.page,
+            per_page: query.per_page,
+        })
+    }
+
+    async fn get(&self, id: i64) -> Result<Record, AdapterError> {
+        Ok(self.find(id).await?.to_record())
+    }
+
+    async fn create(&self, payload: JsonMap) -> Result<Record, AdapterError> {
+        let clean = validate_payload(&M::META, &payload, PayloadMode::Full)?;
+        let mut active = <ActiveOf<M> as ActiveModelTrait>::default();
+        M::apply(&mut active, &clean)?;
+        let model = active.insert(&self.db).await.map_err(internal)?;
+        Ok(model.to_record())
+    }
+
+    async fn update(
+        &self,
+        id: i64,
+        payload: JsonMap,
+        partial: bool,
+        expected_etag: Option<&str>,
+    ) -> Result<Record, AdapterError> {
+        let mode = if partial { PayloadMode::Partial } else { PayloadMode::Full };
+        let clean = validate_payload(&M::META, &payload, mode)?;
+        let existing = self.find(id).await?;
+        let before = existing.to_record();
+        if expected_etag.is_some_and(|e| e != etag(&before)) {
+            return Err(AdapterError::Conflict);
+        }
+        let mut active = existing.into_active_model();
+        M::apply(&mut active, &clean)?;
+        let mut update = M::Entity::update(active).validate().map_err(internal)?;
+        if expected_etag.is_some() {
+            update = update.filter(Self::unchanged(&before));
+        }
+        match update.exec(&self.db).await {
+            Ok(model) => Ok(model.to_record()),
+            Err(DbErr::RecordNotUpdated) => {
+                // Zero rows matched: either deleted or changed since we read it.
+                if self.exists(id).await? { Err(AdapterError::Conflict) } else { Err(AdapterError::NotFound) }
+            }
+            Err(e) => Err(internal(e)),
+        }
+    }
+
+    async fn delete(&self, id: i64, expected_etag: Option<&str>) -> Result<(), AdapterError> {
+        let mut del = M::Entity::delete_many().filter(M::pk_column().eq(id));
+        if let Some(expected) = expected_etag {
+            let existing = self.find(id).await?;
+            let before = existing.to_record();
+            if etag(&before) != expected {
+                return Err(AdapterError::Conflict);
+            }
+            del = del.filter(Self::unchanged(&before));
+        }
+        let res = del.exec(&self.db).await.map_err(internal)?;
+        if res.rows_affected > 0 {
+            Ok(())
+        } else if self.exists(id).await? {
+            Err(AdapterError::Conflict)
+        } else {
+            Err(AdapterError::NotFound)
+        }
+    }
+}

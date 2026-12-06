@@ -1,0 +1,64 @@
+# Security
+
+Caravel is **pre-alpha and has not been independently reviewed or penetration-tested.** The controls below are
+implemented and covered by the tests named; the limitations are real.
+
+## Deployment model
+
+* Default: binds `127.0.0.1`, plain HTTP, intended for local development and trusted-network use.
+* Non-loopback binds are **refused** unless `--behind-tls-proxy` is passed. The flag is an *assertion* that a
+  TLS-terminating reverse proxy fronts the process; it also sets `Secure` on the session cookie. The process cannot
+  verify the assertion. Without TLS, credentials and sessions cross the network in clear text.
+* Authentication is always on. There are no default credentials; the first administrator is created with
+  `createsuperuser`.
+
+## Implemented controls (and where they are tested)
+
+| Control | Test |
+|---|---|
+| Argon2id password hashes, no plaintext, 12-char minimum | `security.rs::passwords_are_stored_as_argon2id`, `account_creation_rules` |
+| Session tokens hashed at rest; HttpOnly/SameSite=Strict cookies; server-side idle + absolute expiry; logout/deactivation | `login_logout_and_session_cookie_attributes`, `sessions_expire_server_side`, `bad_credentials_get_one_generic_answer` |
+| Every admin endpoint requires a session | `unauthenticated_requests_are_rejected_everywhere` (+ forged cookies) |
+| CSRF token on every unsafe method; Origin check; JSON-only content type | `csrf_is_required_for_every_state_changing_request`, `cross_origin_requests_are_rejected` |
+| Login rate limiting per user and per IP; bounded key memory; fail-closed | `login_is_rate_limited_per_user_and_per_ip`, `huge_usernames_cannot_bloat_the_rate_limiter`, `rate_limit::tests` |
+| No user enumeration | `bad_credentials_get_one_generic_answer` |
+| Server-side validation; mass-assignment and unknown-field rejection | `api.rs::invalid_input_is_rejected_with_structured_errors`, `orm/tests/crud.rs` |
+| Per-model permissions; 404/403 distinction; superuser-only audit log; live grant/revoke | `blog/tests/permissions.rs` |
+| Audit trail of logins and writes, with no secrets | `permissions.rs::audit_log_records_who_did_what_without_secrets`, `cli.rs` |
+| Lost-update protection (mandatory `If-Match`, atomic conditional write) | `blog/tests/concurrency.rs`, `orm/tests/crud.rs` |
+| Parameterised SQL; sort/filter/search allowlists; LIKE wildcard escaping | `sql_injection_regression`, `pagination_sorting_filtering_search`, `orm/tests/crud.rs::sql_injection_attempts_are_inert` |
+| Safe error responses (no SQL/table names) | `errors_do_not_leak_internals` |
+| Security headers incl. CSP, nosniff, frame-ancestors none | `security_headers_on_every_response` |
+| Body size and request timeout limits | `oversized_bodies_are_refused` |
+| Output encoding (React text nodes; no `dangerouslySetInnerHTML`) | e2e `unsafe content is rendered as text, not HTML` |
+| No path traversal in embedded asset serving | `admin/tests/assets.rs` |
+| Public bind refusal | `caravel-http` unit test, `cli.rs`, `scripts/smoke.sh` |
+
+## Known limitations and risks
+
+1. **No TLS in-process.** See above; `--behind-tls-proxy` is trust-based. Proxy must set/forward `Host` correctly
+   or list the public origin with `--trusted-origin`.
+2. **Rate limiter is in-memory and per-process.** Resets on restart; not shared between instances. Behind a proxy the
+   peer address is the proxy's, so the per-IP limit degrades to a global one (forwarded headers are deliberately not
+   trusted). The per-user limit also allows an attacker to lock a known username out for 15 minutes (a DoS trade-off).
+3. **Coarse permission model.** Four actions per model, per user; no field-level or row-level rules, no groups/roles,
+   no time-limited grants. Permissions are managed from the CLI only (no UI), and there is no password change/reset or MFA.
+   A user with `change` but not `view` can still modify records they cannot list. Superuser is all-or-nothing.
+   **Audit log:** best-effort and *not* tamper-proof — written after the change commits (a failed insert is logged, not
+   fatal), anyone with database write access can alter it, there is no retention policy, and denied attempts are not logged.
+4. **Password policy is length-only** (no breach checks, no complexity rules). Argon2 parameters are the library
+   defaults, not tuned for the deployment hardware.
+5. **Sessions:** no concurrent-session limits, no "log out everywhere"; expired rows are purged opportunistically at
+   login only. CSRF/session tokens live in JS memory/HttpOnly cookie respectively; an XSS bug would still be serious.
+6. **CSP** allows `'self'` only, and the UI has no inline scripts; styles come from the built CSS file. Any future
+   inline script/style needs an explicit policy change.
+7. **SQLite specifics:** `LIKE` is case-insensitive for ASCII only; the database file's permissions are the
+   operator's responsibility; no encryption at rest.
+8. **Supply chain:** frontend dependencies are fetched from npm (and shadcn's registry, see ADR-0002). `npm audit`
+   and `cargo audit` are not part of CI yet.
+9. **Constant-time:** `verify_password` early-returns for oversized passwords, and the unknown-user path hashes a
+   dummy; residual timing differences were not measured.
+10. Not reviewed: behaviour under HTTP/2, slow-loris style attacks beyond the 30 s request timeout, and large-scale
+    DoS.
+
+Report vulnerabilities privately to the maintainers *(contact process to be defined before any public release)*.

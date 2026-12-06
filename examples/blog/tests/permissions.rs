@@ -1,0 +1,235 @@
+//! Per-model permissions, superuser rules and the audit log.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use caravel_admin::permissions::{self, Action};
+use common::{PASSWORD, TestApp};
+use serde_json::{Value, json};
+
+const POSTS: &str = "/admin/api/models/posts/records";
+const NEW: fn() -> Value = || json!({"title": "t", "content": "c", "published": true});
+
+async fn seeded(app: &TestApp) -> String {
+    let admin = app.login().await;
+    let r = app.post(POSTS, NEW(), Some(&admin)).await;
+    format!("{POSTS}/{}", r.body["id"])
+}
+
+#[tokio::test]
+async fn new_users_can_do_nothing_and_cannot_even_see_models_exist() {
+    let app = TestApp::new().await;
+    let item = seeded(&app).await;
+    let u = app.restricted_session("nobody").await;
+
+    let r = app.get("/admin/api/models", Some(&u)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["models"], json!([]));
+    assert_eq!(r.body["permissions"]["is_superuser"], false);
+    assert_eq!(r.body["permissions"]["models"]["posts"], json!([]));
+
+    // 404 (not 403) so the model's existence is not revealed, for every operation.
+    for (m, uri, body) in [
+        (Method::GET, "/admin/api/models/posts".to_owned(), None),
+        (Method::GET, POSTS.to_owned(), None),
+        (Method::POST, POSTS.to_owned(), Some(NEW())),
+        (Method::GET, item.clone(), None),
+        (Method::PATCH, item.clone(), Some(json!({"title": "x"}))),
+        (Method::DELETE, item.clone(), None),
+    ] {
+        let r = app.send(m.clone(), &uri, body, Some(&u), &[("if-match", "\"00\"")]).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{m} {uri}");
+    }
+}
+
+#[tokio::test]
+async fn view_only_user_can_read_but_every_write_is_forbidden() {
+    let app = TestApp::new().await;
+    let item = seeded(&app).await;
+    let u = app.restricted_session("viewer").await;
+    permissions::grant(&app.db, "viewer", "posts", &[Action::View]).await.unwrap();
+
+    assert_eq!(app.get("/admin/api/models", Some(&u)).await.body["models"][0]["slug"], "posts");
+    assert_eq!(app.get(POSTS, Some(&u)).await.body["total"], 1);
+    let tag = app.etag(&item, &u).await;
+
+    assert_eq!(app.post(POSTS, NEW(), Some(&u)).await.status, StatusCode::FORBIDDEN);
+    let r =
+        app.send(Method::PATCH, &item, Some(json!({"title": "x"})), Some(&u), &[("if-match", &tag)]).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = app.send(Method::PUT, &item, Some(NEW()), Some(&u), &[("if-match", &tag)]).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = app.send(Method::DELETE, &item, None, Some(&u), &[("if-match", &tag)]).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    // Nothing was changed.
+    let admin = app.login().await;
+    assert_eq!(app.get(&item, Some(&admin)).await.body["title"], "t");
+}
+
+#[tokio::test]
+async fn each_action_is_independent() {
+    let app = TestApp::new().await;
+    let item = seeded(&app).await;
+
+    // add only
+    let u = app.restricted_session("adder").await;
+    permissions::grant(&app.db, "adder", "posts", &[Action::Add]).await.unwrap();
+    assert_eq!(app.post(POSTS, NEW(), Some(&u)).await.status, StatusCode::CREATED);
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::NOT_FOUND, "add does not imply view");
+
+    // change only
+    let u = app.restricted_session("changer").await;
+    permissions::grant(&app.db, "changer", "posts", &[Action::Change]).await.unwrap();
+    let admin = app.login().await;
+    let tag = app.etag(&item, &admin).await;
+    let r = app
+        .send(Method::PATCH, &item, Some(json!({"title": "edited"})), Some(&u), &[("if-match", &tag)])
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(app.post(POSTS, NEW(), Some(&u)).await.status, StatusCode::NOT_FOUND);
+
+    // delete only
+    let u = app.restricted_session("deleter").await;
+    permissions::grant(&app.db, "deleter", "posts", &[Action::Delete]).await.unwrap();
+    let tag = app.etag(&item, &admin).await;
+    let r =
+        app.send(Method::PATCH, &item, Some(json!({"title": "no"})), Some(&u), &[("if-match", &tag)]).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = app.send(Method::DELETE, &item, None, Some(&u), &[("if-match", &tag)]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn grants_and_revocations_apply_to_live_sessions_immediately() {
+    let app = TestApp::new().await;
+    seeded(&app).await;
+    let u = app.restricted_session("live").await;
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::NOT_FOUND);
+
+    let added = permissions::grant(&app.db, "live", "posts", &[Action::View, Action::Add]).await.unwrap();
+    assert_eq!(added.len(), 2);
+    assert_eq!(
+        permissions::grant(&app.db, "live", "posts", &[Action::View]).await.unwrap().len(),
+        0,
+        "idempotent"
+    );
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::OK);
+    let s = app.get("/admin/api/session", Some(&u)).await;
+    assert_eq!(s.body["permissions"]["models"]["posts"], json!(["view", "add"]));
+
+    assert_eq!(permissions::revoke(&app.db, "live", "posts", &[Action::View]).await.unwrap(), 1);
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.post(POSTS, NEW(), Some(&u)).await.status, StatusCode::CREATED, "add remained");
+}
+
+#[tokio::test]
+async fn grant_validation() {
+    let app = TestApp::new().await;
+    assert!(matches!(
+        permissions::grant(&app.db, "ghost", "posts", &[Action::View]).await,
+        Err(permissions::PermissionError::NoSuchUser(_))
+    ));
+    app.restricted_session("u").await;
+    for bad in ["", "Bad Slug", "posts'; DROP TABLE admin_users;--"] {
+        assert!(matches!(
+            permissions::grant(&app.db, "u", bad, &[Action::View]).await,
+            Err(permissions::PermissionError::BadSlug)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn only_superusers_read_the_audit_log() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    assert_eq!(app.get("/admin/api/audit", Some(&admin)).await.status, StatusCode::OK);
+
+    let u = app.restricted_session("plain").await;
+    permissions::grant(
+        &app.db,
+        "plain",
+        "posts",
+        &[Action::View, Action::Add, Action::Change, Action::Delete],
+    )
+    .await
+    .unwrap();
+    let r = app.get("/admin/api/audit", Some(&u)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "even full model rights do not include the audit log");
+    assert_eq!(app.get("/admin/api/audit", None).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.get("/admin/api/session", Some(&admin)).await.body["permissions"]["is_superuser"], true);
+}
+
+#[tokio::test]
+async fn audit_log_records_who_did_what_without_secrets() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    app.login_as("admin", "wrong wrong wrong", "10.7.0.1:1").await;
+
+    let r = app
+        .post(POSTS, json!({"title": "first", "content": "x".repeat(3000), "published": false}), Some(&s))
+        .await;
+    let item = format!("{POSTS}/{}", r.body["id"]);
+    app.write_fresh(Method::PATCH, &item, Some(json!({"title": "second", "published": true})), &s).await;
+    app.write_fresh(Method::DELETE, &item, None, &s).await;
+    app.send(Method::POST, "/admin/api/logout", None, Some(&s), &[]).await;
+
+    let s2 = app.login().await;
+    let log = app.get("/admin/api/audit?per_page=100", Some(&s2)).await.body;
+    let events: Vec<(&str, &str)> = log["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .map(|e| (e["event"].as_str().unwrap(), e["username"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("login", "admin"),
+            ("login_failed", "admin"),
+            ("create", "admin"),
+            ("update", "admin"),
+            ("delete", "admin"),
+            ("logout", "admin"),
+            ("login", "admin"),
+        ]
+    );
+
+    let by = |ev: &str| log["results"].as_array().unwrap().iter().find(|e| e["event"] == ev).unwrap().clone();
+    let (create, update, delete) = (by("create"), by("update"), by("delete"));
+    assert_eq!((create["model"].as_str(), create["record_id"].as_i64()), (Some("posts"), Some(1)));
+    assert_eq!(update["detail"]["changes"]["title"], json!({"from": "first", "to": "second"}));
+    assert_eq!(update["detail"]["changes"]["published"], json!({"from": false, "to": true}));
+    assert!(update["detail"]["changes"].get("content").is_none(), "unchanged fields are not logged");
+    assert_eq!(delete["detail"]["before"]["title"], "second");
+    // Long values are clipped rather than bloating the log.
+    let logged = create["detail"]["after"]["content"].as_str().unwrap();
+    assert!(logged.chars().count() < 1100 && logged.contains("truncated"), "{}", logged.len());
+
+    // No secrets anywhere in the log.
+    let dump = log.to_string();
+    for secret in [PASSWORD, "wrong wrong wrong", &s.csrf, s.cookie.split_once('=').unwrap().1] {
+        assert!(!dump.contains(secret), "audit log leaked {secret:?}");
+    }
+}
+
+#[tokio::test]
+async fn audit_log_paginates_newest_first_and_rejects_other_parameters() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    for i in 0..5 {
+        app.post(POSTS, json!({"title": format!("p{i}"), "content": "c", "published": true}), Some(&s)).await;
+    }
+    let r = app.get("/admin/api/audit?per_page=2&page=1", Some(&s)).await.body;
+    assert_eq!(r["total"], 6, "login + 5 creates");
+    assert_eq!(r["results"].as_array().unwrap().len(), 2);
+    assert_eq!(r["results"][0]["detail"]["after"]["title"], "p4");
+    for bad in ["sort=id", "q=x", "filter.event=login", "per_page=0", "per_page=101", "page=0"] {
+        assert_eq!(
+            app.get(&format!("/admin/api/audit?{bad}"), Some(&s)).await.status,
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+}

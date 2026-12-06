@@ -1,0 +1,413 @@
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use caravel_core::{Filter, JsonMap, ListQuery, ModelAdapter, SortDirection};
+use caravel_http::{ApiError, ApiJson};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::audit;
+use crate::auth::{self, user};
+use crate::permissions::{Action, Permissions};
+use crate::session::{self, Authed};
+use crate::site::AdminState;
+
+pub(crate) fn router() -> Router<AdminState> {
+    Router::new()
+        .route("/login", post(login))
+        .route("/logout", post(logout))
+        .route("/session", get(current_session))
+        .route("/audit", get(audit_log))
+        .route("/models", get(list_models))
+        .route("/models/{slug}", get(model_meta))
+        .route("/models/{slug}/records", get(list_records).post(create_record))
+        .route(
+            "/models/{slug}/records/{id}",
+            get(get_record).put(replace_record).patch(patch_record).delete(delete_record),
+        )
+}
+
+// ----- auth ---------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct LoginBody {
+    username: String,
+    password: String,
+}
+
+async fn login(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+    ApiJson(body): ApiJson<LoginBody>,
+) -> Result<Response, ApiError> {
+    if !session::origin_allowed(&headers, &state.config) {
+        return Err(ApiError::Forbidden("Cross-origin request rejected."));
+    }
+    let ip_key = format!("ip:{}", ip.map_or_else(|| "unknown".into(), |ip| ip.to_string()));
+    // Bound the key size: an attacker-chosen username can be up to the body limit.
+    let user_key = format!(
+        "user:{}",
+        body.username.chars().take(auth::MAX_USERNAME_LEN).flat_map(char::to_lowercase).collect::<String>()
+    );
+    for (limiter, key) in [(&state.ip_limiter, &ip_key), (&state.user_limiter, &user_key)] {
+        limiter
+            .check(key)
+            .map_err(|retry| ApiError::TooManyRequests { retry_after_secs: retry.as_secs().max(1) })?;
+    }
+
+    let found = user::Entity::find()
+        .filter(user::Column::Username.eq(body.username.as_str()))
+        .one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "login lookup failed");
+            ApiError::Internal
+        })?
+        .filter(|u| u.is_active);
+
+    let attempted = body.username.clone();
+    let password = body.password;
+    let verified = tokio::task::spawn_blocking(move || match found {
+        Some(u) => auth::verify_password(&password, &u.password_hash).then_some(u),
+        None => {
+            auth::burn_verify(&password);
+            None
+        }
+    })
+    .await
+    .map_err(|_| ApiError::Internal)?;
+
+    // Same response for unknown user, inactive user and wrong password.
+    let Some(user) = verified else {
+        audit::record(
+            &state.db,
+            audit::Actor { user_id: None, username: &attempted },
+            "login_failed",
+            None,
+            None,
+            None,
+        )
+        .await;
+        return Err(ApiError::Unauthorized);
+    };
+
+    state.user_limiter.reset(&user_key);
+    audit::record(&state.db, actor(&user), "login", None, None, None).await;
+    let (token, csrf) = session::create(&state.db, user.id, &state.config).await.map_err(|e| {
+        tracing::error!(error = %e, "could not create session");
+        ApiError::Internal
+    })?;
+    let mut res = Json(json!({ "user": { "username": user.username }, "csrf_token": csrf })).into_response();
+    set_header(&mut res, header::SET_COOKIE, &session::set_cookie(&token, &state.config));
+    Ok(res)
+}
+
+/// Peer address from the connection (not from forwarded headers, which a
+/// client could forge). Behind a proxy this is the proxy's address, so the
+/// per-IP limit degrades to a global one; the per-user limit still applies.
+struct ClientIp(Option<IpAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(ClientIp(parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip())))
+    }
+}
+
+async fn logout(State(state): State<AdminState>, auth: Authed) -> Response {
+    session::destroy(&state.db, &auth.token_hash).await;
+    audit::record(&state.db, actor(&auth.user), "logout", None, None, None).await;
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    set_header(&mut res, header::SET_COOKIE, &session::clear_cookie(&state.config));
+    res
+}
+
+fn actor(u: &user::Model) -> audit::Actor<'_> {
+    audit::Actor { user_id: Some(u.id), username: &u.username }
+}
+
+fn permissions_json(state: &AdminState, perms: &Permissions) -> serde_json::Value {
+    let models: serde_json::Map<String, serde_json::Value> = state
+        .models
+        .iter()
+        .map(|m| (m.meta().slug.to_owned(), json!(perms.actions_for(m.meta().slug))))
+        .collect();
+    json!({ "is_superuser": perms.is_superuser(), "models": models })
+}
+
+async fn current_session(State(state): State<AdminState>, auth: Authed) -> Json<serde_json::Value> {
+    Json(json!({
+        "user": { "username": auth.user.username },
+        "csrf_token": auth.csrf_token,
+        "permissions": permissions_json(&state, &auth.perms),
+    }))
+}
+
+fn set_header(res: &mut Response, name: header::HeaderName, value: &str) {
+    if let Ok(v) = HeaderValue::from_str(value) {
+        res.headers_mut().insert(name, v);
+    }
+}
+
+// ----- models -------------------------------------------------------------
+
+/// Resolve a slug for `action`, enforcing permissions.
+///
+/// * unknown model, or the user can neither view it nor do `action` -> 404 (existence is not revealed)
+/// * can view it but lacks `action` -> 403
+fn model<'a>(
+    state: &'a AdminState,
+    auth: &Authed,
+    slug: &str,
+    action: Action,
+) -> Result<&'a Arc<dyn ModelAdapter>, ApiError> {
+    let m = state.models.iter().find(|m| m.meta().slug == slug).ok_or(ApiError::NotFound)?;
+    if auth.perms.allows(slug, action) {
+        Ok(m)
+    } else if auth.perms.allows(slug, Action::View) {
+        Err(ApiError::Forbidden("You do not have permission to do that."))
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+fn parse_id(raw: &str) -> Result<i64, ApiError> {
+    raw.parse::<i64>().map_err(|_| ApiError::NotFound)
+}
+
+fn quoted_etag(record: &JsonMap) -> String {
+    format!("\"{}\"", caravel_core::etag(record))
+}
+
+/// A record response carrying its current `ETag`.
+fn record_response(status: StatusCode, record: JsonMap) -> Response {
+    let tag = quoted_etag(&record);
+    let mut res = (status, Json(record)).into_response();
+    set_header(&mut res, header::ETAG, &tag);
+    res
+}
+
+/// The ETag the client says it holds. Mandatory for every update and delete.
+/// Only a single strong validator is accepted (`*` and lists are not).
+fn if_match(headers: &HeaderMap) -> Result<String, ApiError> {
+    let raw = headers.get(header::IF_MATCH).ok_or(ApiError::PreconditionRequired)?;
+    let raw = raw.to_str().map_err(|_| ApiError::BadRequest("Malformed If-Match header.".into()))?.trim();
+    let tag = raw.strip_prefix("W/").unwrap_or(raw);
+    tag.strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned)
+        .ok_or_else(|| ApiError::BadRequest("If-Match must be a single quoted ETag.".into()))
+}
+
+async fn list_models(State(state): State<AdminState>, auth: Authed) -> Json<serde_json::Value> {
+    let visible: Vec<_> =
+        state.models.iter().map(|m| m.meta()).filter(|m| auth.perms.allows(m.slug, Action::View)).collect();
+    Json(json!({ "models": visible, "permissions": permissions_json(&state, &auth.perms) }))
+}
+
+async fn model_meta(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path(slug): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(json!(model(&state, &auth, &slug, Action::View)?.meta())))
+}
+
+pub(crate) fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListQuery, ApiError> {
+    let mut q = ListQuery::default();
+    let bad = |m: &str| ApiError::BadRequest(m.to_owned());
+    for (k, v) in pairs {
+        match k.as_str() {
+            "page" => q.page = v.parse().map_err(|_| bad("page must be a positive integer"))?,
+            "per_page" => q.per_page = v.parse().map_err(|_| bad("per_page must be a positive integer"))?,
+            "sort" => {
+                q.sort = Some(match v.strip_prefix('-') {
+                    Some(f) => (f.to_owned(), SortDirection::Desc),
+                    None => (v, SortDirection::Asc),
+                });
+            }
+            "q" => q.search = Some(v).filter(|s| !s.is_empty()),
+            other => match other.strip_prefix("filter.") {
+                Some(field) => q.filters.push(Filter { field: field.to_owned(), value: v }),
+                None => return Err(bad("unknown query parameter")),
+            },
+        }
+    }
+    Ok(q)
+}
+
+async fn list_records(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path(slug): Path<String>,
+    Query(pairs): Query<Vec<(String, String)>>,
+) -> Result<Json<caravel_core::Page>, ApiError> {
+    let query = parse_list_query(pairs)?;
+    Ok(Json(model(&state, &auth, &slug, Action::View)?.list(&query).await?))
+}
+
+fn record_id(record: &JsonMap, adapter: &Arc<dyn ModelAdapter>) -> Option<i64> {
+    record.get(adapter.meta().primary_key().name).and_then(serde_json::Value::as_i64)
+}
+
+async fn create_record(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path(slug): Path<String>,
+    ApiJson(payload): ApiJson<JsonMap>,
+) -> Result<Response, ApiError> {
+    let adapter = model(&state, &auth, &slug, Action::Add)?;
+    let created = adapter.create(payload).await?;
+    let id = record_id(&created, adapter);
+    let detail = json!({ "after": audit::clip_record(&created) });
+    audit::record(&state.db, actor(&auth.user), "create", Some(&slug), id, Some(detail)).await;
+    Ok(record_response(StatusCode::CREATED, created))
+}
+
+async fn get_record(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path((slug, id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let record = model(&state, &auth, &slug, Action::View)?.get(parse_id(&id)?).await?;
+    Ok(record_response(StatusCode::OK, record))
+}
+
+async fn replace_record(
+    state: State<AdminState>,
+    auth: Authed,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    payload: ApiJson<JsonMap>,
+) -> Result<Response, ApiError> {
+    update_record(state, auth, path, headers, payload, false).await
+}
+
+async fn patch_record(
+    state: State<AdminState>,
+    auth: Authed,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    payload: ApiJson<JsonMap>,
+) -> Result<Response, ApiError> {
+    update_record(state, auth, path, headers, payload, true).await
+}
+
+async fn update_record(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path((slug, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    ApiJson(payload): ApiJson<JsonMap>,
+    partial: bool,
+) -> Result<Response, ApiError> {
+    let adapter = model(&state, &auth, &slug, Action::Change)?;
+    let id = parse_id(&id)?;
+    let expected = if_match(&headers)?;
+    // Read the "before" image for the audit diff. The write below is conditional on
+    // `expected`, so if this read differs from it we stop here rather than log a
+    // diff that would not describe the actual change.
+    let before = adapter.get(id).await?;
+    if caravel_core::etag(&before) != expected {
+        return Err(ApiError::PreconditionFailed);
+    }
+    let after = adapter.update(id, payload, partial, Some(&expected)).await?;
+    let detail = json!({ "changes": audit::diff(&before, &after) });
+    audit::record(&state.db, actor(&auth.user), "update", Some(&slug), Some(id), Some(detail)).await;
+    Ok(record_response(StatusCode::OK, after))
+}
+
+async fn delete_record(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path((slug, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let adapter = model(&state, &auth, &slug, Action::Delete)?;
+    let id = parse_id(&id)?;
+    let expected = if_match(&headers)?;
+    let before = adapter.get(id).await?;
+    if caravel_core::etag(&before) != expected {
+        return Err(ApiError::PreconditionFailed);
+    }
+    adapter.delete(id, Some(&expected)).await?;
+    let detail = json!({ "before": audit::clip_record(&before) });
+    audit::record(&state.db, actor(&auth.user), "delete", Some(&slug), Some(id), Some(detail)).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ----- audit log (superusers only) ------------------------------------------
+
+async fn audit_log(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Query(pairs): Query<Vec<(String, String)>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !auth.perms.is_superuser() {
+        return Err(ApiError::Forbidden("Only superusers can read the audit log."));
+    }
+    let q = parse_list_query(pairs)?;
+    if q.sort.is_some() || q.search.is_some() || !q.filters.is_empty() {
+        return Err(ApiError::BadRequest("The audit log supports only page and per_page.".into()));
+    }
+    if q.page == 0 || q.per_page == 0 || q.per_page > caravel_core::MAX_PER_PAGE {
+        return Err(ApiError::BadRequest("page/per_page out of range".into()));
+    }
+    let (rows, total) = audit::list(&state.db, q.page, q.per_page).await.map_err(|e| {
+        tracing::error!(error = %e, "audit log query failed");
+        ApiError::Internal
+    })?;
+    let entries: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.id, "at": r.at, "username": r.username, "event": r.event,
+                "model": r.model_slug, "record_id": r.record_id,
+                "detail": r.detail.and_then(|d| serde_json::from_str::<serde_json::Value>(&d).ok()),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "results": entries, "total": total, "page": q.page, "per_page": q.per_page })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        items.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect()
+    }
+
+    #[test]
+    fn parses_query() {
+        let q = parse_list_query(p(&[
+            ("page", "2"),
+            ("per_page", "10"),
+            ("sort", "-title"),
+            ("q", "hi"),
+            ("filter.published", "true"),
+        ]))
+        .unwrap();
+        assert_eq!((q.page, q.per_page), (2, 10));
+        assert_eq!(q.sort, Some(("title".into(), SortDirection::Desc)));
+        assert_eq!(q.search.as_deref(), Some("hi"));
+        assert_eq!(q.filters, vec![Filter { field: "published".into(), value: "true".into() }]);
+    }
+
+    #[test]
+    fn rejects_unknown_and_malformed() {
+        assert!(parse_list_query(p(&[("evil", "1")])).is_err());
+        assert!(parse_list_query(p(&[("page", "-1")])).is_err());
+        assert!(parse_list_query(p(&[("per_page", "abc")])).is_err());
+    }
+}

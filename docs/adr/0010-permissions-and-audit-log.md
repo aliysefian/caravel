@@ -1,0 +1,35 @@
+# ADR-0010: Per-model permissions and the audit log
+
+**Status:** Accepted
+
+## Permissions
+* Accounts are either **superusers** (everything, including the audit log) or restricted accounts holding explicit
+  `(model slug, action)` grants, with actions `view`, `add`, `change`, `delete`. Grants are independent: `add` does not
+  imply `view`.
+* Stored in `admin_permissions` (unique per user/model/action, cascade on user delete); `admin_users.is_superuser` is new.
+* Loaded on every request, so grants and revocations affect live sessions immediately (tested).
+* Enforced in the API by the `model()` guard: unknown model **or** neither `view` nor the requested action → 404
+  (existence not revealed); can view but lacks the action → 403. `GET /models` lists only viewable models and returns the
+  caller's actions, which the UI uses to hide controls. Hiding is cosmetic; the server decides (e2e verifies a direct 403).
+* Management is CLI-only for now: `createuser`, `grant`, `revoke`, `permissions` (`--actions view,add,change,delete|all`).
+  `grant` validates the model slug against the project's registered models (`Project::admin_site`), so typos fail loudly.
+* Migration `m20260102_000000_caravel_admin_permissions_audit` adds the column with default **false** and then sets it
+  **true for every account that already exists** — they were fully privileged before, and a deployment must not lock itself out
+  (`migrations.rs::partial_state_resumes…`).
+
+## Audit log
+* Table `admin_audit_log` (time, user id, username, event, model, record id, JSON detail), no foreign key so entries outlive
+  users. Events: `login`, `login_failed`, `logout`, `create`, `update` (field-level `{from,to}` diff), `delete` (full
+  before-image), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`. CLI actions are recorded
+  as actor `cli`.
+* Never stored: passwords, session or CSRF tokens (asserted by a test that scans the whole log). String values are clipped
+  to 1000 characters; usernames from failed logins to 150.
+* Read-only API `GET /admin/api/audit?page&per_page` (newest first, superusers only) and an *Audit log* page in the UI.
+  No update or delete path exists in the API.
+
+## Limitations (also in `docs/security.md`)
+* **Not transactional with the change.** The entry is written after the change commits; if that insert fails the error is
+  logged and the change stands. A crash in between loses the entry.
+* **Not tamper-proof:** anyone with database write access can edit or delete rows; there is no hash chain or external sink.
+* No retention/rotation, no log of denied (403/404) attempts, no per-record history view.
+* A user holding `change` can read the record they edit only if they can also `view` it — by design, not prevented.

@@ -1,0 +1,33 @@
+[package]
+name = "caravel-cli"
+description = "The `caravel` command-line tool and the project-side command runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "caravel_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "caravel"
+path = "src/main.rs"
+
+[dependencies]
+caravel-admin = { workspace = true }
+caravel-http = { workspace = true }
+caravel-orm = { workspace = true }
+axum = { workspace = true }
+clap = { workspace = true }
+sea-orm = { workspace = true }
+sea-orm-migration = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+serde_json = { workspace = true }
+tracing-subscriber = { workspace = true }
+thiserror = { workspace = true }
+rpassword = "7"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,5 @@
+error: `text`, `max_length`, `blank` and `searchable` only apply to String fields
+ --> tests/ui/fail_max_on_bool.rs:8:40
+  |
+8 |     #[admin(max_length = 3)] pub flag: bool,
+  |                                        ^^^^

@@ -1,0 +1,5 @@
+error: AdminModel requires exactly one `#[sea_orm(primary_key)]` field (none found)
+ --> tests/ui/fail_no_pk.rs:5:12
+  |
+5 | pub struct Model {
+  |            ^^^^^

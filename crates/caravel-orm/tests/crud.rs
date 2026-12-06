@@ -1,0 +1,272 @@
+//! Spike + regression tests: one `#[derive(AdminModel)]` on a SeaORM entity
+//! yields working typed CRUD against a real SQLite database.
+
+use caravel_core::{Filter, SortDirection};
+use caravel_orm::{
+    AdapterError, AdminModel, ListQuery, ModelAdapter, SeaAdapter, check_schema, etag,
+    sea_orm::{ConnectionTrait, DatabaseConnection, entity::prelude::*},
+    serde_json::{Value, json},
+};
+
+mod note {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel, AdminModel)]
+    #[sea_orm(table_name = "notes")]
+    #[admin(name = "Note", slug = "notes", verbose_name_plural = "Notes")]
+    pub struct Model {
+        #[sea_orm(primary_key)]
+        pub id: i32,
+        #[admin(max_length = 20, searchable)]
+        pub title: String,
+        #[admin(text, blank)]
+        pub body: String,
+        #[admin(filterable)]
+        pub pinned: bool,
+        #[admin(label = "Rating")]
+        pub score: Option<i64>,
+        #[admin(read_only, text)]
+        pub internal: String,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+async fn setup() -> (DatabaseConnection, SeaAdapter<note::Model>) {
+    let db = caravel_orm::connect("sqlite::memory:").await.unwrap();
+    db.execute_unprepared(
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title VARCHAR(20) NOT NULL, \
+         body TEXT NOT NULL, pinned BOOLEAN NOT NULL, score BIGINT NULL, \
+         internal TEXT NOT NULL DEFAULT 'x')",
+    )
+    .await
+    .unwrap();
+    let adapter = SeaAdapter::new(db.clone());
+    (db, adapter)
+}
+
+fn obj(v: Value) -> caravel_orm::JsonMap {
+    v.as_object().unwrap().clone()
+}
+
+#[test]
+fn metadata_is_generated() {
+    let m = &note::Model::META;
+    assert_eq!((m.name, m.slug, m.verbose_name, m.verbose_name_plural), ("Note", "notes", "Note", "Notes"));
+    let names: Vec<_> = m.fields.iter().map(|f| f.name).collect();
+    assert_eq!(names, ["id", "title", "body", "pinned", "score", "internal"]);
+    let id = m.field("id").unwrap();
+    assert!(id.primary_key && id.auto && !id.editable);
+    let title = m.field("title").unwrap();
+    assert_eq!(title.max_length, Some(20));
+    assert!(title.searchable && title.sortable && title.required());
+    let body = m.field("body").unwrap();
+    assert!(!body.sortable && body.blank);
+    assert!(m.field("pinned").unwrap().filterable);
+    let score = m.field("score").unwrap();
+    assert!(score.nullable && !score.required() && score.label == "Rating");
+    assert!(!m.field("internal").unwrap().editable);
+}
+
+#[tokio::test]
+async fn crud_roundtrip() {
+    let (_db, a) = setup().await;
+    let created = a.create(obj(json!({"title":"first","body":"hello","pinned":false}))).await.unwrap();
+    assert_eq!(created["id"], 1);
+    assert_eq!(created["score"], Value::Null);
+    assert_eq!(created["internal"], "x");
+
+    let got = a.get(1).await.unwrap();
+    assert_eq!(got, created);
+
+    let patched = a.update(1, obj(json!({"pinned":true,"score":7})), true, None).await.unwrap();
+    assert_eq!(patched["pinned"], true);
+    assert_eq!(patched["score"], 7);
+    assert_eq!(patched["title"], "first");
+
+    // Full replacement needs every required field.
+    let err = a.update(1, obj(json!({"title":"x"})), false, None).await.unwrap_err();
+    assert!(matches!(err, AdapterError::Validation(_)));
+
+    a.delete(1, None).await.unwrap();
+    assert!(matches!(a.get(1).await, Err(AdapterError::NotFound)));
+    assert!(matches!(a.delete(1, None).await, Err(AdapterError::NotFound)));
+    assert!(matches!(a.update(1, obj(json!({"title":"x"})), true, None).await, Err(AdapterError::NotFound)));
+}
+
+#[tokio::test]
+async fn create_rejects_invalid_and_mass_assignment() {
+    let (_db, a) = setup().await;
+    for payload in [
+        json!({"title":"x","body":"b"}), // missing pinned
+        json!({"title":"this title is far too long","body":"b","pinned":true}),
+        json!({"title":"ok","body":"b","pinned":"true"}),
+        json!({"title":"ok","body":"b","pinned":true,"id":99}), // pk
+        json!({"title":"ok","body":"b","pinned":true,"internal":"pwn"}), // read-only
+        json!({"title":"ok","body":"b","pinned":true,"nope":1}),
+    ] {
+        match a.create(obj(payload.clone())).await {
+            Err(AdapterError::Validation(e)) => assert!(!e.is_empty()),
+            other => panic!("{payload} -> {other:?}"),
+        }
+    }
+    assert_eq!(a.list(&ListQuery::default()).await.unwrap().total, 0);
+}
+
+#[tokio::test]
+async fn list_pagination_sort_filter_search() {
+    let (_db, a) = setup().await;
+    for i in 0..7 {
+        a.create(obj(json!({"title":format!("n{i}"),"body":"b","pinned":i % 2 == 0}))).await.unwrap();
+    }
+    a.create(obj(json!({"title":"100%_sure","body":"b","pinned":false}))).await.unwrap();
+
+    let p = a.list(&ListQuery { per_page: 3, page: 2, ..Default::default() }).await.unwrap();
+    assert_eq!((p.total, p.results.len()), (8, 3));
+    assert_eq!(p.results[0]["id"], 5); // default sort is newest first
+
+    let asc = a
+        .list(&ListQuery { sort: Some(("id".into(), SortDirection::Asc)), per_page: 2, ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(asc.results[0]["id"], 1);
+
+    let pinned = a
+        .list(&ListQuery {
+            filters: vec![Filter { field: "pinned".into(), value: "true".into() }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(pinned.total, 4);
+
+    // LIKE wildcards in user input are literal.
+    for (term, expected) in [("n3", 1), ("N", 7), ("100%", 1), ("%", 1), ("_", 1), ("zzz", 0)] {
+        let r = a.list(&ListQuery { search: Some(term.into()), ..Default::default() }).await.unwrap();
+        assert_eq!(r.total, expected, "search {term:?}");
+    }
+
+    let beyond = a.list(&ListQuery { page: 99, ..Default::default() }).await.unwrap();
+    assert!(beyond.results.is_empty());
+    assert!(matches!(
+        a.list(&ListQuery { page: u64::MAX, per_page: 100, ..Default::default() }).await,
+        Err(AdapterError::BadRequest(_))
+    ));
+}
+
+#[tokio::test]
+async fn sql_injection_attempts_are_inert() {
+    let (db, a) = setup().await;
+    let evil = "x'); DROP TABLE notes; --";
+    // Stored as data (too long for title, so use body).
+    a.create(obj(json!({"title":"t","body":evil,"pinned":false}))).await.unwrap();
+
+    for q in [
+        ListQuery { search: Some(evil.into()), ..Default::default() },
+        ListQuery { sort: Some((evil.into(), SortDirection::Asc)), ..Default::default() },
+        ListQuery { filters: vec![Filter { field: evil.into(), value: "1".into() }], ..Default::default() },
+        ListQuery {
+            filters: vec![Filter { field: "pinned".into(), value: evil.into() }],
+            ..Default::default()
+        },
+    ] {
+        let r = a.list(&q).await;
+        assert!(matches!(r, Ok(_) | Err(AdapterError::BadRequest(_))), "{r:?}");
+    }
+    let s = a.list(&ListQuery { search: Some(evil.into()), ..Default::default() }).await.unwrap();
+    assert_eq!(s.total, 0); // searchable is title only; no match, no error
+
+    // Table survived and the evil body round-trips verbatim.
+    assert_eq!(a.get(1).await.unwrap()["body"], evil);
+    db.execute_unprepared("SELECT count(*) FROM notes").await.unwrap();
+}
+
+#[tokio::test]
+async fn conditional_writes_detect_changes_atomically() {
+    let (_db, a) = setup().await;
+    let c = a.create(obj(json!({"title":"v1","body":"b","pinned":false}))).await.unwrap();
+    let tag = etag(&c);
+
+    // Matching etag: write succeeds and the etag moves.
+    let u = a.update(1, obj(json!({"title":"v2"})), true, Some(&tag)).await.unwrap();
+    assert_ne!(etag(&u), tag);
+    // Stale etag: rejected, nothing written.
+    assert!(matches!(
+        a.update(1, obj(json!({"title":"v3"})), true, Some(&tag)).await,
+        Err(AdapterError::Conflict)
+    ));
+    assert!(matches!(a.delete(1, Some(&tag)).await, Err(AdapterError::Conflict)));
+    assert_eq!(a.get(1).await.unwrap()["title"], "v2");
+    // Unknown id is NotFound, not Conflict.
+    assert!(matches!(
+        a.update(9, obj(json!({"title":"x"})), true, Some(&tag)).await,
+        Err(AdapterError::NotFound)
+    ));
+    assert!(matches!(a.delete(9, Some(&tag)).await, Err(AdapterError::NotFound)));
+    a.delete(1, Some(&etag(&u))).await.unwrap();
+}
+
+#[tokio::test]
+async fn racing_writers_with_the_same_etag_cannot_both_win() {
+    let (_db, a) = setup().await;
+    let a = std::sync::Arc::new(a);
+    for round in 0..20 {
+        let c = a.create(obj(json!({"title":"t","body":"b","pinned":false}))).await.unwrap();
+        let (id, tag) = (c["id"].as_i64().unwrap(), etag(&c));
+        let writers = (0..8).map(|i| {
+            let (a, tag) = (a.clone(), tag.clone());
+            tokio::spawn(async move {
+                a.update(id, obj(json!({"title": format!("w{i}")})), true, Some(&tag)).await
+            })
+        });
+        let mut wins = 0;
+        for w in writers {
+            match w.await.unwrap() {
+                Ok(_) => wins += 1,
+                Err(AdapterError::Conflict) => {}
+                Err(e) => panic!("round {round}: unexpected {e:?}"),
+            }
+        }
+        assert_eq!(wins, 1, "round {round}: exactly one writer may win");
+    }
+}
+
+#[tokio::test]
+async fn schema_check_accepts_matching_and_flags_drift() {
+    use caravel_orm::sea_orm::ConnectionTrait;
+    let (db, _a) = setup().await;
+    assert_eq!(check_schema::<note::Model>(&db).await.unwrap(), Vec::<String>::new());
+
+    // Drift: shorter VARCHAR, nullable title, extra column, wrong type, missing column.
+    db.execute_unprepared("DROP TABLE notes").await.unwrap();
+    db.execute_unprepared(
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title VARCHAR(50) NULL, \
+         body INTEGER NOT NULL, extra TEXT NOT NULL DEFAULT '', score BIGINT NULL, \
+         internal TEXT NOT NULL DEFAULT 'x')",
+    )
+    .await
+    .unwrap();
+    let problems = check_schema::<note::Model>(&db).await.unwrap().join("\n");
+    for expected in [
+        "Note.title: max_length is Some(20) in the model but the column is declared 'varchar(50)'",
+        "Note.title: model says required but the column is nullable",
+        "Note.body: text field but column type is 'integer'",
+        "Note.pinned: no such column in the database",
+        "database column 'extra' has no model field",
+    ] {
+        assert!(problems.contains(expected), "missing {expected:?} in:\n{problems}");
+    }
+
+    db.execute_unprepared("DROP TABLE notes").await.unwrap();
+    assert!(check_schema::<note::Model>(&db).await.unwrap()[0].contains("does not exist"));
+}
+
+#[test]
+fn macro_ui() {
+    let t = trybuild::TestCases::new();
+    t.pass("tests/ui/pass_*.rs");
+    t.compile_fail("tests/ui/fail_*.rs");
+}

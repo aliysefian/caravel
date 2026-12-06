@@ -1,0 +1,139 @@
+//! Project-side command runner.
+//!
+//! A Caravel project is an ordinary Rust binary whose `main` is
+//! `caravel_cli::run::<MyProject>().await`. That binary then has the
+//! `migrate`, `runserver` and `createsuperuser` commands, because only the
+//! project knows its own migrations and models. The global `caravel` tool
+//! (see `main.rs`) provides `new` and forwards the other commands to
+//! `cargo run` in the project directory.
+
+mod commands;
+mod scaffold;
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+
+use axum::Router;
+use caravel_admin::{AdminConfig, AdminSite};
+use clap::{Parser, Subcommand};
+use sea_orm::DatabaseConnection;
+use sea_orm_migration::MigratorTrait;
+
+pub use commands::CliError;
+pub use scaffold::{ScaffoldError, new_project};
+
+/// What a project must tell the framework.
+pub trait Project: 'static {
+    type Migrator: MigratorTrait;
+
+    /// The admin with exactly the models this project exposes. The CLI uses it to
+    /// validate model names in `grant`/`revoke`.
+    fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite;
+
+    /// The full application router. Override to add your own routes; remember to wrap
+    /// them with `caravel_http::apply_base_layers`.
+    fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
+        Self::admin_site(db, config).router()
+    }
+}
+
+pub const DEFAULT_DATABASE_URL: &str = "sqlite://db.sqlite3?mode=rwc";
+
+#[derive(Parser)]
+#[command(version, about = "Caravel project commands")]
+pub struct Cli {
+    /// SQLite database URL.
+    #[arg(long, env = "DATABASE_URL", default_value = DEFAULT_DATABASE_URL, global = true)]
+    pub database_url: String,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Apply all pending migrations (explicit, version-controlled; never destructive on its own).
+    Migrate {
+        /// List migrations and their status instead of applying them.
+        #[arg(long)]
+        status: bool,
+    },
+    /// Start the server. Binds to localhost unless told it sits behind a TLS proxy.
+    Runserver {
+        #[arg(long, default_value = "127.0.0.1:8000")]
+        addr: std::net::SocketAddr,
+        /// Assert that a TLS-terminating reverse proxy fronts this process.
+        /// Allows non-loopback binds and marks session cookies `Secure`.
+        #[arg(long)]
+        behind_tls_proxy: bool,
+        /// Additional trusted `Origin` (e.g. https://admin.example.com). Repeatable.
+        #[arg(long = "trusted-origin")]
+        trusted_origins: Vec<String>,
+    },
+    /// Create a fully privileged administrator. The password is read from the terminal
+    /// (hidden) or, when stdin is not a terminal, from the first line of stdin.
+    Createsuperuser {
+        #[arg(long)]
+        username: String,
+    },
+    /// Create a restricted account that can do nothing until `grant`ed permissions.
+    Createuser {
+        #[arg(long)]
+        username: String,
+    },
+    /// Grant a user actions on a model: `--actions view,add,change,delete` or `all`.
+    Grant {
+        #[arg(long)]
+        username: String,
+        /// Model slug, e.g. `posts`; must be registered in the project's admin.
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        actions: String,
+    },
+    /// Remove previously granted actions.
+    Revoke {
+        #[arg(long)]
+        username: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        actions: String,
+    },
+    /// Show a user's privileges.
+    Permissions {
+        #[arg(long)]
+        username: String,
+    },
+}
+
+/// Entry point for project binaries.
+pub async fn run<P: Project>() -> ExitCode {
+    run_with::<P>(std::env::args_os()).await
+}
+
+pub async fn run_with<P: Project>(args: impl IntoIterator<Item = OsString>) -> ExitCode {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = e.print();
+            return ExitCode::from(u8::try_from(e.exit_code()).unwrap_or(2));
+        }
+    };
+    init_tracing();
+    match commands::execute::<P>(cli).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn init_tracing() {
+    use tracing_subscriber::EnvFilter;
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")),
+        )
+        .try_init();
+}

@@ -1,0 +1,26 @@
+//! Core types shared by every Caravel crate.
+//!
+//! This crate has no dependency on HTTP, the database or any other framework
+//! crate. It defines:
+//!
+//! * static model metadata ([`ModelMeta`], [`FieldMeta`]),
+//! * server-side payload validation ([`validate_payload`]),
+//! * list-query allowlisting ([`ListQuery`]),
+//! * the object-safe, type-erased CRUD trait ([`ModelAdapter`]).
+
+mod adapter;
+mod error;
+mod etag;
+mod meta;
+mod query;
+mod validate;
+
+pub use adapter::{ModelAdapter, Page, Record};
+pub use error::{AdapterError, ValidationErrors};
+pub use etag::etag;
+pub use meta::{FieldKind, FieldMeta, ModelMeta};
+pub use query::{DEFAULT_PER_PAGE, Filter, ListQuery, MAX_PER_PAGE, SortDirection};
+pub use validate::{PayloadMode, validate_payload};
+
+/// JSON object used for record payloads.
+pub type JsonMap = serde_json::Map<String, serde_json::Value>;

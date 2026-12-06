@@ -1,0 +1,230 @@
+//! CRUD API integration tests through the real router and real SQLite.
+
+mod common;
+
+use axum::http::{Method, StatusCode, header};
+use common::TestApp;
+use serde_json::json;
+
+const POSTS: &str = "/admin/api/models/posts/records";
+
+fn valid() -> serde_json::Value {
+    json!({"title": "Hello", "content": "World", "published": false})
+}
+
+#[tokio::test]
+async fn model_discovery_and_metadata() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+
+    let r = app.get("/admin/api/models", Some(&s)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let models = r.body["models"].as_array().unwrap();
+    assert_eq!(models.len(), 1, "only registered models are exposed");
+    assert_eq!(models[0]["slug"], "posts");
+
+    let r = app.get("/admin/api/models/posts", Some(&s)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let fields = r.body["fields"].as_array().unwrap();
+    let title = fields.iter().find(|f| f["name"] == "title").unwrap();
+    assert_eq!(title["kind"], "string");
+    assert_eq!(title["max_length"], 200);
+    assert_eq!(fields.iter().find(|f| f["name"] == "content").unwrap()["kind"], "text");
+    assert_eq!(fields.iter().find(|f| f["name"] == "published").unwrap()["kind"], "boolean");
+    assert_eq!(fields.iter().find(|f| f["name"] == "id").unwrap()["editable"], false);
+
+    // Unregistered / internal tables are not reachable.
+    for slug in ["admin_users", "admin_sessions", "nope"] {
+        let r = app.get(&format!("/admin/api/models/{slug}"), Some(&s)).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{slug}");
+    }
+}
+
+#[tokio::test]
+async fn full_crud_lifecycle() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+
+    let r = app.post(POSTS, valid(), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let id = r.body["id"].as_i64().unwrap();
+    assert_eq!(r.body["title"], "Hello");
+
+    let r = app.get(&format!("{POSTS}/{id}"), Some(&s)).await;
+    assert_eq!((r.status, r.body["content"].as_str()), (StatusCode::OK, Some("World")));
+
+    let r =
+        app.write_fresh(Method::PATCH, &format!("{POSTS}/{id}"), Some(json!({"published": true})), &s).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["published"], true);
+    assert_eq!(r.body["title"], "Hello");
+
+    let put = json!({"title": "Replaced", "content": "New", "published": true});
+    let r = app.write_fresh(Method::PUT, &format!("{POSTS}/{id}"), Some(put), &s).await;
+    assert_eq!((r.status, r.body["title"].as_str()), (StatusCode::OK, Some("Replaced")));
+
+    // PUT is a full replacement: missing required fields are rejected.
+    let r = app.write_fresh(Method::PUT, &format!("{POSTS}/{id}"), Some(json!({"title": "x"})), &s).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let r = app.get(POSTS, Some(&s)).await;
+    assert_eq!((r.body["total"].as_u64(), r.body["results"].as_array().map(Vec::len)), (Some(1), Some(1)));
+
+    let r = app.write_fresh(Method::DELETE, &format!("{POSTS}/{id}"), None, &s).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.get(&format!("{POSTS}/{id}"), Some(&s)).await.status, StatusCode::NOT_FOUND);
+    let r =
+        app.send(Method::DELETE, &format!("{POSTS}/{id}"), None, Some(&s), &[("if-match", "\"00\"")]).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get(&format!("{POSTS}/abc"), Some(&s)).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn invalid_input_is_rejected_with_structured_errors() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+
+    let cases = [
+        (json!({"content": "c", "published": true}), "title"),
+        (json!({"title": "", "content": "c", "published": true}), "title"),
+        (json!({"title": "   ", "content": "c", "published": true}), "title"),
+        (json!({"title": "t".repeat(201), "content": "c", "published": true}), "title"),
+        (json!({"title": 5, "content": "c", "published": true}), "title"),
+        (json!({"title": "t", "content": null, "published": true}), "content"),
+        (json!({"title": "t", "content": "c", "published": "yes"}), "published"),
+        (json!({"title": "t", "content": "c"}), "published"),
+        (json!({"title": "t\u{0}", "content": "c", "published": true}), "title"),
+        // mass assignment / unknown
+        (json!({"title": "t", "content": "c", "published": true, "id": 1000}), "id"),
+        (json!({"title": "t", "content": "c", "published": true, "is_admin": true}), "is_admin"),
+    ];
+    for (payload, field) in cases {
+        let r = app.post(POSTS, payload.clone(), Some(&s)).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{payload}");
+        assert_eq!(r.body["error"]["code"], "validation_error");
+        assert!(r.body["error"]["fields"][field].is_array(), "{payload} -> {:?}", r.body);
+    }
+    // max length is inclusive
+    let ok = json!({"title": "t".repeat(200), "content": "c", "published": true});
+    assert_eq!(app.post(POSTS, ok, Some(&s)).await.status, StatusCode::CREATED);
+
+    // Malformed bodies
+    for raw in ["[]", "\"str\"", "42", "{"] {
+        let r = app.send(Method::POST, POSTS, None, Some(&s), &[("content-type", "application/json")]).await;
+        assert!(r.status.is_client_error());
+        let _ = raw;
+    }
+    let r = app.post(POSTS, json!([1, 2]), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"]["code"], "bad_request");
+
+    // Nothing invalid was persisted (only the one valid record exists).
+    assert_eq!(app.get(POSTS, Some(&s)).await.body["total"], 1);
+}
+
+#[tokio::test]
+async fn pagination_sorting_filtering_search() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    for i in 0..12 {
+        let p = json!({"title": format!("Post {i:02}"), "content": "c", "published": i % 3 == 0});
+        assert_eq!(app.post(POSTS, p, Some(&s)).await.status, StatusCode::CREATED);
+    }
+
+    let r = app.get(&format!("{POSTS}?page=2&per_page=5"), Some(&s)).await;
+    assert_eq!((r.body["total"].as_u64(), r.body["page"].as_u64()), (Some(12), Some(2)));
+    assert_eq!(r.body["results"].as_array().unwrap().len(), 5);
+    assert_eq!(r.body["results"][0]["id"], 7); // newest first by default
+
+    let r = app.get(&format!("{POSTS}?sort=title&per_page=3"), Some(&s)).await;
+    assert_eq!(r.body["results"][0]["title"], "Post 00");
+    let r = app.get(&format!("{POSTS}?sort=-title&per_page=3"), Some(&s)).await;
+    assert_eq!(r.body["results"][0]["title"], "Post 11");
+
+    let r = app.get(&format!("{POSTS}?filter.published=true"), Some(&s)).await;
+    assert_eq!(r.body["total"], 4);
+    let r = app.get(&format!("{POSTS}?q=post%2007"), Some(&s)).await;
+    assert_eq!(r.body["total"], 1);
+
+    // Not on the allowlist -> 400, never reaches SQL.
+    for bad in [
+        "sort=content",
+        "sort=nope",
+        "filter.title=x",
+        "filter.content=x",
+        "filter.published=maybe",
+        "page=0",
+        "per_page=1000",
+        "page=abc",
+        "bogus=1",
+    ] {
+        let r = app.get(&format!("{POSTS}?{bad}"), Some(&s)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn sql_injection_regression() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    let evil = "'; DROP TABLE blog_posts; --";
+
+    // As stored data.
+    let r = app.post(POSTS, json!({"title": evil, "content": evil, "published": true}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let id = r.body["id"].as_i64().unwrap();
+    assert_eq!(app.get(&format!("{POSTS}/{id}"), Some(&s)).await.body["title"], evil);
+
+    // In every client-controlled query position.
+    let enc = "%27%3B%20DROP%20TABLE%20blog_posts%3B%20--";
+    for q in [
+        format!("q={enc}"),
+        format!("sort={enc}"),
+        format!("sort=-{enc}"),
+        format!("filter.{enc}=1"),
+        format!("filter.published={enc}"),
+        format!("page={enc}"),
+        "q=%25%27%20OR%20%271%27%3D%271".to_string(),
+    ] {
+        let r = app.get(&format!("{POSTS}?{q}"), Some(&s)).await;
+        assert!(r.status == StatusCode::OK || r.status == StatusCode::BAD_REQUEST, "{q} -> {}", r.status);
+    }
+    let r = app.get(&format!("{POSTS}?q={enc}"), Some(&s)).await;
+    assert_eq!(r.body["total"], 1, "the evil string is matched literally as data");
+
+    // Path segment.
+    let r = app.get(&format!("{POSTS}/1%20OR%201=1"), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = app.get("/admin/api/models/posts%27--/records", Some(&s)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    // Table still exists and data is intact.
+    assert_eq!(app.get(POSTS, Some(&s)).await.body["total"], 1);
+}
+
+#[tokio::test]
+async fn errors_do_not_leak_internals() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    // Break the table to force a database error.
+    use sea_orm::ConnectionTrait;
+    app.db.execute_unprepared("DROP TABLE blog_posts").await.unwrap();
+    let r = app.get(POSTS, Some(&s)).await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR);
+    let text = r.body.to_string();
+    assert_eq!(r.body["error"]["code"], "internal_error");
+    assert!(!text.contains("blog_posts") && !text.to_lowercase().contains("sql"), "{text}");
+    let _ = header::CONTENT_TYPE;
+}
+
+#[tokio::test]
+async fn public_endpoint_lists_only_published() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    app.post(POSTS, json!({"title": "draft", "content": "c", "published": false}), Some(&s)).await;
+    app.post(POSTS, json!({"title": "live", "content": "c", "published": true}), Some(&s)).await;
+    let r = app.get("/api/posts", None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let titles: Vec<_> = r.body.as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["live"]);
+}

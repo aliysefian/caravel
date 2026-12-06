@@ -1,0 +1,5 @@
+error: `text` and `max_length` are mutually exclusive
+ --> tests/ui/fail_text_and_max.rs:8:46
+  |
+8 |     #[admin(text, max_length = 3)] pub name: String,
+  |                                              ^^^^^^

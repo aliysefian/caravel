@@ -1,0 +1,169 @@
+#![allow(dead_code)]
+use std::net::SocketAddr;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use blog::migrator::Migrator;
+use caravel_admin::{AdminConfig, auth};
+use http_body_util::BodyExt;
+use sea_orm::DatabaseConnection;
+use sea_orm_migration::MigratorTrait;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+pub const PASSWORD: &str = "correct horse battery";
+
+/// A real SQLite file in a temp dir, fully migrated, with one administrator.
+pub struct TestApp {
+    pub router: Router,
+    pub db: DatabaseConnection,
+    pub _dir: tempfile::TempDir,
+}
+
+#[derive(Clone)]
+pub struct Session {
+    pub cookie: String,
+    pub csrf: String,
+}
+
+pub struct Resp {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Value,
+}
+
+impl TestApp {
+    pub async fn new() -> Self {
+        Self::with_config(AdminConfig::default()).await
+    }
+
+    pub async fn with_config(config: AdminConfig) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}?mode=rwc", dir.path().join("test.sqlite3").display());
+        let db = caravel_orm::connect(&url).await.unwrap();
+        Migrator::up(&db, None).await.unwrap();
+        auth::create_admin_user(&db, "admin", PASSWORD).await.unwrap();
+        let router = blog::router(db.clone(), config);
+        Self { router, db, _dir: dir }
+    }
+
+    pub async fn send(
+        &self,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+        session: Option<&Session>,
+        extra: &[(&str, &str)],
+    ) -> Resp {
+        let mut b = Request::builder().method(method).uri(uri).header(header::HOST, "localhost:8000");
+        if body.is_some() {
+            b = b.header(header::CONTENT_TYPE, "application/json");
+        }
+        if let Some(s) = session {
+            b = b.header(header::COOKIE, &s.cookie).header("x-csrf-token", &s.csrf);
+        }
+        for (k, v) in extra {
+            b = b.header(*k, *v);
+        }
+        let mut req = b.body(Body::from(body.map(|v| v.to_string()).unwrap_or_default())).unwrap();
+        let ip = extra.iter().find(|(k, _)| *k == "x-test-ip").map_or("127.0.0.1:5555", |(_, v)| v);
+        req.extensions_mut().insert(ConnectInfo(ip.parse::<SocketAddr>().unwrap()));
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let (parts, body) = res.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        let body =
+            serde_json::from_slice(&bytes).unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into()));
+        Resp { status: parts.status, headers: parts.headers, body }
+    }
+
+    /// Authenticated by cookie only: no CSRF header at all.
+    pub async fn send_cookie_only(
+        &self,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+        cookie: &str,
+        extra: &[(&str, &str)],
+    ) -> Resp {
+        let mut all = vec![("cookie", cookie)];
+        all.extend_from_slice(extra);
+        self.send(method, uri, body, None, &all).await
+    }
+
+    pub async fn send_raw(&self, method: Method, uri: &str, body: &str, content_type: &str) -> Resp {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::HOST, "localhost:8000")
+            .header(header::CONTENT_TYPE, content_type)
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let (parts, body) = res.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        let body =
+            serde_json::from_slice(&bytes).unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into()));
+        Resp { status: parts.status, headers: parts.headers, body }
+    }
+
+    /// Current quoted ETag of a record (via GET).
+    pub async fn etag(&self, uri: &str, s: &Session) -> String {
+        let r = self.get(uri, Some(s)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        r.headers.get(header::ETAG).expect("ETag header").to_str().unwrap().to_owned()
+    }
+
+    /// Write with a fresh `If-Match` taken from the record's current state.
+    pub async fn write_fresh(&self, method: Method, uri: &str, body: Option<Value>, s: &Session) -> Resp {
+        let tag = self.etag(uri, s).await;
+        self.send(method, uri, body, Some(s), &[("if-match", &tag)]).await
+    }
+
+    pub async fn get(&self, uri: &str, s: Option<&Session>) -> Resp {
+        self.send(Method::GET, uri, None, s, &[]).await
+    }
+
+    pub async fn post(&self, uri: &str, body: Value, s: Option<&Session>) -> Resp {
+        self.send(Method::POST, uri, Some(body), s, &[]).await
+    }
+
+    pub async fn login_as(&self, user: &str, password: &str, ip: &str) -> Resp {
+        self.send(
+            Method::POST,
+            "/admin/api/login",
+            Some(json!({"username": user, "password": password})),
+            None,
+            &[("x-test-ip", ip)],
+        )
+        .await
+    }
+
+    /// Create a restricted account (no permissions yet) and sign in as it.
+    pub async fn restricted_session(&self, username: &str) -> Session {
+        auth::create_user(&self.db, username, PASSWORD, false).await.unwrap();
+        self.session_for(username).await
+    }
+
+    pub async fn session_for(&self, username: &str) -> Session {
+        let r = self.login_as(username, PASSWORD, "127.0.0.1:5556").await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        let cookie = r.headers.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+        Session {
+            cookie: cookie.split(';').next().unwrap().to_owned(),
+            csrf: r.body["csrf_token"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    pub async fn login(&self) -> Session {
+        let r = self.login_as("admin", PASSWORD, "127.0.0.1:5555").await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        let cookie = r.headers.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+        Session {
+            cookie: cookie.split(';').next().unwrap().to_owned(),
+            csrf: r.body["csrf_token"].as_str().unwrap().to_owned(),
+        }
+    }
+}

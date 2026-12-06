@@ -1,0 +1,15 @@
+[package]
+name = "caravel-macros"
+description = "Procedural macros for Caravel (independent of every runtime crate)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = "3"
+quote = { workspace = true }
+proc-macro2 = { workspace = true }

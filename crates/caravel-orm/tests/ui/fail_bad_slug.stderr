@@ -1,0 +1,5 @@
+error: slug must be non-empty lowercase ASCII [a-z0-9_-]
+ --> tests/ui/fail_bad_slug.rs:5:32
+  |
+5 | #[admin(name = "Thing", slug = "Bad Slug")]
+  |                                ^^^^^^^^^^

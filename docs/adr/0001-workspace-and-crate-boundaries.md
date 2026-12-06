@@ -1,0 +1,37 @@
+# ADR-0001: Native Rust workspace and crate boundaries
+
+**Status:** Accepted
+
+## Context
+The goal is a Django-inspired *native* Rust framework. No Python bindings, PyO3, hybrid runtimes or
+Django compatibility. The initial scope allows at most six framework crates.
+
+## Decision
+One Cargo workspace, six framework crates, with dependencies pointing only downward:
+
+```
+caravel-macros   (syn/quote only; no Caravel dependency)
+caravel-core     (serde, thiserror, async-trait; no Caravel dependency)
+      ▲
+caravel-http     → core                      (axum, tower-http)
+caravel-orm      → core, macros              (sea-orm)
+caravel-admin    → core, http                (+ orm as dev-dependency only)
+caravel-cli      → admin, http, orm
+examples/blog     → everything above          (an application, not a framework crate)
+```
+
+* `core` never depends on a higher-level crate and has no HTTP or database dependency.
+* `macros` emits paths under `::caravel_orm::…` but does not depend on it; the trait and derive share
+  the name `AdminModel` (different namespaces) and are re-exported together from `caravel-orm`.
+* `admin` registers models through the object-safe `ModelAdapter` trait from `core`, so it does not
+  need the ORM at all (see ADR-0004).
+* No global mutable state anywhere: the registry is a value owned by the application.
+
+## Alternatives considered
+* Fewer crates (merge `http` into `admin`): rejected; the error type, layers, rate limiter and bind policy are
+  useful to application routes too (the blog uses `apply_base_layers` for its own routes).
+* A separate `caravel-auth` crate: deferred; it would be a seventh crate. Auth currently lives in `admin`.
+
+## Consequences
+Compile-time and conceptual boundaries are enforced by the manifest graph. `caravel-admin` owning the auth
+tables is a deliberate simplification that should be revisited if non-admin authentication is added.

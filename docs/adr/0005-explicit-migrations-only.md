@@ -1,0 +1,21 @@
+# ADR-0005: Explicit, version-controlled migrations only
+
+**Status:** Accepted
+
+## Decision
+Schema changes are `sea-orm-migration` files committed to the repository. The framework never diffs models
+against the database, never alters schema automatically, and never runs destructive steps on its own.
+`migrate` applies pending migrations (idempotent); `migrate --status` lists them; `runserver` refuses to start while
+migrations are pending. `down` is available to library users through `MigratorTrait` but is not a CLI command.
+
+The admin's own tables ship as `caravel_admin::migrations()`, which applications prepend to their migrator, so a
+single `migrate` applies everything. The admin migration has an **explicit, stable name**
+(`m20260101_000000_caravel_admin_auth`) rather than one derived from a file name, because names are persisted in
+user databases. (An early run recorded it as `migration`; caught and fixed before any release.)
+
+## Deferred
+`makemigrations` and schema diffing, per the brief.
+
+## Verification
+`examples/blog/tests/migrations.rs`: expected schema (columns, NOT NULL, `VARCHAR(200)`), repeat runs preserve
+records across fresh connections, and a partially-applied state resumes without losing rows.

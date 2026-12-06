@@ -1,0 +1,5 @@
+error: String fields must declare `#[admin(max_length = N)]` or `#[admin(text)]`
+ --> tests/ui/fail_string_without_length.rs:8:15
+  |
+8 |     pub name: String,
+  |               ^^^^^^

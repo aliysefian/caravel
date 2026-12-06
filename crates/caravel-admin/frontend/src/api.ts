@@ -1,0 +1,192 @@
+// Thin client for the Caravel admin API. Everything the UI renders is driven by
+// the metadata returned from /models; nothing here knows about a specific model.
+
+export type FieldKind = 'integer' | 'string' | 'text' | 'boolean'
+
+export interface FieldMeta {
+  name: string
+  label: string
+  kind: FieldKind
+  max_length: number | null
+  nullable: boolean
+  primary_key: boolean
+  auto: boolean
+  editable: boolean
+  blank: boolean
+  sortable: boolean
+  filterable: boolean
+  searchable: boolean
+}
+
+export interface ModelMeta {
+  name: string
+  slug: string
+  verbose_name: string
+  verbose_name_plural: string
+  fields: FieldMeta[]
+}
+
+export type RecordData = Record<string, unknown>
+
+export interface Page {
+  results: RecordData[]
+  total: number
+  page: number
+  per_page: number
+}
+
+export interface Permissions {
+  is_superuser: boolean
+  /** model slug -> actions the user holds: view, add, change, delete */
+  models: Record<string, string[]>
+}
+
+export interface Session {
+  user: { username: string }
+  csrf_token: string
+  permissions: Permissions
+}
+
+export interface AuditEntry {
+  id: number
+  at: number
+  username: string
+  event: string
+  model: string | null
+  record_id: number | null
+  detail: unknown
+}
+
+export interface AuditPage {
+  results: AuditEntry[]
+  total: number
+  page: number
+  per_page: number
+}
+
+/** A record together with the ETag that must accompany any update or delete of it. */
+export interface Versioned {
+  record: RecordData
+  etag: string
+}
+
+export const NON_FIELD = '__all__'
+
+export class ApiRequestError extends Error {
+  status: number
+  code: string
+  fields: Record<string, string[]>
+  constructor(status: number, code: string, message: string, fields: Record<string, string[]> = {}) {
+    super(message)
+    this.name = 'ApiRequestError'
+    this.status = status
+    this.code = code
+    this.fields = fields
+  }
+}
+
+let csrfToken = ''
+export const setCsrfToken = (t: string) => {
+  csrfToken = t
+}
+
+const BASE = '/admin/api'
+
+/** The record was changed by someone else since it was loaded (HTTP 412). */
+export const isConflict = (e: unknown) => e instanceof ApiRequestError && e.status === 412
+
+async function request<T>(method: string, path: string, body?: unknown, ifMatch?: string): Promise<T> {
+  return (await requestRaw<T>(method, path, body, ifMatch)).data
+}
+
+async function requestRaw<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  ifMatch?: string,
+): Promise<{ data: T; etag: string }> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (ifMatch) headers['If-Match'] = ifMatch
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken
+  let res: Response
+  try {
+    res = await fetch(BASE + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'same-origin',
+    })
+  } catch {
+    throw new ApiRequestError(0, 'network_error', 'Could not reach the server.')
+  }
+  const etag = res.headers.get('ETag') ?? ''
+  if (res.status === 204) return { data: undefined as T, etag }
+  let data: unknown = null
+  try {
+    data = await res.json()
+  } catch {
+    /* non-JSON body */
+  }
+  if (!res.ok) {
+    const e = (data as { error?: { code?: string; message?: string; fields?: Record<string, string[]> } } | null)
+      ?.error
+    throw new ApiRequestError(res.status, e?.code ?? 'error', e?.message ?? `Request failed (${res.status}).`, e?.fields)
+  }
+  return { data: data as T, etag }
+}
+
+export interface ListParams {
+  page: number
+  perPage: number
+  sort: string | null // "field" or "-field"
+  search: string
+  filters: Record<string, string>
+}
+
+export const api = {
+  async session(): Promise<Session | null> {
+    try {
+      const s = await request<Session>('GET', '/session')
+      setCsrfToken(s.csrf_token)
+      return s
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.status === 401) return null
+      throw e
+    }
+  },
+  async login(username: string, password: string): Promise<Session> {
+    const s = await request<Session>('POST', '/login', { username, password })
+    setCsrfToken(s.csrf_token)
+    return s
+  },
+  async logout(): Promise<void> {
+    await request<void>('POST', '/logout')
+    setCsrfToken('')
+  },
+  models: () => request<{ models: ModelMeta[]; permissions: Permissions }>('GET', '/models'),
+  list(slug: string, p: ListParams): Promise<Page> {
+    const q = new URLSearchParams({ page: String(p.page), per_page: String(p.perPage) })
+    if (p.sort) q.set('sort', p.sort)
+    if (p.search) q.set('q', p.search)
+    for (const [k, v] of Object.entries(p.filters)) if (v !== '') q.set(`filter.${k}`, v)
+    return request<Page>('GET', `/models/${encodeURIComponent(slug)}/records?${q}`)
+  },
+  create: (slug: string, data: RecordData) =>
+    request<RecordData>('POST', `/models/${encodeURIComponent(slug)}/records`, data),
+  async get(slug: string, id: unknown): Promise<Versioned> {
+    const r = await requestRaw<RecordData>('GET', `${recordPath(slug, id)}`)
+    return { record: r.data, etag: r.etag }
+  },
+  /** Full replacement, conditional on the ETag of the version the user edited. */
+  async update(slug: string, id: unknown, data: RecordData, etag: string): Promise<Versioned> {
+    const r = await requestRaw<RecordData>('PUT', recordPath(slug, id), data, etag)
+    return { record: r.data, etag: r.etag }
+  },
+  remove: (slug: string, id: unknown, etag: string) =>
+    request<void>('DELETE', recordPath(slug, id), undefined, etag),
+  audit: (page: number) => request<AuditPage>('GET', `/audit?page=${page}&per_page=25`),
+}
+
+const recordPath = (slug: string, id: unknown) =>
+  `/models/${encodeURIComponent(slug)}/records/${encodeURIComponent(String(id))}`

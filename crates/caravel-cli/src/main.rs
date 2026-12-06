@@ -1,0 +1,84 @@
+//! The global `caravel` tool.
+//!
+//! `new` creates a project. `migrate`, `runserver` and `createsuperuser`
+//! belong to the project binary (it alone knows the project's migrations and
+//! models), so here they are forwarded to `cargo run` in the current directory.
+
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "caravel", version, about = "Caravel command-line tool")]
+struct Args {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create a new project directory with a working example model.
+    New {
+        name: String,
+        /// Directory containing the Caravel `crates/` (defaults to the checkout this tool was built from).
+        #[arg(long)]
+        framework_path: Option<PathBuf>,
+    },
+    /// Forwarded to the project: apply pending migrations.
+    #[command(disable_help_flag = true)]
+    Migrate {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: start the server.
+    #[command(disable_help_flag = true)]
+    Runserver {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: create an administrator.
+    #[command(disable_help_flag = true)]
+    Createsuperuser {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+fn main() -> ExitCode {
+    match Args::parse().command {
+        Cmd::New { name, framework_path } => {
+            match caravel_cli::new_project(std::path::Path::new("."), &name, framework_path.as_deref()) {
+                Ok(dir) => {
+                    println!(
+                        "Created {}.\nNext:\n  cd {name}\n  caravel migrate\n  caravel createsuperuser --username admin\n  caravel runserver",
+                        dir.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Cmd::Migrate { args } => forward("migrate", args),
+        Cmd::Runserver { args } => forward("runserver", args),
+        Cmd::Createsuperuser { args } => forward("createsuperuser", args),
+    }
+}
+
+fn forward(command: &str, args: Vec<String>) -> ExitCode {
+    if !std::path::Path::new("Cargo.toml").is_file() {
+        eprintln!("error: no Cargo.toml in the current directory; run this from a Caravel project");
+        return ExitCode::FAILURE;
+    }
+    match Command::new("cargo").args(["run", "--quiet", "--", command]).args(args).status() {
+        Ok(s) if s.success() => ExitCode::SUCCESS,
+        Ok(s) => ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
+        Err(e) => {
+            eprintln!("error: could not run cargo: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
