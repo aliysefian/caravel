@@ -28,6 +28,8 @@ implemented and covered by the tests named; the limitations are real.
 | Lost-update protection (mandatory `If-Match`, atomic conditional write) | `blog/tests/concurrency.rs`, `orm/tests/crud.rs` |
 | Parameterised SQL; sort/filter/search allowlists; LIKE wildcard escaping | `sql_injection_regression`, `pagination_sorting_filtering_search`, `orm/tests/crud.rs::sql_injection_attempts_are_inert` |
 | Safe error responses (no SQL/table names) | `errors_do_not_leak_internals` |
+| Shared login limits across instances (Redis) | `caravel-http/tests/redis_limiter.rs`, `blog/tests/redis.rs` |
+| Swagger UI under CSP; relaxation confined to `/admin/api/docs/**`; API description requires a session and is per user | `blog/tests/openapi.rs`, Playwright `x-docs.spec.ts` |
 | Security headers incl. CSP, nosniff, frame-ancestors none | `security_headers_on_every_response` |
 | Body size and request timeout limits | `oversized_bodies_are_refused` |
 | Output encoding (React text nodes; no `dangerouslySetInnerHTML`) | e2e `unsafe content is rendered as text, not HTML` |
@@ -38,7 +40,9 @@ implemented and covered by the tests named; the limitations are real.
 
 1. **No TLS in-process.** See above; `--behind-tls-proxy` is trust-based. Proxy must set/forward `Host` correctly
    or list the public origin with `--trusted-origin`.
-2. **Rate limiter is in-memory and per-process.** Resets on restart; not shared between instances. Behind a proxy the
+2. **Rate limiter is per-process unless Redis is configured.** Without `--redis-url` it resets on restart and is not shared
+   between instances. With Redis it is shared (ADR-0012), but Redis traffic is plaintext (no `rediss://`), a Redis outage degrades
+   to the per-process limiter, and anyone who can write to your Redis can reset the limits: keep it private and password-protected. Behind a proxy the
    peer address is the proxy's, so the per-IP limit degrades to a global one (forwarded headers are deliberately not
    trusted). The per-user limit also allows an attacker to lock a known username out for 15 minutes (a DoS trade-off).
 3. **Coarse permission model.** Four actions per model, per user; no field-level or row-level rules, no groups/roles,
@@ -50,8 +54,9 @@ implemented and covered by the tests named; the limitations are real.
    defaults, not tuned for the deployment hardware.
 5. **Sessions:** no concurrent-session limits, no "log out everywhere"; expired rows are purged opportunistically at
    login only. CSRF/session tokens live in JS memory/HttpOnly cookie respectively; an XSS bug would still be serious.
-6. **CSP** allows `'self'` only, and the UI has no inline scripts; styles come from the built CSS file. Any future
-   inline script/style needs an explicit policy change.
+6. **CSP** allows `'self'` only, and the UI has no inline scripts; styles come from the built CSS file. The one exception is
+   the Swagger UI subtree (`/admin/api/docs/**`), which allows inline *styles* (never scripts). Any future inline
+   script/style elsewhere needs an explicit policy change.
 7. **SQLite specifics:** `LIKE` is case-insensitive for ASCII only; the database file's permissions are the
    operator's responsibility; no encryption at rest.
 8. **Supply chain:** frontend dependencies are fetched from npm (and shadcn's registry, see ADR-0002). `npm audit`

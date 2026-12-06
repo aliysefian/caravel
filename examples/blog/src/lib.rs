@@ -3,6 +3,7 @@
 //! Everything a Caravel project owns is visible here: the model, the explicit
 //! migrations, the admin registration, and the router.
 
+pub mod jobs;
 pub mod migrator;
 pub mod post;
 
@@ -11,7 +12,10 @@ use axum::extract::State;
 use axum::response::{Json, Redirect};
 use axum::routing::get;
 use caravel_admin::{AdminConfig, AdminSite};
+use caravel_cli::{TaskError, WorkerRuntime};
 use caravel_orm::SeaAdapter;
+use caravel_tasks::apalis::layers::retry::RetryPolicy;
+use caravel_tasks::apalis::prelude::*;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 /// The admin site with exactly the models this application chooses to expose.
@@ -59,5 +63,24 @@ impl caravel_cli::Project for Blog {
 
     fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
         router(db, config)
+    }
+
+    /// The built-in maintenance jobs, plus this application's own `PostDigest` worker.
+    async fn run_workers(rt: WorkerRuntime) -> Result<(), TaskError> {
+        let digest = WorkerBuilder::new(format!("blog-post-digest-{}", std::process::id()))
+            .backend(rt.ctx.queue::<jobs::PostDigest>().await?)
+            .data(rt.ctx.db.clone())
+            .retry(RetryPolicy::retries(3))
+            .build(jobs::post_digest);
+        let stop = rt.shutdown.clone();
+        let digest = async move {
+            let signal = async {
+                caravel_tasks::wait_for_shutdown(stop).await;
+                Ok::<(), std::io::Error>(())
+            };
+            digest.run_until(signal).await.map_err(|e| TaskError::Worker(e.to_string()))
+        };
+        tokio::try_join!(rt.run_maintenance(), digest)?;
+        Ok(())
     }
 }

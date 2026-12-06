@@ -7,7 +7,8 @@ WORK="$(mktemp -d)"
 child=""
 cleanup() { [ -n "$child" ] && kill "$child" 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"; }
 trap cleanup EXIT TERM INT
-export DATABASE_URL="sqlite://$WORK/e2e.sqlite3?mode=rwc"
+# SQLite by default; E2E_DATABASE_URL points the run at an empty PostgreSQL database instead.
+export DATABASE_URL="${E2E_DATABASE_URL:-sqlite://$WORK/e2e.sqlite3?mode=rwc}"
 "$BIN" migrate
 printf '%s\n' "${E2E_PASSWORD:-e2e correct horse battery}" | "$BIN" createsuperuser --username e2e-admin
 # A restricted account that may only view posts.

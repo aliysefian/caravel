@@ -18,6 +18,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 getrandom = "0.4"
 subtle = "2"
+async-trait = { workspace = true }
+redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }

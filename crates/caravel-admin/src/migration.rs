@@ -132,7 +132,7 @@ impl MigrationTrait for PermissionsAndAudit {
                 .to_owned(),
         )
         .await?;
-        m.get_connection().execute_unprepared("UPDATE admin_users SET is_superuser = 1").await?;
+        m.get_connection().execute_unprepared("UPDATE admin_users SET is_superuser = TRUE").await?;
 
         m.create_table(
             Table::create()

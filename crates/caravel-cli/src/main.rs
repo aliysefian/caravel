@@ -43,6 +43,12 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Forwarded to the project: run background workers.
+    #[command(disable_help_flag = true)]
+    Worker {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Forwarded to the project: create a restricted account.
     #[command(disable_help_flag = true)]
     Createuser {
@@ -89,6 +95,7 @@ fn main() -> ExitCode {
         Cmd::Migrate { args } => forward("migrate", args),
         Cmd::Runserver { args } => forward("runserver", args),
         Cmd::Createsuperuser { args } => forward("createsuperuser", args),
+        Cmd::Worker { args } => forward("worker", args),
         Cmd::Createuser { args } => forward("createuser", args),
         Cmd::Grant { args } => forward("grant", args),
         Cmd::Revoke { args } => forward("revoke", args),

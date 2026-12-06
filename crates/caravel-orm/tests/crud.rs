@@ -4,8 +4,9 @@
 use caravel_core::{Filter, SortDirection};
 use caravel_orm::{
     AdapterError, AdminModel, ListQuery, ModelAdapter, SeaAdapter, check_schema, etag,
-    sea_orm::{ConnectionTrait, DatabaseConnection, entity::prelude::*},
+    sea_orm::{ConnectionTrait, entity::prelude::*},
     serde_json::{Value, json},
+    testing::TestDatabase,
 };
 
 mod note {
@@ -35,17 +36,23 @@ mod note {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-async fn setup() -> (DatabaseConnection, SeaAdapter<note::Model>) {
-    let db = caravel_orm::connect("sqlite::memory:").await.unwrap();
-    db.execute_unprepared(
-        "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title VARCHAR(20) NOT NULL, \
+/// Primary-key column definition for the backend under test.
+fn pk(t: &TestDatabase) -> &'static str {
+    if t.is_postgres() { "SERIAL PRIMARY KEY" } else { "INTEGER PRIMARY KEY AUTOINCREMENT" }
+}
+
+async fn setup() -> (TestDatabase, SeaAdapter<note::Model>) {
+    let t = TestDatabase::new().await;
+    t.db.execute_unprepared(&format!(
+        "CREATE TABLE notes (id {}, title VARCHAR(20) NOT NULL, \
          body TEXT NOT NULL, pinned BOOLEAN NOT NULL, score BIGINT NULL, \
          internal TEXT NOT NULL DEFAULT 'x')",
-    )
+        pk(&t)
+    ))
     .await
     .unwrap();
-    let adapter = SeaAdapter::new(db.clone());
-    (db, adapter)
+    let adapter = SeaAdapter::new(t.db.clone());
+    (t, adapter)
 }
 
 fn obj(v: Value) -> caravel_orm::JsonMap {
@@ -159,7 +166,7 @@ async fn list_pagination_sort_filter_search() {
 
 #[tokio::test]
 async fn sql_injection_attempts_are_inert() {
-    let (db, a) = setup().await;
+    let (t, a) = setup().await;
     let evil = "x'); DROP TABLE notes; --";
     // Stored as data (too long for title, so use body).
     a.create(obj(json!({"title":"t","body":evil,"pinned":false}))).await.unwrap();
@@ -181,7 +188,7 @@ async fn sql_injection_attempts_are_inert() {
 
     // Table survived and the evil body round-trips verbatim.
     assert_eq!(a.get(1).await.unwrap()["body"], evil);
-    db.execute_unprepared("SELECT count(*) FROM notes").await.unwrap();
+    t.db.execute_unprepared("SELECT count(*) FROM notes").await.unwrap();
 }
 
 #[tokio::test]
@@ -237,19 +244,21 @@ async fn racing_writers_with_the_same_etag_cannot_both_win() {
 #[tokio::test]
 async fn schema_check_accepts_matching_and_flags_drift() {
     use caravel_orm::sea_orm::ConnectionTrait;
-    let (db, _a) = setup().await;
-    assert_eq!(check_schema::<note::Model>(&db).await.unwrap(), Vec::<String>::new());
+    let (t, _a) = setup().await;
+    let db = &t.db;
+    assert_eq!(check_schema::<note::Model>(db).await.unwrap(), Vec::<String>::new());
 
     // Drift: shorter VARCHAR, nullable title, extra column, wrong type, missing column.
     db.execute_unprepared("DROP TABLE notes").await.unwrap();
-    db.execute_unprepared(
-        "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title VARCHAR(50) NULL, \
-         body INTEGER NOT NULL, extra TEXT NOT NULL DEFAULT '', score BIGINT NULL, \
-         internal TEXT NOT NULL DEFAULT 'x')",
-    )
+    db.execute_unprepared(&format!(
+        "CREATE TABLE notes (id {}, title VARCHAR(50) NULL, \
+         body INTEGER NOT NULL, extra TEXT NOT NULL DEFAULT \'\', score BIGINT NULL, \
+         internal TEXT NOT NULL DEFAULT \'x\')",
+        pk(&t)
+    ))
     .await
     .unwrap();
-    let problems = check_schema::<note::Model>(&db).await.unwrap().join("\n");
+    let problems = check_schema::<note::Model>(db).await.unwrap().join("\n");
     for expected in [
         "Note.title: max_length is Some(20) in the model but the column is declared 'varchar(50)'",
         "Note.title: model says required but the column is nullable",
@@ -261,7 +270,7 @@ async fn schema_check_accepts_matching_and_flags_drift() {
     }
 
     db.execute_unprepared("DROP TABLE notes").await.unwrap();
-    assert!(check_schema::<note::Model>(&db).await.unwrap()[0].contains("does not exist"));
+    assert!(check_schema::<note::Model>(db).await.unwrap()[0].contains("does not exist"));
 }
 
 #[test]

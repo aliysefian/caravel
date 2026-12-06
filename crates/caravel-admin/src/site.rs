@@ -1,10 +1,15 @@
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::Request;
+use axum::http::{HeaderValue, header};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::get;
 use caravel_core::ModelAdapter;
-use caravel_http::{RateLimiter, apply_base_layers};
+use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter, apply_base_layers};
 use sea_orm::DatabaseConnection;
+use utoipa_swagger_ui::{Config, SwaggerUi};
 
 use crate::{AdminConfig, api, assets};
 
@@ -33,8 +38,8 @@ pub(crate) struct Inner {
     pub db: DatabaseConnection,
     pub models: Vec<Arc<dyn ModelAdapter>>,
     pub config: AdminConfig,
-    pub ip_limiter: RateLimiter,
-    pub user_limiter: RateLimiter,
+    pub ip_limiter: Arc<dyn RateLimit>,
+    pub user_limiter: Arc<dyn RateLimit>,
 }
 
 pub(crate) type AdminState = Arc<Inner>;
@@ -64,8 +69,8 @@ impl AdminSite {
     pub fn router(self) -> Router {
         let c = &self.config;
         let state: AdminState = Arc::new(Inner {
-            ip_limiter: RateLimiter::new(c.login_attempts_per_ip, c.login_window),
-            user_limiter: RateLimiter::new(c.login_attempts_per_user, c.login_window),
+            ip_limiter: limiter(c, "login:ip", c.login_attempts_per_ip),
+            user_limiter: limiter(c, "login:user", c.login_attempts_per_user),
             db: self.db,
             models: self.models,
             config: self.config,
@@ -76,6 +81,41 @@ impl AdminSite {
             .route("/admin/", get(assets::index))
             .route("/admin/{*path}", get(assets::asset))
             .with_state(state);
-        apply_base_layers(router)
+
+        // Swagger UI (assets are vendored in the binary). It only serves static files; the OpenAPI
+        // document it loads is `/admin/api/openapi.json`, which needs a session. Swagger UI styles
+        // itself with inline CSS, so this one subtree gets a slightly looser CSP than the rest.
+        let docs: Router = SwaggerUi::new("/admin/api/docs")
+            .config(Config::new(["/admin/api/openapi.json"]).persist_authorization(false))
+            .into();
+        let docs = docs.layer(axum::middleware::from_fn(docs_csp));
+
+        apply_base_layers(router.merge(docs))
     }
+}
+
+/// CSP for the API docs page only: same as the global policy, except inline styles are allowed
+/// (Swagger UI requires them). Scripts stay `'self'`-only.
+async fn docs_csp(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; \
+             object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        ),
+    );
+    res
+}
+
+/// Redis-backed when `redis_url` is configured, in-memory otherwise (or when the URL cannot be parsed,
+/// which is logged loudly; the CLI validates the URL up front so this only affects library users).
+fn limiter(c: &AdminConfig, name: &str, max_attempts: usize) -> Arc<dyn RateLimit> {
+    if let Some(url) = &c.redis_url {
+        match RedisRateLimiter::new(url, format!("{}:{name}", c.redis_prefix), max_attempts, c.login_window) {
+            Ok(l) => return Arc::new(l),
+            Err(e) => tracing::error!(error = %e, "invalid redis_url; login rate limits stay per-process"),
+        }
+    }
+    Arc::new(RateLimiter::new(max_attempts, c.login_window))
 }

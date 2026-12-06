@@ -20,7 +20,7 @@ hero:
 import { Aside } from '@astrojs/starlight/components'
 
 <Aside type="caution" title="Pre-alpha">
-One database (SQLite) and nothing on crates.io yet. Caravel suits learning and internal tools on trusted networks. Read the
+SQLite and PostgreSQL only, and nothing on crates.io yet. Caravel suits learning and internal tools on trusted networks. Read the
 [security notes](/caravel/project/security/) before exposing anything.
 </Aside>
 
@@ -59,6 +59,8 @@ JSON conversion the admin needs. You register the model by hand, write its migra
   in an audit log.
 * **No lost updates.** If two people edit the same record, the second save is refused with a one-click reload. This holds for
   API clients too.
+* **Scales past one box.** PostgreSQL, a Redis-shared login limiter, background workers, and an OpenAPI description with
+  Swagger UI, all built from the same model metadata.
 * **One file to ship.** The admin interface is compiled into your program. No Node.js, Python or static-files folder at runtime.
 
 ## Where to start

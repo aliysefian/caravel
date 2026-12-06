@@ -10,6 +10,7 @@
 | [api.md](api.md) | Admin HTTP API reference: endpoints, parameters, headers, status codes |
 | [cli.md](cli.md) | Command-line reference for `caravel` and project binaries |
 | [configuration.md](configuration.md) | `AdminConfig`, flags, environment variables, build-time switches |
+| [production.md](production.md) | PostgreSQL, Redis (shared login limits) and background workers |
 | [deployment.md](deployment.md) | Running it for real: TLS proxy, systemd, backups, upgrades |
 | [development.md](development.md) | Toolchains, reproducible build, every test suite |
 | [blog-example.md](blog-example.md) | The example application, file by file |

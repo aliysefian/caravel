@@ -45,6 +45,22 @@ BIN=/path/to/compiled/mysite node tools/tutorial-screenshots.mjs ../docs-site/sr
 Every command and output quoted in the tutorial was run against a generated project. When you change CLI output, error
 messages or the scaffold, re-walk the affected tutorial part (the `scaffold_e2e` test covers generation, not the prose).
 
+## PostgreSQL and Redis for the full matrix
+
+```bash
+docker run -d --name caravel-test-pg -p 127.0.0.1:15432:5432 \
+  -e POSTGRES_USER=caravel -e POSTGRES_PASSWORD=caravel postgres:17-alpine
+docker run -d --name caravel-test-redis -p 127.0.0.1:16379:6379 redis:7-alpine
+
+export CARAVEL_TEST_DATABASE_URL=postgres://caravel:caravel@127.0.0.1:15432/caravel
+export CARAVEL_TEST_REDIS_URL=redis://127.0.0.1:16379/0
+cargo test --workspace --locked          # every test gets its own fresh PostgreSQL database
+```
+
+Without those variables the suite runs on SQLite and the Redis tests print `SKIPPED`. `scripts/smoke.sh` and the Playwright
+run accept `SMOKE_DATABASE_URL` / `SMOKE_REDIS_URL` / `E2E_DATABASE_URL` for the same purpose. Remove the containers with
+`docker rm -f caravel-test-pg caravel-test-redis`.
+
 ## Test suites
 
 | Suite | Command | What it covers |

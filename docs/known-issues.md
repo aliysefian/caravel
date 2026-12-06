@@ -4,6 +4,13 @@
 
 * **Metadata ↔ migration drift** is *detectable* (`check_schema`, run by the blog's tests) but not prevented, and the check
   is opt-in per model.
+* **Redis is plaintext.** The `redis` crate is built without TLS features, so `rediss://` URLs do not work; use a private
+  network and a password (ADR-0012).
+* **Job delivery is at-least-once** and there is no job dashboard or cron-style scheduler for your own jobs (ADR-0013).
+* **PostgreSQL 17 is the only tested server version**; sequence gaps and non-ASCII case-insensitive search differ from SQLite
+  (ADR-0011).
+* **OpenAPI** describes the admin API only (not routes you add), and Swagger UI cannot set the HttpOnly session cookie, so you
+  must sign in at `/admin/` first (ADR-0014). The docs page needs a looser CSP (inline styles), confined to its subtree.
 * **Single-declaration entity generation** (one macro producing the whole SeaORM entity) was **not prototyped**
   (ADR-0003). Open whether it is worth it.
 * **Admin owns the auth tables.** If non-admin users arrive, auth should probably move to its own crate (a seventh

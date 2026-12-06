@@ -1,6 +1,6 @@
 # ADR-0001: Native Rust workspace and crate boundaries
 
-**Status:** Accepted
+**Status:** Accepted. *Amended by [ADR-0013](0013-background-tasks-with-apalis.md): a seventh crate, `caravel-tasks`, was added for background jobs.*
 
 ## Context
 The goal is a Django-inspired *native* Rust framework. No Python bindings, PyO3, hybrid runtimes or
@@ -17,6 +17,7 @@ caravel-http     → core                      (axum, tower-http)
 caravel-orm      → core, macros              (sea-orm)
 caravel-admin    → core, http                (+ orm as dev-dependency only)
 caravel-cli      → admin, http, orm
+caravel-tasks     → admin                     (apalis; added by ADR-0013; used by cli)
 examples/blog     → everything above          (an application, not a framework crate)
 ```
 

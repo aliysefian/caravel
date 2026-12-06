@@ -26,7 +26,7 @@ Goal: a team can run it on an internal network without reading the source first.
   publish a first measured result set with its environment file
 * ⬜ User and permission management in the UI (list users, create, deactivate, grant/revoke) with audit entries
 * ⬜ Password change (self-service) and admin-initiated reset; optional TOTP second factor
-* ⬜ Audit log: write in the same transaction as the change; retention/rotation command; CSV export
+* ⬜ Audit log: write in the same transaction as the change; CSV export (retention is done: `worker --audit-retention-days`)
 * ⬜ UI: deep links to records (`#/posts/42`), dirty-form warning, keyboard shortcuts, dark-mode toggle
 * ⬜ Pin an MSRV and test it in CI; test on x86_64 Linux and macOS
 * ⬜ Remove Vite scaffold leftovers; `LICENSE-*` and `SECURITY.md` in place (✅ added)
@@ -47,8 +47,8 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 
 ## M4 — Beyond one box ⬜
 
-* ⬜ PostgreSQL (SeaORM already supports it; migrations, `check_schema` and tests need generalising)
-* ⬜ Shared session store and rate limiter (database-backed first, then optional Redis) for multi-instance deployments
+* ✅ PostgreSQL; ✅ shared login rate limiter through Redis (sessions already shared via the database)
+* ⬜ TLS to Redis (`rediss://`), a cron-style scheduler and dashboard for background jobs, MySQL/MariaDB
 * ⬜ Publish crates to crates.io (`caravel-core`, `-http`, `-orm`, `-macros`, `-admin`, `-cli` are free as of
   2026-12-06); embed `frontend/dist` in the published `caravel-admin` package; `cargo install caravel-cli`
 * ⬜ Release process: tagged versions, changelog discipline, signed artifacts, security advisories

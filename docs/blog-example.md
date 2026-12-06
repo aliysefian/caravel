@@ -15,6 +15,10 @@
 Run: see the README quick start. In the UI, **Posts** supports search on title, a Published filter (All/Yes/No), sort
 by id/title/published, 25 per page, create, edit, delete with confirmation.
 
+`src/jobs.rs` and `Blog::run_workers` are a small background-job example (a `PostDigest` job that records the number of
+published posts in the audit log), run by `blog worker` and covered by `tests/jobs.rs`; see
+[Production setup](production.md).
+
 Public (unauthenticated) endpoint, used by the benchmarks: `GET /api/posts` → newest 25 published posts as
 `[{"id","title","content","published"}]`.
 

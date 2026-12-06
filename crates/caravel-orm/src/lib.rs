@@ -9,6 +9,7 @@
 mod adapter;
 mod connection;
 mod schema_check;
+pub mod testing;
 pub use connection::connect;
 pub use schema_check::check_schema;
 

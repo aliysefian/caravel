@@ -1,0 +1,22 @@
+[package]
+name = "caravel-tasks"
+description = "Background jobs for Caravel: thin glue over apalis (Redis-backed), plus built-in admin maintenance jobs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+caravel-admin = { workspace = true }
+apalis = "1"
+apalis-redis = "1"
+sea-orm = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+sea-orm-migration = { workspace = true }
+caravel-orm = { workspace = true }
+async-trait = { workspace = true }

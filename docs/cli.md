@@ -12,7 +12,7 @@ Two binaries exist (ADR-0008):
 
 | Option | Default | Notes |
 |---|---|---|
-| `--database-url <URL>` / `DATABASE_URL` | `sqlite://db.sqlite3?mode=rwc` | SQLite only. `mode=rwc` creates the file. `sqlite::memory:` works for experiments (data is lost on exit). |
+| `--database-url <URL>` / `DATABASE_URL` | `sqlite://db.sqlite3?mode=rwc` | SQLite (`mode=rwc` creates the file; `sqlite::memory:` loses data on exit) or PostgreSQL (`postgres://user:pass@host:5432/db`, database must exist). |
 
 Logging: `RUST_LOG` (tracing `EnvFilter` syntax), default `info,sqlx=warn`.
 
@@ -37,8 +37,15 @@ Starts the server. Refuses to start while migrations are pending.
 | `--addr` | `127.0.0.1:8000` | Non-loopback addresses are **refused** unless `--behind-tls-proxy` is given |
 | `--behind-tls-proxy` | off | Asserts a TLS-terminating proxy fronts the process; allows non-loopback bind and sets `Secure` on the session cookie |
 | `--trusted-origin` | none | Extra `Origin` values accepted for state-changing requests (repeatable); use when the proxy rewrites `Host` |
+| `--redis-url` / `REDIS_URL` | none | Share the login rate limits between instances via Redis; a malformed URL stops startup |
 
 Stops cleanly on Ctrl-C / SIGTERM.
+
+### `worker --redis-url <URL> [--audit-retention-days <N>] [--queue-namespace <NAME>]`
+Runs background workers, like `celery worker`: the built-in maintenance jobs (purge dead sessions hourly; prune the audit log
+daily, only when `--audit-retention-days` is given) plus any workers the project adds in `Project::run_workers`. Needs Redis;
+refuses to start while migrations are pending or the URL is malformed. Stops cleanly (exit 0) on SIGTERM / Ctrl-C. See the
+[production guide](/caravel/guides/production/).
 
 ### `createsuperuser --username <NAME>`
 Creates a fully privileged administrator. Password: prompted twice (hidden) on a terminal; otherwise read from the

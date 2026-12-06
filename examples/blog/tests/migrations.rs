@@ -1,20 +1,17 @@
-//! Migration tests against real SQLite files.
+//! Migration tests against real databases: SQLite by default, PostgreSQL when
+//! `CARAVEL_TEST_DATABASE_URL` is set (see `caravel_orm::testing`).
 
 use blog::{migrator::Migrator, post};
+use caravel_orm::testing::TestDatabase;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, PaginatorTrait, Statement};
 use sea_orm_migration::MigratorTrait;
 
-async fn file_db(dir: &tempfile::TempDir) -> sea_orm::DatabaseConnection {
-    caravel_orm::connect(&format!("sqlite://{}?mode=rwc", dir.path().join("m.sqlite3").display()))
-        .await
-        .unwrap()
-}
-
+/// SQLite-specific: asserts the exact declared column types via `PRAGMA table_info`.
 #[tokio::test]
-async fn creates_expected_schema() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = file_db(&dir).await;
-    Migrator::up(&db, None).await.unwrap();
+async fn creates_expected_schema_sqlite() {
+    let t = TestDatabase::sqlite().await;
+    let db = &t.db;
+    Migrator::up(db, None).await.unwrap();
 
     let rows = db
         .query_all_raw(Statement::from_string(sea_orm::DbBackend::Sqlite, "PRAGMA table_info(blog_posts)"))
@@ -35,16 +32,33 @@ async fn creates_expected_schema() {
     assert!(cols.iter().all(|c| c.2 == 1), "all columns NOT NULL: {cols:?}");
     assert!(cols[1].1.to_lowercase().contains("varchar(200)"), "{:?}", cols[1]);
 
-    for t in ["admin_users", "admin_sessions", "seaql_migrations"] {
-        db.execute_unprepared(&format!("SELECT 1 FROM {t} LIMIT 1")).await.unwrap();
+    for table in ["admin_users", "admin_sessions", "admin_permissions", "admin_audit_log", "seaql_migrations"]
+    {
+        db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn creates_all_tables() {
+    let t = TestDatabase::new().await;
+    Migrator::up(&t.db, None).await.unwrap();
+    for table in [
+        "blog_posts",
+        "admin_users",
+        "admin_sessions",
+        "admin_permissions",
+        "admin_audit_log",
+        "seaql_migrations",
+    ] {
+        t.db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.unwrap();
     }
 }
 
 #[tokio::test]
 async fn is_repeatable_and_preserves_records() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = file_db(&dir).await;
-    Migrator::up(&db, None).await.unwrap();
+    let t = TestDatabase::new().await;
+    let db = &t.db;
+    Migrator::up(db, None).await.unwrap();
 
     post::ActiveModel {
         title: Set("keep me".into()),
@@ -52,55 +66,69 @@ async fn is_repeatable_and_preserves_records() {
         published: Set(true),
         ..Default::default()
     }
-    .insert(&db)
+    .insert(db)
     .await
     .unwrap();
 
     // Re-running is a no-op and must not touch data.
-    Migrator::up(&db, None).await.unwrap();
-    Migrator::up(&db, None).await.unwrap();
-    assert!(Migrator::get_pending_migrations(&db).await.unwrap().is_empty());
-    assert_eq!(post::Entity::find().count(&db).await.unwrap(), 1);
+    Migrator::up(db, None).await.unwrap();
+    Migrator::up(db, None).await.unwrap();
+    assert!(Migrator::get_pending_migrations(db).await.unwrap().is_empty());
+    assert_eq!(post::Entity::find().count(db).await.unwrap(), 1);
 
-    // A fresh connection to the same file still sees the record.
-    drop(db);
-    let db2 = file_db(&dir).await;
+    // A brand-new connection to the same database still sees the record.
+    let db2 = caravel_orm::connect(&t.url).await.unwrap();
     let p = post::Entity::find().one(&db2).await.unwrap().unwrap();
     assert_eq!((p.title.as_str(), p.published), ("keep me", true));
 }
 
 #[tokio::test]
 async fn partial_state_resumes_without_data_loss_and_existing_admins_stay_superusers() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = file_db(&dir).await;
+    let t = TestDatabase::new().await;
+    let db = &t.db;
     // Simulate a deployment from before permissions existed: only the first admin
     // migration applied, one account created with the old schema.
-    Migrator::up(&db, Some(1)).await.unwrap();
-    assert_eq!(Migrator::get_pending_migrations(&db).await.unwrap().len(), 2);
+    Migrator::up(db, Some(1)).await.unwrap();
+    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 2);
     db.execute_unprepared(
-        "INSERT INTO admin_users (username, password_hash, is_active, created_at) VALUES ('old','h',1,0)",
+        "INSERT INTO admin_users (username, password_hash, is_active, created_at) VALUES ('old','h',TRUE,0)",
     )
     .await
     .unwrap();
 
-    Migrator::up(&db, None).await.unwrap();
-    let users = caravel_admin::auth::user::Entity::find().all(&db).await.unwrap();
+    Migrator::up(db, None).await.unwrap();
+    let users = caravel_admin::auth::user::Entity::find().all(db).await.unwrap();
     assert_eq!(users.len(), 1, "no rows lost");
     assert!(
         users[0].is_superuser,
         "pre-existing administrators must not be locked out by the new permission system"
     );
 
-    for t in ["admin_permissions", "admin_audit_log"] {
-        db.execute_unprepared(&format!("SELECT 1 FROM {t} LIMIT 1")).await.unwrap();
+    for table in ["admin_permissions", "admin_audit_log"] {
+        db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.unwrap();
     }
 }
 
 #[tokio::test]
 async fn model_metadata_matches_the_migrated_schema() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = file_db(&dir).await;
-    Migrator::up(&db, None).await.unwrap();
-    let problems = caravel_orm::check_schema::<post::Model>(&db).await.unwrap();
+    let t = TestDatabase::new().await;
+    Migrator::up(&t.db, None).await.unwrap();
+    let problems = caravel_orm::check_schema::<post::Model>(&t.db).await.unwrap();
     assert!(problems.is_empty(), "admin metadata drifted from the migration: {problems:#?}");
+}
+
+#[tokio::test]
+async fn down_migrations_remove_what_up_created() {
+    let t = TestDatabase::new().await;
+    let db = &t.db;
+    Migrator::up(db, None).await.unwrap();
+    Migrator::down(db, None).await.unwrap();
+    for table in ["blog_posts", "admin_users", "admin_sessions", "admin_permissions", "admin_audit_log"] {
+        assert!(
+            db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.is_err(),
+            "{table} still exists"
+        );
+    }
+    // ...and up works again from scratch.
+    Migrator::up(db, None).await.unwrap();
 }

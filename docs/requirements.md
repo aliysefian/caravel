@@ -3,7 +3,8 @@
 ## To run a built binary
 
 * Linux (tested: aarch64, kernel 6.17; x86_64 is expected to work but is not yet verified). macOS/Windows: untested.
-* Nothing else. SQLite is linked in; the admin UI is embedded. **No Node.js, no Python.**
+* Nothing else. SQLite is linked in; the admin UI (and Swagger UI) is embedded. **No Node.js, no Python.**
+* *Optional:* a **PostgreSQL** server (tested on 17), and a **Redis** server (for shared login limits and `worker`). See [production setup](production.md).
 * Write access to the directory holding the SQLite file (WAL creates `-wal` and `-shm` files next to it).
 * For anything but local use: a TLS-terminating reverse proxy (see [deployment.md](deployment.md)).
 
@@ -23,6 +24,9 @@ Build order matters: the UI first (`npm ci && npm run build` in `crates/caravel-
 Everything above, plus:
 
 * `sqlite3` CLI — benchmark seeding only
+* *Optional:* Docker (or local servers) for PostgreSQL 17 and Redis 7 to run the full test matrix:
+  `docker run -d -p 127.0.0.1:15432:5432 -e POSTGRES_USER=caravel -e POSTGRES_PASSWORD=caravel postgres:17-alpine` and
+  `docker run -d -p 127.0.0.1:16379:6379 redis:7-alpine`, then set `CARAVEL_TEST_DATABASE_URL` and `CARAVEL_TEST_REDIS_URL`
 * `curl` — `scripts/smoke.sh`
 * Playwright's Chromium — `npx playwright install chromium` inside `e2e/`
 * Disk: a clean debug + release build of the workspace is several GB in `target/`.

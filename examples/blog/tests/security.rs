@@ -126,10 +126,8 @@ async fn account_creation_rules() {
         Err(auth::AuthError::Duplicate)
     ));
     // No default credentials exist on a fresh database.
-    let dir = tempfile::tempdir().unwrap();
-    let db = caravel_orm::connect(&format!("sqlite://{}?mode=rwc", dir.path().join("x.sqlite3").display()))
-        .await
-        .unwrap();
+    let fresh = caravel_orm::testing::TestDatabase::new().await;
+    let db = fresh.db.clone();
     <blog::migrator::Migrator as sea_orm_migration::MigratorTrait>::up(&db, None).await.unwrap();
     use sea_orm::PaginatorTrait;
     assert_eq!(auth::user::Entity::find().count(&db).await.unwrap(), 0);

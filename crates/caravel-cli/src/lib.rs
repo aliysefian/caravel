@@ -19,6 +19,7 @@ use clap::{Parser, Subcommand};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigratorTrait;
 
+pub use caravel_tasks::{MaintenanceOptions, TaskContext, TaskError, WorkerRuntime};
 pub use commands::CliError;
 pub use scaffold::{ScaffoldError, new_project};
 
@@ -29,6 +30,20 @@ pub trait Project: 'static {
     /// The admin with exactly the models this project exposes. The CLI uses it to
     /// validate model names in `grant`/`revoke`.
     fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite;
+
+    /// Background workers, started by `caravel worker`. The default runs only the built-in maintenance jobs
+    /// (purging dead sessions, pruning the audit log). Override it to run your own apalis workers beside
+    /// them:
+    ///
+    /// ```ignore
+    /// async fn run_workers(rt: WorkerRuntime) -> Result<(), TaskError> {
+    ///     tokio::try_join!(rt.run_maintenance(), my_email_worker(&rt))?;
+    ///     Ok(())
+    /// }
+    /// ```
+    fn run_workers(rt: WorkerRuntime) -> impl std::future::Future<Output = Result<(), TaskError>> + Send {
+        async move { rt.run_maintenance().await }
+    }
 
     /// The full application router. Override to add your own routes; remember to wrap
     /// them with `caravel_http::apply_base_layers`.
@@ -68,6 +83,21 @@ pub enum Command {
         /// Additional trusted `Origin` (e.g. https://admin.example.com). Repeatable.
         #[arg(long = "trusted-origin")]
         trusted_origins: Vec<String>,
+        /// Share login rate limits between instances via Redis, e.g. `redis://127.0.0.1:6379/0`.
+        #[arg(long, env = "REDIS_URL")]
+        redis_url: Option<String>,
+    },
+    /// Run background workers (like `celery worker`): the built-in maintenance jobs plus any the project
+    /// adds. Needs Redis. Stops cleanly on Ctrl-C / SIGTERM.
+    Worker {
+        #[arg(long, env = "REDIS_URL")]
+        redis_url: String,
+        /// Delete audit-log entries older than this many days. Off by default: deleting evidence is opt-in.
+        #[arg(long, env = "CARAVEL_AUDIT_RETENTION_DAYS")]
+        audit_retention_days: Option<u32>,
+        /// Queue-name prefix; applications sharing one Redis must use different ones.
+        #[arg(long, default_value = "caravel")]
+        queue_namespace: String,
     },
     /// Create a fully privileged administrator. The password is read from the terminal
     /// (hidden) or, when stdin is not a terminal, from the first line of stdin.

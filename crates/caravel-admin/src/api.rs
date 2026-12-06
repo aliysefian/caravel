@@ -25,6 +25,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .route("/logout", post(logout))
         .route("/session", get(current_session))
         .route("/audit", get(audit_log))
+        .route("/openapi.json", get(openapi_json))
         .route("/models", get(list_models))
         .route("/models/{slug}", get(model_meta))
         .route("/models/{slug}/records", get(list_records).post(create_record))
@@ -60,6 +61,7 @@ async fn login(
     for (limiter, key) in [(&state.ip_limiter, &ip_key), (&state.user_limiter, &user_key)] {
         limiter
             .check(key)
+            .await
             .map_err(|retry| ApiError::TooManyRequests { retry_after_secs: retry.as_secs().max(1) })?;
     }
 
@@ -99,7 +101,7 @@ async fn login(
         return Err(ApiError::Unauthorized);
     };
 
-    state.user_limiter.reset(&user_key);
+    state.user_limiter.reset(&user_key).await;
     audit::record(&state.db, actor(&user), "login", None, None, None).await;
     let (token, csrf) = session::create(&state.db, user.id, &state.config).await.map_err(|e| {
         tracing::error!(error = %e, "could not create session");
@@ -344,6 +346,14 @@ async fn delete_record(
     let detail = json!({ "before": audit::clip_record(&before) });
     audit::record(&state.db, actor(&auth.user), "delete", Some(&slug), Some(id), Some(detail)).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ----- OpenAPI ------------------------------------------------------------
+
+/// The API description for the *caller*: only the models and operations their permissions allow.
+async fn openapi_json(State(state): State<AdminState>, auth: Authed) -> Json<serde_json::Value> {
+    let metas: Vec<&caravel_core::ModelMeta> = state.models.iter().map(|m| m.meta()).collect();
+    Json(crate::openapi::document(&metas, &auth.perms, env!("CARGO_PKG_VERSION")))
 }
 
 // ----- audit log (superusers only) ------------------------------------------

@@ -29,14 +29,16 @@ pub struct Model {
 * Administrator auth: Argon2id, server-side sessions, CSRF, login rate limiting, no default credentials
 * Per-model permissions (`view/add/change/delete`), superusers, and an audit log (UI + API, superusers only)
 * Optimistic concurrency: ETag on reads, mandatory `If-Match` on update/delete, atomic conditional writes, conflict UX
+* **OpenAPI 3.0 + Swagger UI** generated from model metadata (per user), embedded in the binary
+* **Redis**-shared login rate limits across instances, and **background jobs** ([apalis](https://docs.rs/apalis)) with a `worker` command, built-in session purge and opt-in audit-log retention
 * `check_schema::<M>()` test helper: model metadata vs. the real SQLite table
-* SQLite, explicit migrations (`migrate`), CLI: `new`, `migrate`, `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`
+* **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 17), explicit migrations (`migrate`), CLI: `new`, `migrate`, `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`, `worker`
 * CI definition, benchmark harness (no published results)
 
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
 **Not implemented** (proposed only; see [docs/roadmap.md](docs/roadmap.md)): `makemigrations`/schema diffing,
-relations, other databases, user/permission management UI, password reset/MFA, plugin system, templates/forms
+relations, MySQL, TLS to Redis, user/permission management UI, password reset/MFA, plugin system, templates/forms
 outside the admin, publication to crates.io. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
 
@@ -44,7 +46,7 @@ outside the admin, publication to crates.io. Read [docs/security.md](docs/securi
 
 ## Quick start
 
-Requirements: Rust (stable, tested on 1.100.1), Node.js ≥ 22 (build time only), `sqlite3` CLI for the seed script.
+Requirements: Rust (stable, tested on 1.100.1), Node.js ≥ 22 (build time only). PostgreSQL and Redis are optional; see [production setup](docs/production.md).
 
 ```bash
 # 1. Build the admin UI (embedded into the binary at compile time)
@@ -80,6 +82,7 @@ cd mysite && cargo run -- migrate && cargo run -- createsuperuser --username adm
 | `crates/caravel-orm` | `AdminModel` trait, generic `SeaAdapter<M>`, SQLite connection helper. |
 | `crates/caravel-http` | `ApiError`, security headers/base layers, rate limiter, serving/bind policy. |
 | `crates/caravel-admin` | Registry (`AdminSite`), JSON API, auth/sessions, embedded UI (`frontend/`). |
+| `crates/caravel-tasks` | Background jobs: thin glue over apalis, `worker`, built-in maintenance jobs. |
 | `crates/caravel-cli` | Project-side command runner and the `caravel` tool. |
 | `examples/blog` | The vertical slice: `Post` model, migration, wiring, integration tests. |
 | `e2e/` | Playwright browser tests. `bench/` benchmark harness. `scripts/smoke.sh` binary smoke test. |
@@ -90,7 +93,10 @@ cd mysite && cargo run -- migrate && cargo run -- createsuperuser --username adm
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked                                     # unit, trybuild, integration, asset tests
+cargo test --workspace --locked                                     # unit, trybuild, integration, asset tests (SQLite)
+# the same suite on PostgreSQL + Redis (see docs/development.md for starting them):
+CARAVEL_TEST_DATABASE_URL=postgres://caravel:caravel@127.0.0.1:15432/caravel \
+CARAVEL_TEST_REDIS_URL=redis://127.0.0.1:16379/0 cargo test --workspace --locked
 cargo test -p caravel-cli --test scaffold_e2e -- --ignored         # `caravel new` → compile → migrate
 (cd crates/caravel-admin/frontend && npm run lint && npx tsc -b)   # frontend lint + typecheck
 scripts/smoke.sh target/release/blog                                # release binary, no Node on PATH

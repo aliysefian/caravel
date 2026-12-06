@@ -2,6 +2,26 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// A login/attempt budget, in memory ([`RateLimiter`]) or shared through Redis
+/// ([`crate::RedisRateLimiter`]). Async so a shared backend can be used.
+#[async_trait::async_trait]
+pub trait RateLimit: Send + Sync {
+    /// Record an attempt for `key`; `Err(retry_after)` once the budget is spent.
+    async fn check(&self, key: &str) -> Result<(), Duration>;
+    /// Forget a key, e.g. after a successful login.
+    async fn reset(&self, key: &str);
+}
+
+#[async_trait::async_trait]
+impl RateLimit for RateLimiter {
+    async fn check(&self, key: &str) -> Result<(), Duration> {
+        RateLimiter::check(self, key)
+    }
+    async fn reset(&self, key: &str) {
+        RateLimiter::reset(self, key);
+    }
+}
+
 /// In-memory sliding-window limiter. Process-local: it is *not* shared across
 /// instances and resets on restart (documented limitation).
 pub struct RateLimiter {

@@ -39,30 +39,82 @@ jobs:
           if-no-files-found: error
 
   rust:
-    name: Rust (fmt, clippy, tests)
+    name: Rust (${{ matrix.database }})
     needs: frontend
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    # PostgreSQL and Redis run as service containers for every leg; the `sqlite` leg simply does not point the
+    # tests at PostgreSQL. Redis-backed tests run on both legs.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: caravel
+          POSTGRES_PASSWORD: caravel
+          POSTGRES_DB: caravel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U caravel" --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CARAVEL_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      CARAVEL_TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgres://caravel:caravel@127.0.0.1:5432/caravel' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.database }}
       - uses: actions/download-artifact@v4
         with:
           name: admin-ui-dist
           path: crates/caravel-admin/frontend/dist
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.database == 'sqlite'
+        run: cargo fmt --all --check
+      - if: matrix.database == 'sqlite'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Unit, macro (compile-pass / compile-fail), integration and embedded-asset tests
-        run: cargo test --workspace --locked
+        shell: bash
+        run: cargo test --workspace --locked -- --nocapture 2>&1 | tee test.log
+      - name: Fail if any service-backed test was skipped
+        run: |
+          if grep -q "SKIPPED" test.log; then
+            echo "Redis/PostgreSQL tests were skipped in CI; the services are misconfigured:" >&2
+            grep "SKIPPED" test.log | sort | uniq -c >&2
+            exit 1
+          fi
       - name: Scaffold test (generates, compiles and migrates a new project)
+        if: matrix.database == 'sqlite'
         run: cargo test -p caravel-cli --locked --test scaffold_e2e -- --ignored
 
   release:
     name: Release build + embedded binary smoke test
     needs: frontend
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: caravel
+          POSTGRES_PASSWORD: caravel
+          POSTGRES_DB: caravel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U caravel" --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -72,8 +124,16 @@ jobs:
           name: admin-ui-dist
           path: crates/caravel-admin/frontend/dist
       - run: cargo build --release --locked -p blog -p caravel-cli
-      - name: Smoke test (runs with a minimal PATH; no Node.js involved)
+      - name: Smoke test on SQLite (minimal PATH; no Node.js involved)
         run: scripts/smoke.sh target/release/blog
+      - name: Smoke test on PostgreSQL, plus the background worker against Redis
+        env:
+          PGPASSWORD: caravel
+        run: |
+          psql -h 127.0.0.1 -U caravel -d caravel -c 'CREATE DATABASE smoke_pg'
+          SMOKE_DATABASE_URL=postgres://caravel:caravel@127.0.0.1:5432/smoke_pg \
+          SMOKE_REDIS_URL=redis://127.0.0.1:6379/0 \
+            scripts/smoke.sh target/release/blog
       - name: Verify the release build refuses to embed a missing UI
         run: |
           mv crates/caravel-admin/frontend/dist /tmp/dist-away
@@ -92,6 +152,16 @@ jobs:
     name: Browser end-to-end (Playwright)
     needs: release
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: caravel
+          POSTGRES_PASSWORD: caravel
+          POSTGRES_DB: caravel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U caravel" --health-interval 5s --health-timeout 5s --health-retries 12
     defaults:
       run:
         working-directory: e2e
@@ -110,9 +180,18 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test
+      - name: Playwright on SQLite
+        run: npx playwright test
         env:
           BLOG_BIN: ${{ runner.temp }}/bin/blog
+      - name: Playwright on PostgreSQL
+        env:
+          BLOG_BIN: ${{ runner.temp }}/bin/blog
+          PGPASSWORD: caravel
+          E2E_DATABASE_URL: postgres://caravel:caravel@127.0.0.1:5432/e2e_pg
+        run: |
+          psql -h 127.0.0.1 -U caravel -d caravel -c 'CREATE DATABASE e2e_pg'
+          npx playwright test
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

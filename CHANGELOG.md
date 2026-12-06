@@ -47,6 +47,17 @@ Nothing has been released. Everything below is on `main`.
 * Constraint violations that clients can cause (unique, foreign key, including SQLite's `ON DELETE RESTRICT` variant that
   SeaORM does not classify) now return a readable `422` instead of a generic `500`; the delete dialog shows the specific reason.
 
+### Added — PostgreSQL, Redis, background jobs, OpenAPI (2026-12-06)
+
+* **PostgreSQL** alongside SQLite, chosen from the `DATABASE_URL` scheme; search is `LOWER() LIKE` on both; `check_schema`
+  reads `information_schema` on PostgreSQL. `caravel_orm::testing::TestDatabase` gives tests a throwaway database on either
+  backend. The whole suite (ORM, 45 integration tests, release-binary smoke, Playwright) passes on PostgreSQL 17; CI runs both.
+* **Redis** shared login rate limiter (`--redis-url`): atomic sliding window in Lua, falls back to per-process if Redis is down.
+* **Background jobs** (`caravel-tasks`, a seventh crate): thin glue over apalis, `caravel worker`, `Project::run_workers`,
+  built-in session purge and opt-in audit-log retention (`--audit-retention-days`).
+* **OpenAPI 3.0.3 + Swagger UI**: generated from model metadata, per user; `/admin/api/openapi.json` and `/admin/api/docs/`.
+* Production-setup guide, ADR-0011 to ADR-0014.
+
 ### Changed
 
 * Project renamed from its working title to **Caravel** before the first commit (crate names, binary, cookie name,

@@ -1,0 +1,374 @@
+//! OpenAPI 3.0 description of the admin API, generated from model metadata.
+//!
+//! The admin API is the same for every model, so rather than hand-writing paths, each registered model
+//! contributes its own concrete paths (`/models/posts/records`, ...) and schemas (`Post`, `PostInput`,
+//! `PostPage`) derived from its [`ModelMeta`]. The document is built per request: a user only sees the
+//! models and operations their permissions allow, exactly like `GET /models`.
+
+use caravel_core::{FieldKind, FieldMeta, MAX_PER_PAGE, ModelMeta};
+use serde_json::{Map, Value, json};
+
+use crate::permissions::{Action, Permissions};
+use crate::session::COOKIE_NAME;
+
+/// Make a model name safe to use as a schema / operationId component.
+fn ident(s: &str) -> String {
+    let cleaned: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    if cleaned.is_empty() { "Model".into() } else { cleaned }
+}
+
+fn field_schema(f: &FieldMeta) -> Value {
+    let mut s = match f.kind {
+        FieldKind::Integer => json!({ "type": "integer", "format": "int64" }),
+        FieldKind::Boolean => json!({ "type": "boolean" }),
+        FieldKind::String => json!({ "type": "string" }),
+        FieldKind::Text => json!({ "type": "string" }),
+    };
+    if let Some(max) = f.max_length {
+        s["maxLength"] = json!(max);
+    }
+    if matches!(f.kind, FieldKind::String | FieldKind::Text) && !f.blank && !f.nullable {
+        s["minLength"] = json!(1);
+        s["description"] = json!("Must not be blank.");
+    }
+    if f.nullable {
+        s["nullable"] = json!(true);
+    }
+    if !f.editable {
+        s["readOnly"] = json!(true);
+    }
+    s
+}
+
+fn record_schema(meta: &ModelMeta) -> Value {
+    let props: Map<String, Value> =
+        meta.fields.iter().map(|f| (f.name.to_owned(), field_schema(f))).collect();
+    let required: Vec<&str> = meta.fields.iter().filter(|f| !f.nullable).map(|f| f.name).collect();
+    json!({ "type": "object", "properties": props, "required": required })
+}
+
+/// Writable fields only. `all_required == false` is the PATCH body.
+fn input_schema(meta: &ModelMeta, partial: bool) -> Value {
+    let editable: Vec<&FieldMeta> = meta.fields.iter().filter(|f| f.editable).collect();
+    let props: Map<String, Value> = editable
+        .iter()
+        .map(|f| {
+            let mut s = field_schema(f);
+            if let Some(o) = s.as_object_mut() {
+                o.remove("readOnly");
+            }
+            (f.name.to_owned(), s)
+        })
+        .collect();
+    let mut schema = json!({ "type": "object", "properties": props, "additionalProperties": false });
+    if !partial {
+        let required: Vec<&str> = editable.iter().filter(|f| f.required()).map(|f| f.name).collect();
+        schema["required"] = json!(required);
+    }
+    schema
+}
+
+fn r(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/responses/{name}") })
+}
+
+fn param_ref(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/parameters/{name}") })
+}
+
+fn security() -> Value {
+    json!([{ "cookieAuth": [] }])
+}
+
+fn filter_parameter(f: &FieldMeta) -> Value {
+    json!({
+        "name": format!("filter.{}", f.name),
+        "in": "query",
+        "required": false,
+        "description": format!("Equality filter on `{}`.", f.name),
+        "schema": field_schema_plain(f),
+    })
+}
+
+fn field_schema_plain(f: &FieldMeta) -> Value {
+    let mut s = field_schema(f);
+    if let Some(o) = s.as_object_mut() {
+        for k in ["readOnly", "nullable", "minLength", "maxLength", "description"] {
+            o.remove(k);
+        }
+    }
+    s
+}
+
+fn model_paths(
+    meta: &ModelMeta,
+    perms: &Permissions,
+    paths: &mut Map<String, Value>,
+    schemas: &mut Map<String, Value>,
+) {
+    let slug = meta.slug;
+    let name = ident(meta.name);
+    let tag = meta.verbose_name_plural;
+    let can = |a: Action| perms.allows(slug, a);
+    if !Action::ALL.into_iter().any(can) {
+        return;
+    }
+
+    schemas.insert(name.clone(), record_schema(meta));
+    schemas.insert(format!("{name}Input"), input_schema(meta, false));
+    schemas.insert(format!("{name}Patch"), input_schema(meta, true));
+    schemas.insert(
+        format!("{name}Page"),
+        json!({
+            "type": "object",
+            "required": ["results", "total", "page", "per_page"],
+            "properties": {
+                "results": { "type": "array", "items": { "$ref": format!("#/components/schemas/{name}") } },
+                "total": { "type": "integer", "format": "int64" },
+                "page": { "type": "integer", "format": "int64" },
+                "per_page": { "type": "integer", "format": "int64" },
+            },
+        }),
+    );
+
+    let record_ref = json!({ "$ref": format!("#/components/schemas/{name}") });
+    let json_body = |schema: &str| json!({ "required": true, "content": { "application/json": { "schema": { "$ref": format!("#/components/schemas/{schema}") } } } });
+    let record_response = |desc: &str| {
+        json!({
+            "description": desc,
+            "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+            "content": { "application/json": { "schema": record_ref.clone() } },
+        })
+    };
+
+    if can(Action::View) {
+        paths.insert(
+            format!("/models/{slug}"),
+            json!({ "get": {
+                "tags": [tag], "operationId": format!("{slug}_describe"), "summary": format!("Describe {}", meta.verbose_name),
+                "description": "Field metadata used by the admin UI: kinds, limits, which fields are editable, sortable, filterable.",
+                "security": security(),
+                "responses": { "200": { "description": "Model metadata", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ModelMeta" } } } },
+                               "401": r("Unauthorized"), "404": r("NotFound") },
+            } }),
+        );
+    }
+
+    let mut collection = Map::new();
+    if can(Action::View) {
+        let sortable: Vec<String> = meta
+            .fields
+            .iter()
+            .filter(|f| f.sortable)
+            .flat_map(|f| [f.name.to_owned(), format!("-{}", f.name)])
+            .collect();
+        let mut params = vec![param_ref("Page"), param_ref("PerPage")];
+        if !sortable.is_empty() {
+            params.push(json!({ "name": "sort", "in": "query", "required": false,
+                "description": "Field to sort by; prefix with `-` for descending. Default: newest first.",
+                "schema": { "type": "string", "enum": sortable } }));
+        }
+        let searchable: Vec<&str> = meta.fields.iter().filter(|f| f.searchable).map(|f| f.name).collect();
+        if !searchable.is_empty() {
+            params.push(json!({ "name": "q", "in": "query", "required": false,
+                "description": format!("Case-insensitive substring search over: {}.", searchable.join(", ")),
+                "schema": { "type": "string" } }));
+        }
+        params.extend(meta.fields.iter().filter(|f| f.filterable).map(filter_parameter));
+        collection.insert(
+            "get".into(),
+            json!({
+                "tags": [tag], "operationId": format!("{slug}_list"), "summary": format!("List {}", meta.verbose_name_plural),
+                "security": security(), "parameters": params,
+                "responses": { "200": { "description": "A page of records", "content": { "application/json": { "schema": { "$ref": format!("#/components/schemas/{name}Page") } } } },
+                               "400": r("BadRequest"), "401": r("Unauthorized"), "404": r("NotFound") },
+            }),
+        );
+    }
+    if can(Action::Add) {
+        collection.insert(
+            "post".into(),
+            json!({
+                "tags": [tag], "operationId": format!("{slug}_create"), "summary": format!("Create a {}", meta.verbose_name),
+                "security": security(), "parameters": [param_ref("CsrfToken")], "requestBody": json_body(&format!("{name}Input")),
+                "responses": { "201": record_response("Created"), "400": r("BadRequest"), "401": r("Unauthorized"),
+                               "403": r("Forbidden"), "404": r("NotFound"), "415": r("UnsupportedMediaType"), "422": r("ValidationFailed") },
+            }),
+        );
+    }
+    if !collection.is_empty() {
+        paths.insert(format!("/models/{slug}/records"), Value::Object(collection));
+    }
+
+    let mut item = Map::new();
+    if can(Action::View) {
+        item.insert(
+            "get".into(),
+            json!({
+                "tags": [tag], "operationId": format!("{slug}_get"), "summary": format!("Retrieve a {}", meta.verbose_name),
+                "description": "The `ETag` response header is the version you must send back as `If-Match` when updating or deleting.",
+                "security": security(), "parameters": [param_ref("Id")],
+                "responses": { "200": record_response("The record"), "401": r("Unauthorized"), "404": r("NotFound") },
+            }),
+        );
+    }
+    if can(Action::Change) {
+        for (method, partial, summary) in [("put", false, "Replace"), ("patch", true, "Update")] {
+            item.insert(
+                method.into(),
+                json!({
+                    "tags": [tag], "operationId": format!("{slug}_{}", if partial { "patch" } else { "replace" }),
+                    "summary": format!("{summary} a {}", meta.verbose_name),
+                    "description": if partial { "Only the supplied fields change." } else { "Every required field must be supplied." },
+                    "security": security(),
+                    "parameters": [param_ref("Id"), param_ref("CsrfToken"), param_ref("IfMatch")],
+                    "requestBody": json_body(&format!("{name}{}", if partial { "Patch" } else { "Input" })),
+                    "responses": { "200": record_response("The updated record"), "400": r("BadRequest"), "401": r("Unauthorized"),
+                                   "403": r("Forbidden"), "404": r("NotFound"), "412": r("PreconditionFailed"),
+                                   "415": r("UnsupportedMediaType"), "422": r("ValidationFailed"), "428": r("PreconditionRequired") },
+                }),
+            );
+        }
+    }
+    if can(Action::Delete) {
+        item.insert(
+            "delete".into(),
+            json!({
+                "tags": [tag], "operationId": format!("{slug}_delete"), "summary": format!("Delete a {}", meta.verbose_name),
+                "security": security(),
+                "parameters": [param_ref("Id"), param_ref("CsrfToken"), param_ref("IfMatch")],
+                "responses": { "204": { "description": "Deleted" }, "400": r("BadRequest"), "401": r("Unauthorized"),
+                               "403": r("Forbidden"), "404": r("NotFound"), "412": r("PreconditionFailed"),
+                               "422": r("ValidationFailed"), "428": r("PreconditionRequired") },
+            }),
+        );
+    }
+    if !item.is_empty() {
+        paths.insert(format!("/models/{slug}/records/{{id}}"), Value::Object(item));
+    }
+}
+
+/// Build the document for one caller. `is_superuser` additionally documents the audit log.
+pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Value {
+    let mut paths = Map::new();
+    let mut schemas = Map::new();
+
+    paths.insert(
+        "/login".into(),
+        json!({ "post": {
+            "tags": ["Authentication"], "operationId": "login", "summary": "Sign in",
+            "description": "Sets the `caravel_admin_session` cookie and returns the CSRF token to send as `X-CSRF-Token` on every later state-changing request. Rate limited.",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                "type": "object", "required": ["username", "password"],
+                "properties": { "username": { "type": "string" }, "password": { "type": "string", "format": "password" } } } } } },
+            "responses": { "200": { "description": "Signed in", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
+                           "401": { "description": "Invalid username or password (one generic answer for every cause)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+                           "403": r("Forbidden"), "415": r("UnsupportedMediaType"), "429": { "description": "Too many attempts; see `Retry-After`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } },
+        } }),
+    );
+    paths.insert(
+        "/logout".into(),
+        json!({ "post": { "tags": ["Authentication"], "operationId": "logout", "summary": "Sign out",
+            "security": security(), "parameters": [param_ref("CsrfToken")],
+            "responses": { "204": { "description": "Signed out; the session is destroyed server-side" }, "401": r("Unauthorized"), "403": r("Forbidden") } } }),
+    );
+    paths.insert(
+        "/session".into(),
+        json!({ "get": { "tags": ["Authentication"], "operationId": "session", "summary": "Current session",
+            "description": "Who you are, your CSRF token, and what you may do on each model.",
+            "security": security(),
+            "responses": { "200": { "description": "The session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } }, "401": r("Unauthorized") } } }),
+    );
+    paths.insert(
+        "/models".into(),
+        json!({ "get": { "tags": ["Authentication"], "operationId": "models_list", "summary": "Discover models",
+            "description": "Only models you may view.", "security": security(),
+            "responses": { "200": { "description": "Models and your permissions", "content": { "application/json": { "schema": {
+                "type": "object", "properties": { "models": { "type": "array", "items": { "$ref": "#/components/schemas/ModelMeta" } } } } } } },
+                           "401": r("Unauthorized") } } }),
+    );
+
+    for meta in models {
+        model_paths(meta, perms, &mut paths, &mut schemas);
+    }
+
+    if perms.is_superuser() {
+        paths.insert(
+            "/audit".into(),
+            json!({ "get": { "tags": ["Audit"], "operationId": "audit_list", "summary": "Audit log (superusers)",
+                "security": security(),
+                "parameters": [param_ref("Page"), param_ref("PerPage")],
+                "responses": { "200": { "description": "Newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditPage" } } } },
+                               "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden") } } }),
+        );
+    }
+
+    let error = json!({ "$ref": "#/components/schemas/Error" });
+    let err_resp = |desc: &str, schema: Value| json!({ "description": desc, "content": { "application/json": { "schema": schema } } });
+    let mut all_schemas = Map::new();
+    all_schemas.extend(schemas);
+    all_schemas.insert("Error".into(), json!({
+        "type": "object", "required": ["error"],
+        "properties": { "error": { "type": "object", "required": ["code", "message"], "properties": {
+            "code": { "type": "string", "example": "validation_error" }, "message": { "type": "string" },
+            "fields": { "type": "object", "description": "Per-field messages; `__all__` holds problems not tied to one field.",
+                        "additionalProperties": { "type": "array", "items": { "type": "string" } } } } } },
+    }));
+    all_schemas.insert("Session".into(), json!({
+        "type": "object", "properties": {
+            "user": { "type": "object", "properties": { "username": { "type": "string" } } },
+            "csrf_token": { "type": "string", "description": "Send as `X-CSRF-Token` on every non-GET request." },
+            "permissions": { "type": "object", "properties": { "is_superuser": { "type": "boolean" },
+                "models": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string", "enum": ["view", "add", "change", "delete"] } } } } } } }));
+    all_schemas.insert("ModelMeta".into(), json!({
+        "type": "object", "properties": {
+            "name": { "type": "string" }, "slug": { "type": "string" }, "verbose_name": { "type": "string" }, "verbose_name_plural": { "type": "string" },
+            "fields": { "type": "array", "items": { "type": "object", "properties": {
+                "name": { "type": "string" }, "label": { "type": "string" }, "kind": { "type": "string", "enum": ["integer", "string", "text", "boolean"] },
+                "max_length": { "type": "integer", "nullable": true }, "nullable": { "type": "boolean" }, "primary_key": { "type": "boolean" },
+                "auto": { "type": "boolean" }, "editable": { "type": "boolean" }, "blank": { "type": "boolean" },
+                "sortable": { "type": "boolean" }, "filterable": { "type": "boolean" }, "searchable": { "type": "boolean" } } } } } }));
+    all_schemas.insert("AuditPage".into(), json!({
+        "type": "object", "properties": {
+            "results": { "type": "array", "items": { "type": "object", "properties": {
+                "id": { "type": "integer" }, "at": { "type": "integer", "description": "Unix seconds (UTC)" }, "username": { "type": "string" },
+                "event": { "type": "string" }, "model": { "type": "string", "nullable": true }, "record_id": { "type": "integer", "nullable": true },
+                "detail": { "type": "object", "nullable": true, "additionalProperties": true } } } },
+            "total": { "type": "integer" }, "page": { "type": "integer" }, "per_page": { "type": "integer" } } }));
+
+    json!({
+        "openapi": "3.0.3",
+        "info": {
+            "title": "Caravel admin API",
+            "version": version,
+            "description": "JSON API behind the Caravel admin. **Authentication is a session cookie**: sign in at `/admin/` (or `POST /login`) in the same browser, \
+    then use *Try it out* here — the browser sends the cookie. Every state-changing request also needs the `X-CSRF-Token` shown by `GET /session`, \
+    and updates and deletes need `If-Match` with the record's current `ETag`. This document lists only what *your* account may do.",
+        },
+        "servers": [{ "url": "/admin/api" }],
+        "paths": paths,
+        "components": {
+            "securitySchemes": { "cookieAuth": { "type": "apiKey", "in": "cookie", "name": COOKIE_NAME,
+                "description": "HttpOnly session cookie set by login. Swagger UI cannot set it; sign in at /admin/ first." } },
+            "schemas": all_schemas,
+            "headers": { "ETag": { "description": "Strong validator of the record's current state; send it back as `If-Match`.", "schema": { "type": "string", "example": "\"69d5a6f5f00dd88730ed6d6350bcff08\"" } } },
+            "parameters": {
+                "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } },
+                "Page": { "name": "page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+                "PerPage": { "name": "per_page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": MAX_PER_PAGE, "default": 25 } },
+                "CsrfToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "description": "From `GET /session` or the login response.", "schema": { "type": "string" } },
+                "IfMatch": { "name": "If-Match", "in": "header", "required": true, "description": "The quoted `ETag` of the version you are changing, e.g. `\"69d5…\"`.", "schema": { "type": "string" } },
+            },
+            "responses": {
+                "BadRequest": err_resp("Malformed request, unknown parameter, or a field outside the sort/filter allowlist", error.clone()),
+                "Unauthorized": err_resp("No valid session", error.clone()),
+                "Forbidden": err_resp("CSRF or Origin check failed, or you lack permission on a model you can view", error.clone()),
+                "NotFound": err_resp("Unknown record, or a model you cannot see", error.clone()),
+                "UnsupportedMediaType": err_resp("Send `Content-Type: application/json`", error.clone()),
+                "PreconditionFailed": err_resp("The record changed since you read it; nothing was written. Re-read and retry.", error.clone()),
+                "PreconditionRequired": err_resp("Updates and deletes require `If-Match`", error.clone()),
+                "ValidationFailed": err_resp("Per-field validation errors, or a violated database constraint under `__all__`", error),
+            },
+        },
+    })
+}

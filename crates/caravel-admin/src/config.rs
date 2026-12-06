@@ -17,6 +17,12 @@ pub struct AdminConfig {
     /// Login attempts allowed per username per window.
     pub login_attempts_per_user: usize,
     pub login_window: Duration,
+    /// Share the login rate limits between instances through Redis (`redis://host:6379/0`). `None` keeps
+    /// them in this process's memory. If Redis is unreachable at run time the limiter degrades to the
+    /// per-process one, with a warning.
+    pub redis_url: Option<String>,
+    /// Namespace for this application's Redis keys, so several apps can share one Redis.
+    pub redis_prefix: String,
 }
 
 impl Default for AdminConfig {
@@ -29,6 +35,8 @@ impl Default for AdminConfig {
             login_attempts_per_ip: 20,
             login_attempts_per_user: 5,
             login_window: Duration::from_secs(15 * 60),
+            redis_url: None,
+            redis_prefix: "caravel".to_owned(),
         }
     }
 }

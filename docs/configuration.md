@@ -6,7 +6,10 @@ Caravel has deliberately few knobs. Everything below is the complete list.
 
 | Setting | Where | Default |
 |---|---|---|
-| Database URL | `--database-url` / `DATABASE_URL` | `sqlite://db.sqlite3?mode=rwc` |
+| Database URL | `--database-url` / `DATABASE_URL` | `sqlite://db.sqlite3?mode=rwc`; also `postgres://user:pass@host:5432/db` |
+| Redis URL (shared login limits; required by `worker`) | `--redis-url` / `REDIS_URL` | none (limits stay per-process) |
+| Audit retention (worker) | `--audit-retention-days` / `CARAVEL_AUDIT_RETENTION_DAYS` | none (audit log kept forever) |
+| Queue namespace (worker) | `worker --queue-namespace` | `caravel` |
 | Bind address | `runserver --addr` | `127.0.0.1:8000` |
 | Behind TLS proxy | `runserver --behind-tls-proxy` | off (non-loopback bind refused) |
 | Trusted origins | `runserver --trusted-origin` (repeatable) | none |
@@ -25,6 +28,8 @@ Passed to `AdminSite::new(db, config)`; the CLI builds it from the flags above a
 | `login_attempts_per_ip: usize` | 20 | per `login_window`, keyed by peer address |
 | `login_attempts_per_user: usize` | 5 | per `login_window`, keyed by lower-cased username (first 150 chars) |
 | `login_window: Duration` | 15 min | sliding window for both limits |
+| `redis_url: Option<String>` | `None` | share the login limits between instances through Redis (falls back to per-process if unreachable) |
+| `redis_prefix: String` | `"caravel"` | namespace for this app's Redis keys |
 
 ## Fixed limits (constants, change requires a rebuild)
 
@@ -48,10 +53,20 @@ Passed to `AdminSite::new(db, config)`; the CLI builds it from the flags above a
 
 ## Database connection
 
-`caravel_orm::connect(url)` sets a 5 s connect timeout, disables SQL statement logging, switches file databases to
-WAL, and caps in-memory databases to one pooled connection (otherwise each connection would see its own empty DB).
+`caravel_orm::connect(url)` picks SQLite or PostgreSQL from the URL scheme, sets a 5 s connect timeout, disables SQL statement
+logging, switches SQLite file databases to WAL, and caps SQLite in-memory databases to one pooled connection (otherwise each
+connection would see its own empty DB). PostgreSQL uses sqlx's default pool.
+
+## Test environment variables
+
+| Variable | Effect |
+|---|---|
+| `CARAVEL_TEST_DATABASE_URL` | a PostgreSQL URL with `CREATEDB` rights: every test gets its own fresh database there instead of a SQLite file |
+| `CARAVEL_TEST_REDIS_URL` | enables the Redis-backed tests (skipped with a message otherwise; CI fails if any are skipped) |
+| `SMOKE_DATABASE_URL`, `SMOKE_REDIS_URL` | the smoke script uses an empty PostgreSQL database / also exercises `worker` |
+| `E2E_DATABASE_URL` | the Playwright run uses an empty PostgreSQL database |
 
 ## Not configurable yet
 
-TLS (use a proxy), Argon2 parameters, CSP contents, session cookie name, per-page defaults from the client, external
-session or rate-limit stores. See [roadmap.md](roadmap.md).
+TLS (use a proxy), TLS to Redis (`rediss://` is unsupported), Argon2 parameters, CSP contents, session cookie name, per-page
+defaults from the client, the schedule of the built-in worker jobs, sessions in Redis. See [roadmap.md](roadmap.md).

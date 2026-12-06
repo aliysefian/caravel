@@ -123,6 +123,25 @@ The record has a new `etag`. Sending the **old** one again is now a stale write,
 Scripts and people can therefore never silently overwrite each other. Every endpoint, parameter and status code is in the
 [API reference](/caravel/reference/api/).
 
+## Explore it in Swagger UI
+
+You do not have to build these requests by hand. Caravel describes its own API as an OpenAPI document, generated from your
+models' metadata, and serves an interactive Swagger UI for it. **Sign in at `/admin/` first** (the page uses your browser's
+session cookie), then open:
+
+* `http://127.0.0.1:8000/admin/api/docs/` for the interactive page, and
+* `http://127.0.0.1:8000/admin/api/openapi.json` for the raw document.
+
+You will see `Articles`, `Topics` and `Notes`, each with its operations, parameters and schemas (the `title` limit of 120, the
+fields allowed in `sort`, the filters). Open *List Articles*, choose **Try it out** and **Execute**: it is a real request,
+authenticated by your cookie. The document is built for *you*: sign in as `reader` from Part 5 and only the read operations
+remain, because that is all `reader` may do.
+
+<Aside type="note">
+Writes from Swagger UI also need the `X-CSRF-Token` header and, for updates and deletes, `If-Match`; both are listed as
+parameters on those operations.
+</Aside>
+
 ## Add a public route of your own
 
 The admin is for staff. Newsroom also needs a **public** endpoint that lists published articles. This is ordinary Axum code

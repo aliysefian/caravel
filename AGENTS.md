@@ -5,8 +5,8 @@ Guidance for AI agents and human contributors.
 ## Ground rules
 
 * **Native Rust only.** No PyO3/Python bindings/Django compatibility layers.
-* **At most six framework crates** (`core`, `http`, `orm`, `macros`, `admin`, `cli`). Do not add a seventh without an
-  ADR and approval. `core` must not depend on any other Caravel crate; `macros` depends on no runtime crate.
+* **Seven framework crates** (`core`, `http`, `orm`, `macros`, `admin`, `cli`, `tasks`; the seventh came with ADR-0013). Do
+  not add another without an ADR and approval. `core` must not depend on any other Caravel crate; `macros` depends on no runtime crate.
 * **No global mutable registries, no `inventory`/`linkme`**, no auto-exposed models. Exposure is `AdminSite::register`.
 * **No automatic schema changes.** Migrations are explicit files; no diffing, no destructive automation.
 * **Server-side validation is the authority.** Never rely on frontend checks; never widen the editable-field,
@@ -33,6 +33,9 @@ cargo build --release --locked -p blog && scripts/smoke.sh target/release/blog
   on client input. Internal errors must never reach clients (`ApiError::Internal` carries no detail).
 * Every new admin endpoint must go through the `model()` permission guard (and the `Authed` extractor), and every write must
   require `If-Match` and write an audit entry. Test the 401/403/404 matrix.
+* Anything backend-specific (SQL, types, errors) must work on **both** SQLite and PostgreSQL: run the suite with
+  `CARAVEL_TEST_DATABASE_URL` (and `CARAVEL_TEST_REDIS_URL`) set. Tests that need a service must say `SKIPPED` when it is missing
+  (CI fails if anything was skipped).
 * New client-controlled input → add a test in `examples/blog/tests/{api,security}.rs` including a hostile case.
 * Macro changes → add a trybuild case in `crates/caravel-orm/tests/ui/` (`fail_*.rs` + `.stderr` snapshot; review
   the snapshot text before accepting it).

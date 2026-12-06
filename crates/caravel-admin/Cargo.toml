@@ -22,9 +22,11 @@ tracing = { workspace = true }
 async-trait = { workspace = true }
 rust-embed = { workspace = true, features = ["debug-embed", "mime-guess"] }
 argon2 = "0.6"
+utoipa-swagger-ui = { version = "10", default-features = false, features = ["axum", "vendored"] }
 sha2 = "0.11"
 
 [dev-dependencies]
+openapiv3 = "2"
 caravel-orm = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"

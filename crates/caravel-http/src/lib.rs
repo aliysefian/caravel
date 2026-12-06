@@ -4,11 +4,13 @@
 mod error;
 mod layers;
 mod rate_limit;
+mod redis_limiter;
 mod serve;
 mod token;
 
 pub use error::{ApiError, ApiJson};
 pub use layers::{BODY_LIMIT_BYTES, REQUEST_TIMEOUT, apply_base_layers, security_headers};
-pub use rate_limit::RateLimiter;
+pub use rate_limit::{RateLimit, RateLimiter};
+pub use redis_limiter::RedisRateLimiter;
 pub use serve::{BindError, check_bind_policy, serve, serve_listener};
 pub use token::{ct_eq, random_token};

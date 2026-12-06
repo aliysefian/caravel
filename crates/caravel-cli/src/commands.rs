@@ -28,7 +28,7 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
     let db = caravel_orm::connect(&cli.database_url).await?;
     match cli.command {
         Command::Migrate { status } => migrate::<P>(&db, status).await,
-        Command::Runserver { addr, behind_tls_proxy, trusted_origins } => {
+        Command::Runserver { addr, behind_tls_proxy, trusted_origins, redis_url } => {
             caravel_http::check_bind_policy(addr, behind_tls_proxy)?;
             let pending = P::Migrator::get_pending_migrations(&db).await?;
             if !pending.is_empty() {
@@ -37,10 +37,39 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
                     pending.len()
                 )));
             }
-            let config =
-                AdminConfig { secure_cookies: behind_tls_proxy, trusted_origins, ..Default::default() };
+            if let Some(url) = &redis_url {
+                // Fail at startup on a malformed URL rather than silently degrading later.
+                redis::Client::open(url.as_str())
+                    .map_err(|e| CliError::Input(format!("invalid --redis-url: {e}")))?;
+            }
+            let config = AdminConfig {
+                secure_cookies: behind_tls_proxy,
+                trusted_origins,
+                redis_url,
+                ..Default::default()
+            };
             let app = P::router(db, config);
             caravel_http::serve(addr, behind_tls_proxy, app).await?;
+            Ok(())
+        }
+        Command::Worker { redis_url, audit_retention_days, queue_namespace } => {
+            redis::Client::open(redis_url.as_str())
+                .map_err(|e| CliError::Input(format!("invalid --redis-url: {e}")))?;
+            let pending = P::Migrator::get_pending_migrations(&db).await?;
+            if !pending.is_empty() {
+                return Err(CliError::Input(format!(
+                    "{} migration(s) pending; run `migrate` first",
+                    pending.len()
+                )));
+            }
+            let rt = caravel_tasks::WorkerRuntime {
+                ctx: caravel_tasks::TaskContext::new(db, redis_url).with_namespace(queue_namespace),
+                maintenance: caravel_tasks::MaintenanceOptions { audit_retention_days, ..Default::default() },
+                shutdown: caravel_tasks::shutdown_on_signal(),
+            };
+            tracing::info!("worker started; press Ctrl-C to stop");
+            P::run_workers(rt).await.map_err(|e| CliError::Input(e.to_string()))?;
+            tracing::info!("worker stopped");
             Ok(())
         }
         Command::Createsuperuser { username } => create(&db, &username, true).await,

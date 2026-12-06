@@ -13,7 +13,7 @@ Authentication is always on — there is no unauthenticated admin mode.
 | Lost updates | `If-Match` ETag required on update/delete (ADR-0009). |
 | CSRF | Per-session synchronizer token returned by login/session; required in `X-CSRF-Token` on every non-GET request (constant-time compare). Additionally `Origin`, when present, must match `Host` or `trusted_origins`. Login (no session yet) is protected by the `Origin` check, mandatory `application/json`, and `SameSite=Strict`. |
 | Authorization | Extracting `Authed` *is* the check (valid session + active user + CSRF for unsafe methods), so handlers cannot forget it. Superusers are fully privileged; everyone else needs explicit per-model grants (ADR-0010). |
-| Rate limiting | Login attempts: 5 per username (key truncated to 150 chars so memory is bounded) and 20 per peer IP per 15 minutes, in memory, fail-closed when the key table is full. |
+| Rate limiting | (Per-process by default; shared across instances through Redis, ADR-0012.) Login attempts: 5 per username (key truncated to 150 chars so memory is bounded) and 20 per peer IP per 15 minutes, in memory, fail-closed when the key table is full. |
 | Input / mass assignment | Server-side validation from metadata; unknown and read-only fields are rejected; per-field allowlists for sort/filter; bodies capped at 1 MiB; 30 s timeout. |
 | Errors | Uniform JSON; internal errors carry no detail (logged server-side only). Login failure is one generic 401. |
 | Exposure policy | `runserver` binds `127.0.0.1` by default. A non-loopback address is refused unless `--behind-tls-proxy` asserts TLS termination, which also sets `Secure` cookies. The process speaks plain HTTP only. |

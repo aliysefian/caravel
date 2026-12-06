@@ -17,6 +17,7 @@ const GH = 'https://github.com/aliysefian/caravel'
 /** [source path relative to repo, destination slug under the site] */
 const files = [
   ['docs/requirements.md', 'guides/requirements'],
+  ['docs/production.md', 'guides/production'],
   ['docs/deployment.md', 'guides/deployment'],
   ['docs/development.md', 'guides/development'],
   ['docs/blog-example.md', 'guides/blog-example'],

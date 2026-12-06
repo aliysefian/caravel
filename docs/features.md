@@ -17,7 +17,8 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | `makemigrations` / schema diffing | Planned | deliberately deferred (roadmap M3) |
 | Schema-vs-metadata check (`check_schema`) | Partial | opt-in per model; cannot see CHECK constraints or triggers |
 | SQLite | Done | WAL for file databases |
-| PostgreSQL / MySQL | Planned | roadmap M4 |
+| PostgreSQL | Done | ADR-0011. Whole suite runs on PostgreSQL 17 (ORM, 45 integration tests, smoke, browser) and in CI. Other versions untested |
+| MySQL / MariaDB | Planned | not started |
 
 ## Admin API
 
@@ -34,6 +35,8 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Bulk actions, export (CSV/JSON) | Planned | roadmap M3 |
 | Full-text search, range filters | Planned | roadmap M3 |
 | Read caching (`If-None-Match` / 304) | Planned | — |
+| OpenAPI 3.0 document, generated from model metadata, per user | Done | ADR-0014; `blog/tests/openapi.rs` (valid, refs resolve, every operation exists on the live router) |
+| Swagger UI (embedded, `/admin/api/docs/`) | Done | Playwright: loads with no CSP violations; *Try it out* returns 200. Application routes you add are not described |
 
 ## Admin UI
 
@@ -63,10 +66,11 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Hashed server-side sessions, idle + absolute expiry | Done | `sessions_expire_server_side` |
 | HttpOnly / SameSite=Strict cookies, `Secure` behind TLS | Done | `login_logout_and_session_cookie_attributes` |
 | CSRF token + Origin check; JSON-only content type | Done | `csrf_is_required_for_every_state_changing_request` |
-| Login rate limiting (per user, per IP) | Partial | in-memory, per process; ADR-0006 |
+| Login rate limiting (per user, per IP) | Done | per process by default; **shared across instances with Redis** (ADR-0012; atomic, tested with two instances and 60 concurrent attempts). Redis connections are plaintext |
 | No default credentials | Done | `account_creation_rules` |
 | Per-model permissions, superusers | Done | ADR-0010; `blog/tests/permissions.rs` |
-| Audit log | Partial | best-effort, not tamper-proof; ADR-0010 |
+| Audit log | Partial | best-effort, not tamper-proof; ADR-0010. **Retention** via `worker --audit-retention-days` (ADR-0013) |
+| Background jobs (Redis-backed, retried, at-least-once) | Done | ADR-0013: apalis + `caravel worker`; built-in session purge and audit pruning; your own jobs through `Project::run_workers`. No cron scheduler for app jobs, no dashboard |
 | Security headers (CSP, nosniff, frame-ancestors none…) | Done | `security_headers_on_every_response` |
 | Body size limit, request timeout | Done | `oversized_bodies_are_refused` |
 | Localhost-only default, `--behind-tls-proxy` gate | Done | `cli.rs`, smoke test |

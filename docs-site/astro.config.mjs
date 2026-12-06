@@ -45,6 +45,7 @@ export default defineConfig({
           collapsed: true,
           items: [
             { slug: 'guides/requirements' },
+            { slug: 'guides/production' },
             { slug: 'guides/deployment' },
             { slug: 'guides/development' },
             { slug: 'guides/blog-example' },

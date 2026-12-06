@@ -75,7 +75,8 @@ pub enum AuthError {
     Hash,
 }
 
-pub(crate) fn now() -> i64 {
+/// Current time as Unix seconds (UTC): the unit of every timestamp the admin stores.
+pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 

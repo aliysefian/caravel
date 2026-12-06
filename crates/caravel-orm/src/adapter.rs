@@ -5,7 +5,7 @@ use caravel_core::{
     AdapterError, FieldKind, Filter, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page, PayloadMode, Record,
     SortDirection, etag, validate_payload,
 };
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, LikeExpr};
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr,
@@ -163,11 +163,13 @@ where
         }
 
         if let Some(term) = query.search.as_deref().filter(|s| !s.is_empty()) {
-            let pattern = format!("%{}%", escape_like(term));
+            // LOWER(col) LIKE lower(pattern): the same case-insensitive behaviour on SQLite and PostgreSQL
+            // (plain LIKE is case-insensitive only on SQLite).
+            let pattern = format!("%{}%", escape_like(&term.to_lowercase()));
             let mut any = Condition::any();
             for field in M::META.fields.iter().filter(|f| f.searchable) {
                 let col = M::column_by_name(field.name).expect("derive keeps these in sync");
-                any = any.add(Expr::col(col).like(LikeExpr::new(pattern.clone()).escape('\\')));
+                any = any.add(Func::lower(Expr::col(col)).like(LikeExpr::new(pattern.clone()).escape('\\')));
             }
             select = select.filter(any);
         }

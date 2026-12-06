@@ -11,7 +11,9 @@ PORT="${2:-18765}"
 WORK="$(mktemp -d)"
 trap 'kill "${SERVER_PID:-0}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
-run() { env -i PATH=/usr/bin:/bin HOME="$WORK" DATABASE_URL="sqlite://$WORK/smoke.sqlite3?mode=rwc" "$BIN" "$@"; }
+# SQLite in a temp dir by default; set SMOKE_DATABASE_URL to an *empty* PostgreSQL database to smoke-test that backend.
+DB_URL="${SMOKE_DATABASE_URL:-sqlite://$WORK/smoke.sqlite3?mode=rwc}"
+run() { env -i PATH=/usr/bin:/bin HOME="$WORK" DATABASE_URL="$DB_URL" "$BIN" "$@"; }
 fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 BASE="http://127.0.0.1:$PORT"
 
@@ -28,7 +30,7 @@ grep -q "non-loopback" "$WORK/refuse.log" || fail "missing non-loopback refusal 
 if curl -s -o /dev/null "$BASE/admin/"; then fail "port $PORT is already in use"; fi
 
 # Started directly (env execs the binary) so $! is the server's own PID.
-env -i PATH=/usr/bin:/bin HOME="$WORK" DATABASE_URL="sqlite://$WORK/smoke.sqlite3?mode=rwc" \
+env -i PATH=/usr/bin:/bin HOME="$WORK" DATABASE_URL="$DB_URL" \
   "$BIN" runserver --addr 127.0.0.1:$PORT >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 1 50); do curl -fs "$BASE/admin/" -o /dev/null && break; sleep 0.2; done
@@ -80,5 +82,23 @@ lcsrf="$(curl -fs -c "$LJAR" -H 'Content-Type: application/json' -d '{"username"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" "$BASE/admin/api/models/posts/records")" = 200 ] || fail "viewer cannot view"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" -H "X-CSRF-Token: $lcsrf" -H 'Content-Type: application/json' -d '{"title":"x","content":"y","published":true}' "$BASE/admin/api/models/posts/records")" = 403 ] || fail "viewer could create"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" "$BASE/admin/api/audit")" = 403 ] || fail "viewer could read audit log"
+
+# Background worker lifecycle (only when a Redis is available): start, run, SIGTERM -> clean exit 0.
+if [ -n "${SMOKE_REDIS_URL:-}" ]; then
+  env -i PATH=/usr/bin:/bin HOME="$WORK" DATABASE_URL="$DB_URL" REDIS_URL="$SMOKE_REDIS_URL" \
+    "$BIN" worker --queue-namespace "smoke-$$" --audit-retention-days 365 >"$WORK/worker.log" 2>&1 &
+  WORKER_PID=$!
+  for _ in $(seq 1 50); do grep -q "worker started" "$WORK/worker.log" 2>/dev/null && break; sleep 0.2; done
+  grep -q "worker started" "$WORK/worker.log" || fail "worker did not start: $(tail -3 "$WORK/worker.log")"
+  sleep 1.5
+  kill -0 "$WORKER_PID" 2>/dev/null || fail "worker exited early: $(tail -3 "$WORK/worker.log")"
+  kill -TERM "$WORKER_PID"
+  for _ in $(seq 1 100); do kill -0 "$WORKER_PID" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$WORKER_PID" 2>/dev/null; then kill -9 "$WORKER_PID"; fail "worker ignored SIGTERM"; fi
+  wait "$WORKER_PID" && wstatus=0 || wstatus=$?
+  [ "$wstatus" = 0 ] || fail "worker exit status $wstatus"
+  grep -q "worker stopped" "$WORK/worker.log" || fail "worker did not log a clean stop"
+  echo "worker lifecycle OK"
+fi
 
 echo "SMOKE OK"

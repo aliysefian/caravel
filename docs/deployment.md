@@ -105,10 +105,10 @@ Migrations are additive and never destructive on their own, but a backup first i
 
 ## Operational limits to know
 
-* **Single process.** Sessions and login rate limits live in the database and in process memory respectively; running
-  several instances means the rate limit is per instance and, behind a proxy, effectively per proxy.
-* **SQLite** serialises writes. Fine for admin workloads; measure before putting a write-heavy public API on it.
+* **Several instances:** sessions are in the database, so they are shared. Login rate limits are per process *unless* you pass
+  `--redis-url` (then they are shared). See [production setup](production.md) for PostgreSQL, Redis and the worker.
+* **SQLite** serialises writes. Fine for admin workloads; use PostgreSQL ([production setup](production.md)) when you need more.
 * **Logs** go to stdout/stderr in `tracing` format; collect them with journald or your log shipper. They never
   contain passwords or tokens.
 * **Health check:** `GET /admin/` returns 200 with the UI (no authentication needed) and is cheap.
-* **Audit log** grows without bound and has no retention yet; see [known-issues.md](known-issues.md).
+* **Audit log** grows without bound unless you run `worker --audit-retention-days N` (or call `prune_audit_log` from cron).

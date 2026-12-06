@@ -71,6 +71,19 @@ Events: `login`, `login_failed`, `logout`, `create` (`detail.after`), `update` (
 `delete` (`detail.before`), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`.
 Long string values are clipped to 1000 characters. Passwords and tokens are never recorded.
 
+## OpenAPI and Swagger UI
+
+* `GET /admin/api/openapi.json` — an **OpenAPI 3.0.3** description generated from the registered models' metadata. Needs a
+  session. It lists only the models and operations *your account* may use; the audit endpoint appears for superusers only.
+  Per model you get concrete paths and schemas (`Post`, `PostInput`, `PostPatch`, `PostPage`), with `maxLength`, `readOnly`,
+  `nullable`, required fields, the `sort` enum and the allowed `filter.<field>` and `q` parameters.
+* `GET /admin/api/docs/` — Swagger UI (assets are embedded in the binary; no network needed). The page is static and public;
+  the document it loads is not. Sign in at `/admin/` first: *Try it out* uses your session cookie. Swagger UI cannot set the
+  HttpOnly cookie itself, and non-GET requests need the `X-CSRF-Token` from `GET /session`.
+* Only this API is described; routes your application adds are not.
+* The docs subtree has a slightly looser Content-Security-Policy (inline styles, which Swagger UI requires); every other
+  route keeps the strict one.
+
 ## Errors
 
 ```json

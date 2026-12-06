@@ -1,0 +1,158 @@
+# Production setup: PostgreSQL, Redis and workers
+
+SQLite is fine for one machine. Use this page when you want a networked database, several application instances, or
+background jobs. Everything here is optional and independent: you can add PostgreSQL without Redis, or Redis without PostgreSQL.
+
+| You want | You add |
+|---|---|
+| a real database server, concurrent writers, backups with your usual tooling | **PostgreSQL** |
+| more than one instance behind a load balancer, with a single login-attempt budget | **Redis** (shared rate limiter) |
+| housekeeping (dead sessions, audit retention) and your own background jobs | **Redis** + a **worker** process |
+
+## PostgreSQL
+
+Point `DATABASE_URL` at it. The backend is chosen from the URL, with no code change and no rebuild:
+
+```bash
+export DATABASE_URL="postgres://caravel:secret@127.0.0.1:5432/myapp"
+myapp migrate
+myapp createsuperuser --username admin
+myapp runserver
+```
+
+* Create the (empty) database and a role that owns it first; Caravel does not create databases.
+* Migrations are the same files you already have; `check_schema` works on both backends.
+* Tested on **PostgreSQL 17**. Other versions probably work and are unverified.
+* TLS to the database is whatever your connection string asks for (`?sslmode=…`); nothing is hard-coded.
+* Behaviour differences worth knowing: ids can have gaps (a failed insert consumes a sequence value), and
+  case-insensitive search of non-ASCII text follows the database locale on PostgreSQL but is ASCII-only on SQLite.
+
+## Redis: one login budget for every instance
+
+Without Redis, the login rate limits live in each process's memory, so *N* instances allow *N* times the attempts.
+Give them all the same Redis:
+
+```bash
+myapp runserver --redis-url redis://127.0.0.1:6379/0      # or REDIS_URL=...
+```
+
+* Only the **login rate limiter** uses Redis. Sessions stay in the database; nothing sensitive is cached in Redis.
+* Keys are prefixed (`caravel` by default; set `AdminConfig::redis_prefix`) and expire with the window.
+* If Redis becomes unreachable, logins keep working with a per-process limit and a warning is logged.
+* **Redis connections are plain TCP; `rediss://` (TLS) is not supported yet.** Keep Redis on a private network, require a
+  password in the URL (`redis://:password@host:6379/0`), and do not expose it to the internet.
+
+## Background worker
+
+```bash
+myapp worker --redis-url redis://127.0.0.1:6379/0 --audit-retention-days 365
+```
+
+The worker (a separate process, like `celery worker`) runs:
+
+| Job | When | What |
+|---|---|---|
+| purge expired sessions | hourly | removes sessions that can no longer authenticate anyone |
+| prune audit log | daily, **only if** `--audit-retention-days` is set | deletes older entries and writes an `audit_pruned` entry saying how many |
+
+Run one or several workers; the jobs are idempotent. Stop with `SIGTERM` or Ctrl-C: it finishes cleanly with status 0. A
+`worker` refuses to start while migrations are pending.
+
+systemd unit (illustrative; adapt and test):
+
+```ini
+[Service]
+User=myapp
+Environment=DATABASE_URL=postgres://myapp:secret@127.0.0.1:5432/myapp
+Environment=REDIS_URL=redis://127.0.0.1:6379/0
+ExecStart=/usr/local/bin/myapp worker --audit-retention-days 365
+Restart=on-failure
+```
+
+### Your own jobs
+
+A job is a serde type plus an `async fn`; the queue, workers and retries are [apalis](https://docs.rs/apalis), re-exported as
+`caravel_tasks::apalis`. This is the blog example's job, which is covered by a test against a real Redis
+(`examples/blog/tests/jobs.rs`):
+
+```rust
+// src/jobs.rs
+use caravel_admin::audit::{self, Actor};
+use caravel_tasks::apalis::prelude::*;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PostDigest {
+    pub requested_by: String,
+}
+
+/// Delivery is at least once, so a handler must be safe to run twice.
+pub async fn post_digest(job: PostDigest, db: Data<DatabaseConnection>) -> Result<(), BoxDynError> {
+    let published = post::Entity::find().filter(post::Column::Published.eq(true)).count(&*db).await?;
+    audit::record(&db, Actor { user_id: None, username: "worker" }, "post_digest", Some("posts"), None,
+                  Some(serde_json::json!({ "published": published, "requested_by": job.requested_by }))).await;
+    Ok(())
+}
+```
+
+Override `Project::run_workers` to run it next to the built-in maintenance workers:
+
+```rust
+// src/lib.rs
+use caravel_cli::{TaskError, WorkerRuntime};
+use caravel_tasks::apalis::layers::retry::RetryPolicy;
+use caravel_tasks::apalis::prelude::*;
+
+impl caravel_cli::Project for Blog {
+    // ... type Migrator, admin_site, router ...
+
+    async fn run_workers(rt: WorkerRuntime) -> Result<(), TaskError> {
+        let digest = WorkerBuilder::new(format!("blog-post-digest-{}", std::process::id()))
+            .backend(rt.ctx.queue::<jobs::PostDigest>().await?)
+            .data(rt.ctx.db.clone())
+            .retry(RetryPolicy::retries(3))
+            .build(jobs::post_digest);
+        let stop = rt.shutdown.clone();
+        let digest = async move {
+            let signal = async {
+                caravel_tasks::wait_for_shutdown(stop).await;
+                Ok::<(), std::io::Error>(())
+            };
+            digest.run_until(signal).await.map_err(|e| TaskError::Worker(e.to_string()))
+        };
+        tokio::try_join!(rt.run_maintenance(), digest)?;
+        Ok(())
+    }
+}
+```
+
+Enqueue from anywhere that has a `TaskContext` (database + Redis URL):
+
+```rust
+ctx.enqueue(PostDigest { requested_by: "ada".into() }).await?;
+```
+
+Things to know:
+
+* Delivery is **at least once**: make handlers idempotent.
+* apalis injects shared state by **type**: two `Arc<AtomicUsize>` values collide, so wrap them in distinct types.
+* Queues are named `<namespace>:<job type>`; applications sharing a Redis must use different `--queue-namespace` values.
+* There is no scheduler for your own jobs yet (only the built-in ones are scheduled) and no job dashboard.
+
+Housekeeping without Redis: `caravel_admin::purge_expired_sessions(db, idle_timeout)` and
+`caravel_admin::prune_audit_log(db, days)` are ordinary async functions you can call from cron or a systemd timer.
+
+## Putting it together
+
+```bash
+# three processes, one shared database and Redis
+myapp runserver --addr 127.0.0.1:8001 --behind-tls-proxy --redis-url "$REDIS_URL"
+myapp runserver --addr 127.0.0.1:8002 --behind-tls-proxy --redis-url "$REDIS_URL"
+myapp worker    --audit-retention-days 365
+```
+
+with a TLS proxy load-balancing the two servers. See [deployment](deployment.md) for the proxy, backups and upgrades.
+
+## API documentation
+
+Every instance serves its API description at `/admin/api/openapi.json` (after sign-in) and an interactive Swagger UI at
+`/admin/api/docs/`. See the [API reference](api.md#openapi-and-swagger-ui).

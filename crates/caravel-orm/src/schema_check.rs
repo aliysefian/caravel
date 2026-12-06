@@ -15,29 +15,12 @@ use crate::AdminModel;
 /// declared type fits the field kind; `max_length` equals the declared
 /// `VARCHAR(n)` (SQLite does not enforce it, so the declaration is the only
 /// place the intent is recorded); nullability; primary key. It reads
-/// `PRAGMA table_info` and cannot see `CHECK` constraints or triggers.
+/// `PRAGMA table_info` (SQLite) or `information_schema` (PostgreSQL) and cannot see `CHECK` constraints or triggers.
 pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<String>, sea_orm::DbErr> {
     let table = M::Entity::default().table_name().to_owned();
-    // The name comes from compiled code, but quote it anyway.
-    let sql = format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\""));
-    let rows = db.query_all_raw(Statement::from_string(DbBackend::Sqlite, sql)).await?;
-    if rows.is_empty() {
+    let cols = introspect(db, &table).await?;
+    if cols.is_empty() {
         return Ok(vec![format!("table '{table}' does not exist")]);
-    }
-    struct Col {
-        name: String,
-        ty: String,
-        not_null: bool,
-        pk: bool,
-    }
-    let mut cols = Vec::new();
-    for r in &rows {
-        cols.push(Col {
-            name: r.try_get("", "name")?,
-            ty: r.try_get::<String>("", "type")?.to_lowercase(),
-            not_null: r.try_get::<i32>("", "notnull")? != 0,
-            pk: r.try_get::<i32>("", "pk")? != 0,
-        });
     }
 
     let mut problems = Vec::new();
@@ -91,4 +74,64 @@ pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<
         }
     }
     Ok(problems)
+}
+
+struct Col {
+    name: String,
+    /// Lower-cased declared type, e.g. `varchar(200)`, `integer`, `text`, `boolean`.
+    ty: String,
+    not_null: bool,
+    pk: bool,
+}
+
+async fn introspect(db: &DatabaseConnection, table: &str) -> Result<Vec<Col>, sea_orm::DbErr> {
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            // Names are bound as a parameter; `information_schema` is limited to the current schema.
+            let sql = "SELECT c.column_name, c.data_type, c.character_maximum_length, c.is_nullable, \
+                EXISTS (SELECT 1 FROM information_schema.table_constraints tc \
+                  JOIN information_schema.key_column_usage k ON k.constraint_name = tc.constraint_name \
+                   AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name \
+                  WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema \
+                   AND tc.table_name = c.table_name AND k.column_name = c.column_name) AS is_pk \
+                FROM information_schema.columns c \
+                WHERE c.table_schema = current_schema() AND c.table_name = $1 ORDER BY c.ordinal_position";
+            let rows = db
+                .query_all_raw(Statement::from_sql_and_values(DbBackend::Postgres, sql, [table.into()]))
+                .await?;
+            let mut cols = Vec::new();
+            for r in &rows {
+                let data_type: String = r.try_get("", "data_type")?;
+                let len: Option<i32> = r.try_get("", "character_maximum_length")?;
+                let ty = match (data_type.as_str(), len) {
+                    ("character varying", Some(n)) => format!("varchar({n})"),
+                    ("character varying", None) => "varchar".to_owned(),
+                    ("character", Some(n)) => format!("char({n})"),
+                    (other, _) => other.to_lowercase(),
+                };
+                cols.push(Col {
+                    name: r.try_get("", "column_name")?,
+                    ty,
+                    not_null: r.try_get::<String>("", "is_nullable")? == "NO",
+                    pk: r.try_get("", "is_pk")?,
+                });
+            }
+            Ok(cols)
+        }
+        _ => {
+            // The name comes from compiled code, but quote it anyway.
+            let sql = format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\""));
+            let rows = db.query_all_raw(Statement::from_string(DbBackend::Sqlite, sql)).await?;
+            let mut cols = Vec::new();
+            for r in &rows {
+                cols.push(Col {
+                    name: r.try_get("", "name")?,
+                    ty: r.try_get::<String>("", "type")?.to_lowercase(),
+                    not_null: r.try_get::<i32>("", "notnull")? != 0,
+                    pk: r.try_get::<i32>("", "pk")? != 0,
+                });
+            }
+            Ok(cols)
+        }
+    }
 }

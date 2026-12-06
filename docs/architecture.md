@@ -16,7 +16,9 @@ Status legend: everything here is **implemented** unless marked *(proposed)*.
         ▼                   ▼               ▼
                        caravel-core  (serde, thiserror, async-trait)
 ```
-(`admin` uses `orm` only in its tests; at runtime it sees models solely through `core::ModelAdapter`.)
+(`admin` uses `orm` only in its tests; at runtime it sees models solely through `core::ModelAdapter`. A seventh crate,
+`caravel-tasks` (apalis-based background jobs, [ADR-0013](/caravel/design/adr-records/0013-background-tasks-with-apalis/)),
+sits between `admin` and `cli`.)
 Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md).
 
 ## One model, end to end
@@ -42,6 +44,7 @@ Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md).
 | `POST /admin/api/login`, `POST /admin/api/logout`, `GET /admin/api/session` | auth |
 | `GET /admin/api/models`, `GET /admin/api/models/{slug}` | discovery, metadata |
 | `GET /admin/api/audit` | audit log (superusers; `page`, `per_page`) |
+| `GET /admin/api/openapi.json`, `GET /admin/api/docs/` | OpenAPI document (per user, needs a session) and Swagger UI |
 | `GET/POST /admin/api/models/{slug}/records` | list (`page`, `per_page`≤100, `sort=[-]field`, `q`, `filter.<field>`), create |
 | `GET/PUT/PATCH/DELETE /admin/api/models/{slug}/records/{id}` | retrieve (with `ETag`), replace, partial update, delete — the last three require `If-Match` |
 | `GET /admin`, `/admin/`, `/admin/{*path}` | embedded UI (SPA fallback) |
@@ -57,7 +60,7 @@ Forms are generated per field kind; server validation errors map to fields with 
 
 ## Data
 
-SQLite only. Tables: `blog_posts` (example), `admin_users`, `admin_sessions`, `admin_permissions`, `admin_audit_log`, `seaql_migrations`. File databases use WAL.
+SQLite or PostgreSQL, chosen from the URL. Tables: `blog_posts` (example), `admin_users`, `admin_sessions`, `admin_permissions`, `admin_audit_log`, `seaql_migrations`. File databases use WAL.
 
 ## Not yet designed *(proposed)*
 

@@ -7,6 +7,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use blog::migrator::Migrator;
 use caravel_admin::{AdminConfig, auth};
+use caravel_orm::testing::TestDatabase;
 use http_body_util::BodyExt;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigratorTrait;
@@ -19,7 +20,8 @@ pub const PASSWORD: &str = "correct horse battery";
 pub struct TestApp {
     pub router: Router,
     pub db: DatabaseConnection,
-    pub _dir: tempfile::TempDir,
+    /// Keeps the throwaway database alive (and removes it afterwards).
+    pub t: TestDatabase,
 }
 
 #[derive(Clone)]
@@ -40,13 +42,13 @@ impl TestApp {
     }
 
     pub async fn with_config(config: AdminConfig) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let url = format!("sqlite://{}?mode=rwc", dir.path().join("test.sqlite3").display());
-        let db = caravel_orm::connect(&url).await.unwrap();
+        // SQLite by default; PostgreSQL when CARAVEL_TEST_DATABASE_URL is set.
+        let t = TestDatabase::new().await;
+        let db = t.db.clone();
         Migrator::up(&db, None).await.unwrap();
         auth::create_admin_user(&db, "admin", PASSWORD).await.unwrap();
         let router = blog::router(db.clone(), config);
-        Self { router, db, _dir: dir }
+        Self { router, db, t }
     }
 
     pub async fn send(
