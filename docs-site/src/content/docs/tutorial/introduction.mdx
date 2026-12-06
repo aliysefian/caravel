@@ -1,0 +1,78 @@
+---
+title: "Tutorial: build Newsroom"
+description: "A seven-part tutorial that builds a small editorial app with Caravel: models, an admin, roles, an audit trail and your own API route."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+Throughout this tutorial we will build **Newsroom**, a small editorial application. By the end you will have:
+
+* a project with **topics** and **articles**, where every article belongs to a topic and the database enforces it;
+* a browser admin to create, search, filter and edit them, with rules enforced on the server;
+* two staff roles, an **editor** who may write and a **reader** who may only look, plus an audit trail of who did what;
+* your own public JSON route, `/api/articles`, served next to the admin.
+
+It takes about an hour, and every command and every piece of output shown in it was produced by running it.
+
+<Aside type="caution" title="Caravel is pre-alpha">
+One database (SQLite), nothing published on crates.io yet. It is a good fit for learning and for internal tools on trusted
+networks. The [security notes](/caravel/project/security/) say exactly what is, and is not, protected.
+</Aside>
+
+## What you need
+
+| | |
+|---|---|
+| Rust | stable, installed with [rustup](https://rustup.rs) |
+| Node.js 22 or newer | used **once**, to build the admin interface. The finished program does not need it. |
+| Git and a C compiler | to fetch and build |
+| Some Rust | you should be able to read a `struct` and a `derive` |
+
+## How to read this tutorial
+
+Every code block names the file it belongs to. Lines that **you add** are highlighted in green; lines you remove are red.
+The line `pub mod topic;` above is one you would add; it is drawn that way. Terminal commands appear in a terminal frame, and the output you should see follows in a plain block.
+
+```rust title="mysite/src/lib.rs" ins={4}
+use sea_orm::DatabaseConnection;
+
+pub struct App;
+pub mod topic;
+```
+
+Four kinds of notes appear between the steps:
+
+<Philosophy title="Design philosophy">
+Why Caravel makes a choice the way it does. Skim these if you only want the steps.
+</Philosophy>
+
+<Why>
+What happens underneath the code you just wrote.
+</Why>
+
+<Checkpoint>
+Exact commands, the output to expect, and what you should see in your browser. If a checkpoint does not match,
+stop and fix it before moving on.
+</Checkpoint>
+
+<Aside type="tip">
+Ordinary tips and warnings look like this. Technical terms link to the [reference](/caravel/reference/models/) the first
+time they matter.
+</Aside>
+
+## The parts
+
+| Part | You will |
+|---|---|
+| [1. Install](/caravel/tutorial/01-install/) | build Caravel and its admin interface |
+| [2. Your first project](/caravel/tutorial/02-project/) | create a project, a database and an administrator, and run it |
+| [3. Models](/caravel/tutorial/03-models/) | add `Topic` and `Article`, with migrations and a safety test |
+| [4. Using the admin](/caravel/tutorial/04-admin/) | work with data, and watch the server defend it |
+| [5. Roles and the audit log](/caravel/tutorial/05-roles/) | give an editor and a reader exactly the access they need |
+| [6. The API and your own routes](/caravel/tutorial/06-api/) | script the admin, and add a public endpoint |
+| [7. Where to go next](/caravel/tutorial/07-next/) | test, ship, and see what is still missing |
+
+Ready? Start with [Part 1: Install](/caravel/tutorial/01-install/).

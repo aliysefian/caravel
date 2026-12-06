@@ -1,0 +1,78 @@
+---
+title: Caravel
+description: A Rust framework with a batteries-included, model-driven admin. Declare a model once; get validation, an API, logins, permissions, an audit trail and a browser admin in a single binary.
+template: splash
+hero:
+  tagline: Declare a model once. Get validation, an API, logins, per-model permissions, an audit trail and a browser admin, in a single Rust binary.
+  actions:
+    - text: Start the tutorial
+      link: /caravel/tutorial/introduction/
+      icon: right-arrow
+    - text: Reference
+      link: /caravel/reference/models/
+      variant: secondary
+    - text: GitHub
+      link: https://github.com/aliysefian/caravel
+      variant: minimal
+      icon: external
+---
+
+import { Aside } from '@astrojs/starlight/components'
+
+<Aside type="caution" title="Pre-alpha">
+One database (SQLite) and nothing on crates.io yet. Caravel suits learning and internal tools on trusted networks. Read the
+[security notes](/caravel/project/security/) before exposing anything.
+</Aside>
+
+## One struct, one admin
+
+This is the whole definition of the model behind the screenshot below.
+
+```rust title="src/post.rs"
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, AdminModel)]
+#[sea_orm(table_name = "blog_posts")]
+#[admin(name = "Post", slug = "posts")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    #[admin(max_length = 200, searchable)]
+    pub title: String,
+    #[admin(text)]
+    pub content: String,
+    #[admin(filterable)]
+    pub published: bool,
+}
+```
+
+![The Caravel admin showing a table of posts with a search box, a Published filter, sortable columns and edit and delete buttons](../../assets/admin-list.png)
+
+Caravel composes with [SeaORM](https://www.sea-ql.org/SeaORM/): the `AdminModel` derive adds the metadata, validation and
+JSON conversion the admin needs. You register the model by hand, write its migration by hand, and nothing else is exposed.
+
+## What you get
+
+* **Validation on the server.** Lengths, types, required fields, which fields may be written, how you may sort and filter:
+  all enforced by the server. The browser is only a client of the same API.
+* **Safe by default.** Argon2id passwords, CSRF protection, rate-limited sign-in, no default accounts. It refuses to listen
+  on a public address unless you assert a TLS proxy is in front.
+* **Least privilege.** New accounts can do nothing. Grant `view`, `add`, `change` and `delete` per model. Every change lands
+  in an audit log.
+* **No lost updates.** If two people edit the same record, the second save is refused with a one-click reload. This holds for
+  API clients too.
+* **One file to ship.** The admin interface is compiled into your program. No Node.js, Python or static-files folder at runtime.
+
+## Where to start
+
+| If you want to… | Go to |
+|---|---|
+| build something, step by step | [the tutorial](/caravel/tutorial/introduction/) |
+| look up an attribute, endpoint, command or setting | [reference](/caravel/reference/models/) |
+| run it for real | [deployment](/caravel/guides/deployment/) and [requirements](/caravel/guides/requirements/) |
+| know what works today, and what does not | [feature matrix](/caravel/project/features/), [known issues](/caravel/project/known-issues/), [roadmap](/caravel/project/roadmap/) |
+| understand why it is built this way | [architecture](/caravel/design/architecture/) and the [decision records](/caravel/design/adr/) |
+
+---
+
+Caravel is open source under [MIT](https://github.com/aliysefian/caravel/blob/main/LICENSE-MIT) or
+[Apache-2.0](https://github.com/aliysefian/caravel/blob/main/LICENSE-APACHE). "Django" is a registered trademark of the Django
+Software Foundation; Caravel is an independent project, inspired by Django's design and not affiliated with or endorsed by it.

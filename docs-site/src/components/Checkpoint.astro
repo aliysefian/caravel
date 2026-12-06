@@ -1,0 +1,8 @@
+---
+// A verification step: exact commands, expected output, what to look for.
+const { title = 'Checkpoint' } = Astro.props
+---
+<aside class="callout checkpoint" aria-label={title}>
+  <p class="callout-title">{title}</p>
+  <div class="callout-body"><slot /></div>
+</aside>

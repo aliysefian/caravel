@@ -1,0 +1,210 @@
+---
+title: "Part 2: Your first project"
+description: "Create a project, set up its database, create an administrator, run the server and tour the generated code."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+In this part we create a project, give it a database and an administrator, and run it. We will also read the code
+Caravel generated, because every later part builds on it.
+
+## Create the project
+
+From a directory **outside** the Caravel checkout, run the generator. Replace the path with the one you noted in Part 1.
+
+```bash title="Terminal" frame="terminal"
+caravel new mysite --framework-path /path/to/caravel
+cd mysite
+```
+
+```text
+Created ./mysite.
+Next:
+  cd mysite
+  caravel migrate
+  caravel createsuperuser --username admin
+  caravel runserver
+```
+
+<Aside type="note">
+`--framework-path` exists only because Caravel is not published yet: a new project depends on your clone through
+`path` dependencies. Once the crates are on crates.io the flag goes away.
+</Aside>
+
+Here is what was created:
+
+<FileTree>
+
+- mysite
+  - Cargo.toml
+  - src
+    - main.rs starts the command line
+    - lib.rs says which models the admin may show
+    - note.rs a ready-made example model
+    - migrator.rs the ordered list of migrations
+    - migrator
+      - m0001_create_note.rs creates the `notes` table
+
+</FileTree>
+
+## The entry point
+
+Open `src/main.rs`. It is only a few lines:
+
+```rust title="mysite/src/main.rs"
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    caravel_cli::run::<mysite::App>().await
+}
+```
+
+Your project is an ordinary Rust program. `caravel_cli::run` gives it the commands we are about to use (`migrate`,
+`runserver`, `createsuperuser` and more) and `App` tells the framework everything it needs to know about *your* project.
+
+<Why title="Why is the project a program, not a plugin?">
+`migrate` must know your migrations, and `runserver` must know your models. Only your own binary can link those in.
+The global `caravel` tool is a thin helper: `caravel new` creates a project, and every other command it runs is simply
+forwarded to `cargo run --` in your project folder.
+</Why>
+
+## The one decision that matters: what the admin may see
+
+Now open `src/lib.rs`:
+
+```rust title="mysite/src/lib.rs"
+pub mod migrator;
+pub mod note;
+
+use caravel_admin::{AdminConfig, AdminSite};
+use caravel_orm::SeaAdapter;
+use sea_orm::DatabaseConnection;
+
+pub struct App;
+
+impl caravel_cli::Project for App {
+    type Migrator = migrator::Migrator;
+
+    fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
+        // Only models registered here appear in the admin.
+        AdminSite::new(db.clone(), config)
+            .register(SeaAdapter::<note::Model>::new(db))
+            .expect("unique slugs")
+    }
+}
+```
+
+Two things happen here. `type Migrator` points at your list of migrations. `admin_site` builds the admin and
+**registers each model by hand**.
+
+<Why title="What does SeaAdapter do?">
+`note::Model` is a typed database row. `SeaAdapter::<note::Model>` is a small generic wrapper that knows how to read,
+write, validate, sort and filter that exact type. Its public face is a trait, `ModelAdapter`, which speaks only JSON, so
+the admin can hold a list of adapters for *different* model types without knowing any of them. Typed on the inside,
+type-erased on the outside.
+</Why>
+
+<Philosophy title="Nothing is exposed by accident">
+Deriving `AdminModel` on a struct does **not** put it in the admin. A model appears only if someone wrote
+`.register(...)` for it, in a file you can read in ten seconds. If a table must never be editable through a browser, it
+simply never gets a line here. (The decision is recorded in
+[ADR-0004](/caravel/design/adr-records/0004-explicit-registry-and-type-erased-adapters/).)
+</Philosophy>
+
+## Create the database
+
+Caravel never touches your schema behind your back. Tables come from **migrations**: small files you keep in version
+control. Apply them:
+
+```bash title="Terminal" frame="terminal"
+caravel migrate
+```
+
+```text
+Applied 3 migration(s).
+```
+
+Three ran. See them with `--status`:
+
+```bash title="Terminal" frame="terminal"
+caravel migrate --status
+```
+
+```text
+[applied] m20260101_000000_caravel_admin_auth
+[applied] m20260102_000000_caravel_admin_permissions_audit
+[applied] m0001_create_note
+```
+
+The first two belong to Caravel itself: administrator accounts, sessions, permissions and the audit log. The third is the
+example `Note` model. A file called `db.sqlite3` now sits in your project folder. That is your entire database.
+
+<Why title="How are migrations tracked?">
+Caravel records the **name** of each applied migration in a table called `seaql_migrations`. `migrate` applies whatever is
+not yet recorded, in order, and does nothing otherwise, so it is safe to run again at any time. This also means a
+migration's name is permanent: never rename or edit one that has run anywhere. Add a new migration instead
+([ADR-0005](/caravel/design/adr-records/0005-explicit-migrations-only/)).
+</Why>
+
+## Create the first administrator
+
+```bash title="Terminal" frame="terminal"
+caravel createsuperuser --username admin
+```
+
+You are asked for a password twice. It must be at least 12 characters.
+
+```text
+Administrator 'admin' created.
+```
+
+<Aside type="caution" title="There are no default accounts">
+Until you run this command nobody can sign in at all. That is deliberate: a framework that ships with
+`admin / admin` ships a vulnerability.
+</Aside>
+
+## Run the server
+
+```bash title="Terminal" frame="terminal"
+caravel runserver
+```
+
+```text
+2026-12-06T09:27:20.681290Z  INFO caravel_http::serve: listening address=127.0.0.1:8000
+```
+
+Open [http://127.0.0.1:8000/admin/](http://127.0.0.1:8000/admin/), sign in as `admin`, and click **Notes**. You are looking at an administration
+interface that was generated from a Rust struct. Create a note, edit it, delete it.
+
+<Aside type="note" title="Port 8000 already taken?">
+Choose another with `caravel runserver --addr 127.0.0.1:8001`. Use the same port in the URLs that follow.
+</Aside>
+
+<Why title="Why 127.0.0.1?">
+The server speaks plain HTTP, so by default it listens only on your own machine. If you ask for another address it
+refuses to start unless you also pass `--behind-tls-proxy`, a promise that an HTTPS proxy sits in front. See the
+[deployment guide](/caravel/guides/deployment/) and [ADR-0006](/caravel/design/adr-records/0006-admin-authentication-and-session-security/).
+</Why>
+
+<Checkpoint>
+With the server running, open a second terminal and check three things:
+
+```bash title="Terminal" frame="terminal"
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/admin/
+curl -s http://127.0.0.1:8000/admin/api/models
+```
+
+```text
+200
+{"error":{"code":"unauthorized","message":"Authentication required."}}
+```
+
+The admin page itself is public (it is just the sign-in screen), but its data is not: the API refuses anonymous
+requests. In the browser you should be able to create, edit and delete a note.
+
+Stop the server with `Ctrl-C` before moving on.
+</Checkpoint>
+
+Next: [Part 3: Models](/caravel/tutorial/03-models/).

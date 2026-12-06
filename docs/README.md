@@ -2,7 +2,7 @@
 
 | Document | What it answers |
 |---|---|
-| [Tutorial](https://aliysefian.github.io/caravel/tutorial/) | A 30-minute, step-by-step walkthrough (sources in [`book/`](../book/src/SUMMARY.md)) |
+| [Tutorial](https://aliysefian.github.io/caravel/tutorial/introduction/) | A step-by-step walkthrough that builds a small app (sources in [`docs-site/`](../docs-site/src/content/docs/tutorial/introduction.mdx)) |
 | [features.md](features.md) | What exists, what is partial, what is only planned — with the test that proves each item |
 | [requirements.md](requirements.md) | What you need to build, run, develop and deploy Caravel |
 | [architecture.md](architecture.md) | How the crates fit together and how a request flows |

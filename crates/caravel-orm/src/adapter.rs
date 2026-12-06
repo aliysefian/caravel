@@ -8,7 +8,8 @@ use caravel_core::{
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, LikeExpr};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
-    FromQueryResult, IntoActiveModel, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Value,
+    FromQueryResult, IntoActiveModel, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr,
+    Value,
 };
 
 use crate::AdminModel;
@@ -34,6 +35,44 @@ fn internal(e: DbErr) -> AdapterError {
     // Details go to the log only; clients get a generic message.
     tracing::error!(error = %e, "database error");
     AdapterError::Internal(e.to_string())
+}
+
+/// Turn constraint failures the *client* can cause into a 422 with a readable message instead
+/// of a 500. Everything else stays an internal error (logged, never shown).
+fn write_error(e: DbErr) -> AdapterError {
+    if is_unique_violation(&e) {
+        constraint("A record with the same unique value already exists.")
+    } else if is_foreign_key_violation(&e) {
+        constraint("A related record does not exist.")
+    } else {
+        internal(e)
+    }
+}
+
+fn delete_error(e: DbErr) -> AdapterError {
+    if is_foreign_key_violation(&e) {
+        constraint("This record is still referenced by other records and cannot be deleted.")
+    } else {
+        internal(e)
+    }
+}
+
+fn is_unique_violation(e: &DbErr) -> bool {
+    matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
+}
+
+/// SeaORM classifies SQLite error codes 787/1555/2067, but SQLite reports `ON DELETE RESTRICT`
+/// violations as extended code 1811 (`SQLITE_CONSTRAINT_TRIGGER`) with the ordinary message, which it
+/// does not recognise; fall back to the message.
+fn is_foreign_key_violation(e: &DbErr) -> bool {
+    matches!(e.sql_err(), Some(SqlErr::ForeignKeyConstraintViolation(_)))
+        || e.to_string().contains("FOREIGN KEY constraint failed")
+}
+
+fn constraint(message: &str) -> AdapterError {
+    let mut errors = caravel_core::ValidationErrors::new();
+    errors.add(caravel_core::ValidationErrors::NON_FIELD, message);
+    AdapterError::Validation(errors)
 }
 
 fn to_value(filter: &Filter, kind: FieldKind) -> Result<Value, AdapterError> {
@@ -166,7 +205,7 @@ where
         let clean = validate_payload(&M::META, &payload, PayloadMode::Full)?;
         let mut active = <ActiveOf<M> as ActiveModelTrait>::default();
         M::apply(&mut active, &clean)?;
-        let model = active.insert(&self.db).await.map_err(internal)?;
+        let model = active.insert(&self.db).await.map_err(write_error)?;
         Ok(model.to_record())
     }
 
@@ -196,7 +235,7 @@ where
                 // Zero rows matched: either deleted or changed since we read it.
                 if self.exists(id).await? { Err(AdapterError::Conflict) } else { Err(AdapterError::NotFound) }
             }
-            Err(e) => Err(internal(e)),
+            Err(e) => Err(write_error(e)),
         }
     }
 
@@ -210,7 +249,7 @@ where
             }
             del = del.filter(Self::unchanged(&before));
         }
-        let res = del.exec(&self.db).await.map_err(internal)?;
+        let res = del.exec(&self.db).await.map_err(delete_error)?;
         if res.rows_affected > 0 {
             Ok(())
         } else if self.exists(id).await? {

@@ -87,7 +87,7 @@ Long string values are clipped to 1000 characters. Passwords and tokens are neve
 | 412 | `precondition_failed` | `If-Match` does not match the current record |
 | 413 | `payload_too_large` | body over 1 MiB |
 | 415 | `unsupported_media_type` | missing `Content-Type: application/json` |
-| 422 | `validation_error` | per-field problems in `fields` |
+| 422 | `validation_error` | per-field problems in `fields`; or, under `__all__`, a database constraint the client violated (duplicate unique value, missing referenced record, deleting a record that is still referenced) |
 | 428 | `precondition_required` | update/delete without `If-Match` |
 | 429 | `rate_limited` | login attempts exhausted; see `Retry-After` |
 | 500 | `internal_error` | generic; details are only in the server log |

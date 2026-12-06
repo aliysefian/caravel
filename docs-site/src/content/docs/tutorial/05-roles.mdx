@@ -1,0 +1,158 @@
+---
+title: "Part 5: Roles and the audit log"
+description: "Create an editor and a reader, grant each only the access they need, and read the audit trail."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+So far only `admin` can do anything, and `admin` can do *everything*. A real newsroom has people with narrower jobs. In this
+part we create two such people and give each exactly the access they need.
+
+We will make:
+
+* an **editor**, who may read and write articles and read topics;
+* a **reader**, who may only read articles.
+
+## Accounts start with no power
+
+Create the editor. The command prompts for a password (12 or more characters):
+
+```bash title="Terminal" frame="terminal"
+caravel createuser --username editor
+```
+
+```text
+User 'editor' created.
+```
+
+Sign in to a private window as `editor`. The page says you have no access to any models. That is the whole point: a new
+account can do **nothing** until you grant it something.
+
+## Grant exactly what is needed
+
+```bash title="Terminal" frame="terminal"
+caravel grant --username editor --model articles --actions view,add,change
+caravel grant --username editor --model topics   --actions view
+```
+
+```text
+Granted 3 new action(s) on 'articles' to 'editor'.
+Granted 1 new action(s) on 'topics' to 'editor'.
+```
+
+Reload the editor's window. **You do not need to sign in again**: permissions are read from the database on every request,
+so a grant or revoke takes effect immediately. Articles and Topics appear, and the editor can create and edit articles, but
+sees no delete button, and Topics has no *New topic* button.
+
+There are four actions, and they are independent:
+
+| Action | Allows |
+|---|---|
+| `view` | see the model; list and open records |
+| `add` | create records |
+| `change` | edit records |
+| `delete` | delete records |
+
+`add` does not imply `view`. Grant several at once with a comma list, everything with `--actions all`, and take them away
+with `caravel revoke`.
+
+<Why title="Why does grant check the model name?">
+`grant` builds your project's admin and compares the slug you typed with the models you registered in `lib.rs`. A typo such as
+`--model artcles` is an error, not a silently useless row in a table.
+</Why>
+
+## The reader
+
+```bash title="Terminal" frame="terminal"
+caravel createuser --username reader
+caravel grant --username reader --model articles --actions view
+```
+
+```text
+Granted 1 new action(s) on 'articles' to 'reader'.
+```
+
+Check what each of your three accounts can do:
+
+```bash title="Terminal" frame="terminal"
+caravel permissions --username admin
+caravel permissions --username editor
+caravel permissions --username reader
+```
+
+```text
+admin: superuser (all models, all actions, audit log)
+editor:
+  articles: view
+  articles: add
+  articles: change
+  topics: view
+reader:
+  articles: view
+```
+
+Sign in as `reader`:
+
+![The reader's view of Articles: the table, with no New article button and no edit or delete icons](../../../assets/tutorial/reader-view.png)
+
+## Hidden buttons are not security
+
+Removing buttons is courtesy. The rules are enforced by the server, and you can prove it by asking the API as `reader` to
+create an article (Part 6 shows how to sign in from the command line):
+
+```text title="POST /admin/api/models/articles/records as reader"
+{"error":{"code":"forbidden","message":"You do not have permission to do that."}}
+```
+
+And a model the reader cannot see at all is not "forbidden". It simply is not there:
+
+```text
+GET /admin/api/models/topics/records as reader  ->  HTTP 404
+```
+
+<Philosophy title="Deny by default, and don't confirm what you hide">
+`403 Forbidden` on a model you *can* see tells you what you may not do. `404 Not Found` on a model you cannot see avoids
+telling you it exists. Caravel uses both on purpose. ([ADR-0010](/caravel/design/adr-records/0010-permissions-and-audit-log/)
+records the rules.)
+</Philosophy>
+
+## Take access away
+
+```bash title="Terminal" frame="terminal"
+caravel revoke --username editor --model articles --actions change
+```
+
+```text
+Revoked 1 grant(s) on 'articles' from 'editor'.
+```
+
+The editor's pencil icons disappear on the next page load.
+
+## The audit log
+
+Sign in as `admin` and click **Audit log** in the sidebar. Only superusers see it.
+
+![The audit log listing logins, creates, updates and permission changes with who did them](../../../assets/tutorial/audit-log.png)
+
+Every sign-in (and failed sign-in), create, edit and delete is recorded with who did it. For edits, the *Show* link expands to
+each field's old and new value. The `grant` and `revoke` commands appear too, recorded as the actor `cli`. Passwords and
+session tokens are never written to it.
+
+<Why title="What the audit log is, and is not">
+The entry is written after the change succeeds, in a separate step, and anyone who can write to the database file can edit
+it. So it is a reliable trail for honest mistakes and routine accountability, **not** tamper-proof evidence. Making the entry
+transactional with the change is on the [roadmap](/caravel/project/roadmap/); the current limits are spelled out in
+[Security](/caravel/project/security/).
+</Why>
+
+<Checkpoint>
+* A brand-new account sees no models; after `grant … view` the model appears **without** signing in again.
+* `reader` has no create, edit or delete controls, and the API answers `403` if asked anyway.
+* `caravel permissions --username editor` lists exactly the grants you made.
+* As `admin`, the audit log shows your edits from Part 4 and the permission changes you just made.
+</Checkpoint>
+
+Next: [Part 6: The API and your own routes](/caravel/tutorial/06-api/).

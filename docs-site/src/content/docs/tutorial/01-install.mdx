@@ -1,0 +1,113 @@
+---
+title: "Part 1: Install"
+description: "Build Caravel from source, compile the admin interface, and install the caravel command."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+In this part we build Caravel from source and install the `caravel` command-line tool. You only do this once.
+
+Caravel is not on crates.io yet, so we use the source repository. By the end of this part you will have a `caravel`
+command on your path and a compiled admin interface sitting in the repository, ready to be embedded in your programs.
+
+## Check your tools
+
+Open a terminal and make sure the basics are there:
+
+```bash title="Terminal" frame="terminal"
+rustc --version
+node --version
+git --version
+```
+
+You need a stable Rust, and Node.js 22 or newer. Exact version numbers will differ on your machine.
+
+<Aside type="note">
+Node.js is needed for **one step in this part only**: compiling the admin interface. The programs you build later
+are single files that run without Node.
+</Aside>
+
+## Get the code and build it
+
+<Steps>
+
+1. **Clone the repository.**
+
+   ```bash title="Terminal" frame="terminal"
+   git clone https://github.com/aliysefian/caravel.git
+   cd caravel
+   ```
+
+2. **Compile the admin interface.** The admin is a small web application. We build it now, and Caravel embeds the
+   result into every program you compile.
+
+   ```bash title="Terminal" frame="terminal"
+   (cd crates/caravel-admin/frontend && npm ci && npm run build)
+   ```
+
+   The last lines should say the build finished:
+
+   ```text
+   ✓ built in 140ms
+   ```
+
+3. **Install the `caravel` tool.**
+
+   ```bash title="Terminal" frame="terminal"
+   cargo install --path crates/caravel-cli --locked
+   ```
+
+   `--locked` makes Cargo use the exact dependency versions the project was tested with.
+
+4. **Check it.**
+
+   ```bash title="Terminal" frame="terminal"
+   caravel --version
+   ```
+
+   ```text
+   caravel 0.0.1
+   ```
+
+5. **Remember where you cloned it.** The next part needs the path.
+
+   ```bash title="Terminal" frame="terminal"
+   pwd
+   ```
+
+</Steps>
+
+<Why title="Why Node.js, and why only once?">
+The admin interface is a React application. `npm run build` turns it into a handful of static files in
+`crates/caravel-admin/frontend/dist/`. When Rust later compiles `caravel-admin`, the `rust-embed` library copies those
+files **into the program itself**, even in debug builds, so what you test is what you ship. At run time there is no
+Node, no static-files folder to deploy and nothing to keep in sync.
+</Why>
+
+<Philosophy title="One program to ship">
+A deployment should be a file you copy, not an environment you assemble. That is why the interface is compiled in, and
+why the build refuses to produce a *release* binary if the interface is missing. A silent, broken admin in production is
+worse than a loud failure on your laptop.
+</Philosophy>
+
+<Checkpoint>
+Both of these should succeed:
+
+```bash title="Terminal" frame="terminal"
+caravel --version
+ls crates/caravel-admin/frontend/dist
+```
+
+```text
+caravel 0.0.1
+assets  favicon.svg  icons.svg  index.html
+```
+
+If a later `cargo build --release` stops with *`frontend/dist/index.html is missing`*, you skipped step 2. Run it
+and build again.
+</Checkpoint>
+
+Next: [Part 2: Your first project](/caravel/tutorial/02-project/).

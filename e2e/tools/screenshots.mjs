@@ -1,5 +1,5 @@
 // Captures the screenshots used on the landing page from a *real* running server.
-// usage (from e2e/):  BLOG_BIN=../target/release/blog node tools/screenshots.mjs ../site/img
+// usage (from e2e/):  BLOG_BIN=../target/release/blog node tools/screenshots.mjs ../docs-site/src/assets
 import { chromium } from '@playwright/test'
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync } from 'node:fs'
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const bin = process.env.BLOG_BIN ?? '../target/release/blog'
-const out = process.argv[2] ?? '../site/img'
+const out = process.argv[2] ?? '../docs-site/src/assets'
 const port = 18950
 const password = 'screenshot password 123'
 const work = mkdtempSync(join(tmpdir(), 'caravel-shots-'))

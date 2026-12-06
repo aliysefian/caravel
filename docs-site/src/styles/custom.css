@@ -1,0 +1,163 @@
+/*
+ * Sober, documentation-first theme (in the spirit of docs.djangoproject.com / Read the Docs):
+ * flat colours, no gradients, no shadows, one accent. Starlight supplies the three-column
+ * layout: collapsible sidebar | reading column | sticky "On this page".
+ */
+
+:root {
+  /* Reading column: ~72 characters wide. */
+  --sl-content-width: 72ch;
+  --sl-sidebar-width: 18.5rem;
+  --sl-text-body: 1.0625rem;
+  --sl-text-h1: 2rem;
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.2rem;
+  --sl-text-h4: 1.05rem;
+  --sl-line-height: 1.7;
+
+  --sl-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --sl-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* Django-docs-like green, tuned for contrast (all pairs below meet WCAG AA). */
+  --caravel-green: #0c4b33;
+  --caravel-green-light: #1a7a55;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d8ece3;
+  --sl-color-accent: #0c6b47;
+  --sl-color-accent-high: #0a4a32;
+  --sl-color-white: #12201a;
+  --sl-color-gray-1: #1f2e27;
+  --sl-color-gray-2: #34453c;
+  --sl-color-gray-3: #4a5a52;
+  --sl-color-gray-4: #6b7b73;
+  --sl-color-gray-5: #cfd9d3;
+  --sl-color-gray-6: #eaf0ec;
+  --sl-color-gray-7: #f5f8f6;
+  --sl-color-black: #ffffff;
+  --sl-color-bg-nav: var(--caravel-green);
+  --sl-color-hairline: #d6dfda;
+
+  /* Starlight asides: note = blue, tip = teal, caution = amber, danger = red. Flat tints. */
+  --sl-color-blue-low: #e9f1f7; --sl-color-blue: #0b5e8a; --sl-color-blue-high: #08435f;
+  --sl-color-purple-low: #e6f3f1; --sl-color-purple: #0f766e; --sl-color-purple-high: #0b514b;
+  --sl-color-orange-low: #fbf1de; --sl-color-orange: #a65f00; --sl-color-orange-high: #6e3f00;
+  --sl-color-red-low: #fbeceb; --sl-color-red: #b3261e; --sl-color-red-high: #7d1a15;
+  --sl-color-green-low: #e6f3ec; --sl-color-green: #1a7a55; --sl-color-green-high: #0f5a3c;
+}
+
+:root[data-theme='dark'] {
+  --sl-color-accent-low: #123a2a;
+  --sl-color-accent: #4cc38a;
+  --sl-color-accent-high: #a9e5c8;
+  --sl-color-bg-nav: #0c1a14;
+  --sl-color-blue-low: #0f2a3a; --sl-color-blue: #6cc0ee; --sl-color-blue-high: #b6e0f7;
+  --sl-color-purple-low: #0f2e2b; --sl-color-purple: #4fd1c5; --sl-color-purple-high: #a6ece5;
+  --sl-color-orange-low: #33250b; --sl-color-orange: #f0b45b; --sl-color-orange-high: #f8d9a8;
+  --sl-color-red-low: #3a1513; --sl-color-red: #f28b82; --sl-color-red-high: #f9c2be;
+  --sl-color-green-low: #0f2e20; --sl-color-green: #4cc38a; --sl-color-green-high: #a9e5c8;
+}
+
+/* Header: solid green with light text in light mode, like the Django docs. */
+:root[data-theme='light'] header.header {
+  --sl-color-text: #ffffff;
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #e6f2ec;
+  --sl-color-gray-2: #e6f2ec;
+  --sl-color-gray-3: #cfe6db;
+  --sl-color-text-accent: #ffffff;
+  --sl-color-gray-5: #2e6a52;
+  --sl-color-black: #0c4b33;
+  --sl-color-gray-6: #165a41;
+  --sl-color-gray-7: #124d37;
+  --sl-color-bg-inline-code: #165a41;
+  border-bottom: 0;
+}
+
+/* Header search: legible shortcut hint */
+header.header kbd { background: #165a41; border: 1px solid #2e6a52; color: #e6f2ec; border-radius: 3px; }
+
+/* Prose */
+.sl-markdown-content {
+  --sl-content-gap-y: 1.15rem;
+}
+.sl-markdown-content :not(a, strong, em, del, span, input, code, br)+:not(a, strong, em, del, span, input, code, br, :where(.not-content *)) {
+  margin-top: var(--sl-content-gap-y);
+}
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+  display: block;
+  border-bottom: 1px solid var(--sl-color-hairline);
+  padding-bottom: 0.25rem;
+  margin-top: 2.2rem;
+}
+.sl-markdown-content h1, .sl-markdown-content h2, .sl-markdown-content h3 { line-height: 1.25; }
+.sl-markdown-content a:not(.not-content a) {
+  text-underline-offset: 0.18em;
+}
+.sl-markdown-content :not(pre) > code {
+  border-radius: 3px;
+  padding: 0.1em 0.35em;
+}
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+}
+
+/* Sidebar: quieter group headings */
+.sidebar-content details > summary .large {
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sl-color-gray-3);
+}
+
+/* Callouts: flat, left rule, title in small caps. */
+.callout {
+  border-left: 4px solid var(--callout-rule, var(--sl-color-accent));
+  background: var(--callout-bg, var(--sl-color-gray-6));
+  padding: 0.7rem 1rem 0.8rem;
+  border-radius: 0 4px 4px 0;
+}
+.callout-title {
+  margin: 0 0 0.25rem !important;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--callout-rule, var(--sl-color-accent));
+}
+.callout-body > :first-child { margin-top: 0 !important; }
+.callout-body > :last-child { margin-bottom: 0; }
+.callout.philosophy { --callout-rule: #6b3fa0; --callout-bg: color-mix(in srgb, #6b3fa0 8%, var(--sl-color-black)); }
+.callout.why        { --callout-rule: #0b5e8a; --callout-bg: color-mix(in srgb, #0b5e8a 8%, var(--sl-color-black)); }
+.callout.checkpoint { --callout-rule: #1a7a55; --callout-bg: color-mix(in srgb, #1a7a55 9%, var(--sl-color-black)); }
+:root[data-theme='dark'] .callout.philosophy { --callout-rule: #b79af0; }
+:root[data-theme='dark'] .callout.why { --callout-rule: #6cc0ee; }
+:root[data-theme='dark'] .callout.checkpoint { --callout-rule: #4cc38a; }
+
+/* Starlight's own asides: flatten them to match. */
+.starlight-aside { border-radius: 0 4px 4px 0; }
+
+/* Numbered steps */
+.sl-steps { --bullet-size: 1.6rem; }
+
+/* Screenshots */
+.sl-markdown-content img { border: 1px solid var(--sl-color-hairline); border-radius: 4px; }
+
+/* Splash page */
+.hero img { border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* Mobile "On this page" bar sits on the green header: keep its text light there. */
+:root[data-theme='light'] mobile-starlight-toc {
+  --sl-color-text: #ffffff;
+  --sl-color-gray-1: #e6f2ec;
+  --sl-color-gray-2: #e6f2ec;
+  --sl-color-gray-3: #cfe6db;
+  --sl-color-text-accent: #ffffff;
+}
+:root[data-theme='light'] mobile-starlight-toc summary,
+:root[data-theme='light'] mobile-starlight-toc .display-current {
+  color: #ffffff;
+}

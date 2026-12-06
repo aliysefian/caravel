@@ -40,8 +40,12 @@ Nothing has been released. Everything below is on `main`.
 
 ### Added — website (2026-12-06)
 
-* Landing page (`site/`) and a seven-part tutorial (`book/`, mdBook), deployed to GitHub Pages by the `Website`
-  workflow. Screenshots are generated from a running server by `e2e/tools/screenshots.mjs`.
+* Documentation site (`docs-site/`, Astro Starlight): a landing page, a seven-part Django-tutorial-style walkthrough that
+  builds a two-model app (Topics and Articles with a real foreign key, roles, audit log, a public route), and the guides,
+  reference, design records and project pages synced from `docs/`. Deployed to GitHub Pages by the `Website` workflow.
+  Screenshots are generated from running servers by `e2e/tools/`.
+* Constraint violations that clients can cause (unique, foreign key, including SQLite's `ON DELETE RESTRICT` variant that
+  SeaORM does not classify) now return a readable `422` instead of a generic `500`; the delete dialog shows the specific reason.
 
 ### Changed
 

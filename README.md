@@ -40,7 +40,7 @@ relations, other databases, user/permission management UI, password reset/MFA, p
 outside the admin, publication to crates.io. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
 
-**Website and tutorial:** <https://aliysefian.github.io/caravel/> (published by the *Website* workflow; sources in [`site/`](site/) and [`book/`](book/)).
+**Website and tutorial:** <https://aliysefian.github.io/caravel/> (Astro Starlight, published by the *Website* workflow; sources in [`docs-site/`](docs-site/), guides and reference are synced from [`docs/`](docs/)).
 
 ## Quick start
 

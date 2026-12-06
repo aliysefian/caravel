@@ -1,0 +1,84 @@
+---
+title: "Part 7: Where to go next"
+description: "Test, build and ship the single-file program, and see what Caravel does not do yet."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+You have built Newsroom: two related models, an admin that defends its data, two roles, an audit trail and a public route.
+This last part covers testing, shipping, and an honest list of what Caravel does **not** do yet.
+
+## Test it
+
+You already have one test, the schema check from Part 3. Run the lot:
+
+```bash title="Terminal" frame="terminal"
+cargo test
+```
+
+```text
+test models_match_their_migrations ... ok
+```
+
+Make that test a habit: it is cheap, and it is the only thing that notices when a model and its migration disagree.
+
+## Build the single file
+
+```bash title="Terminal" frame="terminal"
+cargo build --release
+```
+
+The result is `target/release/mysite`. Copy that one file to a server. It contains the admin interface, SQLite, and your
+code; it needs no Node.js, no Python and no static-files directory. A release build stops with a clear message if the admin
+interface was never compiled (Part 1), so you cannot ship an empty admin by accident.
+
+On the server the first run is the same sequence you used locally:
+
+```bash title="Terminal" frame="terminal"
+export DATABASE_URL="sqlite:///var/lib/mysite/db.sqlite3?mode=rwc"
+mysite migrate
+mysite createsuperuser --username admin
+mysite runserver
+```
+
+The server listens on `127.0.0.1` only. To serve other people, put an HTTPS proxy in front and add `--behind-tls-proxy`.
+The [deployment guide](/caravel/guides/deployment/) has proxy examples, a systemd unit, backups and upgrades.
+
+<Aside type="caution" title="Before anyone else uses it">
+Read [Security](/caravel/project/security/). The server speaks plain HTTP, the login rate limiter lives in one process's
+memory, and the audit log is helpful but not tamper-proof. None of that is hidden; all of it matters.
+</Aside>
+
+## What Newsroom does not have, and Caravel does not do yet
+
+We built something real, but it is worth being clear about the edges:
+
+| You may want | Today | Planned |
+|---|---|---|
+| A drop-down of topics instead of a topic number | not available; foreign keys work, but the admin shows a plain number | milestone 3 |
+| Dates, decimals, choices, JSON fields | not available (text, integers and booleans) | milestone 3 |
+| Customised admin pages | not available; the admin is generated from metadata | not planned |
+| `makemigrations` | not available; write migrations by hand | milestone 3 |
+| Creating users and permissions in the browser | command line only | milestone 2 |
+| Password reset, two-factor sign-in | not available | milestone 2 |
+| PostgreSQL, several server instances | not available | milestone 4 |
+
+The [roadmap](/caravel/project/roadmap/) and the [feature matrix](/caravel/project/features/) say which of these are
+done, partial or planned, and name the test behind each *done* line.
+
+## Where to read next
+
+* **[Reference](/caravel/reference/models/)**: every model attribute, the full [API](/caravel/reference/api/), every
+  [command](/caravel/reference/cli/) and [setting](/caravel/reference/configuration/).
+* **[Architecture](/caravel/design/architecture/)** and the **[decision records](/caravel/design/adr/)**: how it fits
+  together and why each choice was made.
+* **[Known issues](/caravel/project/known-issues/)**: the gaps we already know about.
+* **[Contributing](/caravel/project/contributing/)**: Caravel is small enough to read in an afternoon. Open an issue before a large
+  change; report security problems privately through the repository's
+  [security policy](https://github.com/aliysefian/caravel/blob/main/SECURITY.md).
+
+Thank you for working through the tutorial. If a step did not behave as written, that is a bug in the tutorial or in Caravel:
+please [open an issue](https://github.com/aliysefian/caravel/issues) with the step number and what you saw.

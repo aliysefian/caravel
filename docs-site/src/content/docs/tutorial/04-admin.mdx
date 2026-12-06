@@ -1,0 +1,133 @@
+---
+title: "Part 4: Using the admin"
+description: "Work with Newsroom's data in the browser and watch the server enforce validation, constraints and edit-conflict protection."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+Newsroom has models and tables. In this part we use the admin the way an editor would, and at each step we look at what the
+server is doing to protect the data. Start the server (`caravel runserver`) and sign in as `admin`.
+
+## Put some data in
+
+First topics. Open **Topics**, choose *New topic*, and create two:
+
+| Name | Description |
+|---|---|
+| `Rust` | Language, tooling and ecosystem. |
+| `Databases` | Schemas, migrations and queries. |
+
+Now open **Articles** and create a handful. `Topic ID` is the number of the topic row: `1` for Rust, `2` for Databases.
+
+| Title | Topic ID | Published |
+|---|---|---|
+| Why we chose Rust | 1 | yes |
+| Migrations you can read | 2 | yes |
+| What the server validates | 1 | yes |
+| Draft: caching strategies | 2 | no |
+| Permissions without surprises | 1 | yes |
+| Draft: release checklist | 1 | no |
+
+Give each a short body. You should end up with a table like this:
+
+![The Articles table with six rows, a search box and a Published filter](../../../assets/tutorial/articles-list.png)
+
+## Search, filter, sort
+
+* **Search** matches the fields you marked `searchable` in Part 3, which for articles is the title. Type `rust`.
+* **Published** (*All / Yes / No*) and **Topic ID** are the two fields you marked `filterable`.
+* Click a column heading to sort, and again to reverse. Longer lists are paginated, 25 to a page.
+
+<Why title="Why are only some fields sortable and filterable?">
+Every one of those requests becomes SQL. If any column name from the browser could reach the query, you would have an
+injection hole. So the admin accepts only names that appear in the model's own list of allowed fields, and values travel as
+bound parameters, never pasted into the text of a query. Ask for `sort=body` (a `text` field is never sortable) and you get
+a `400`, not a query. You will try it in Part 6.
+</Why>
+
+## The server is the judge
+
+Click *New article*, leave **Title** empty, put anything in **Body**, and save. The form stays open:
+
+> Title — *This field may not be blank.*
+
+The message came from the **server**. The browser never decided that an empty title is wrong, and if you bypass the form
+entirely and send the request by hand, the answer is the same. The title field also stops you typing past 120 characters,
+but that is a convenience: remove the limit in your browser's developer tools and the server still refuses with
+*Ensure this field has no more than 120 characters*.
+
+<Philosophy title="Validate on the server, always">
+Anything a browser enforces can be skipped by anyone with `curl`. So the interface is deliberately a *client* of the same
+validated API a script would use. Adding a rule means adding it in one place, the model, and every client gets it.
+</Philosophy>
+
+You have now met three different guards, and they sit at different levels:
+
+| You tried | Who refused it | Where the rule lives |
+|---|---|---|
+| empty title, title over 120 characters | Caravel's validator | the `#[admin(...)]` attributes |
+| a second topic named `Rust` | the database (`UNIQUE`) | the migration |
+| an article with `Topic ID` 99 | the database (`FOREIGN KEY`) | the migration |
+
+<Why title="How do database refusals become friendly messages?">
+SQLite reports a constraint failure as an error code. The adapter recognises the unique and foreign-key cases and returns them
+as a validation error for the whole record (`__all__`). Anything it does **not** recognise stays a generic *Something went
+wrong* for the client, with the details written only to the server log, so internal table names never leak.
+</Why>
+
+## Two people, one article
+
+This is the part that surprises people, so try it for real.
+
+<Steps>
+
+1. Open the admin in **two browser windows** (make the second a private window) and sign in to both.
+2. In window A, click the pencil on *Migrations you can read*. Leave the form open.
+3. In window B, edit the title of the **same** article, and save.
+4. Back in window A, change the body and save.
+
+</Steps>
+
+Window A refuses the save:
+
+![An edit form with a notice that someone else changed the article, and a Load latest version button](../../../assets/tutorial/article-conflict.png)
+
+Nothing was overwritten. Click **Load latest version**: the form now shows window B's title, and your edit can be applied
+on top of it.
+
+<Why title="How does the server know?">
+Every record has a fingerprint, an `ETag`, which is a hash of its current field values. When an edit form opens, the browser
+asks the server for the record **again** (it does not trust the table row) and remembers the fingerprint. On save it sends it back as
+`If-Match`. The write is then a single SQL statement of the form *update this row, but only if every column still has the
+value I read*. If someone else got in first, zero rows match and nothing is written; two requests carrying the same
+fingerprint can never both succeed, because the database decides, not application code.
+([ADR-0009](/caravel/design/adr-records/0009-optimistic-concurrency/) has the details.)
+</Why>
+
+Deleting follows the same rule. The confirmation dialog re-reads the article, names it, and deletes only that version.
+
+## Delete
+
+Try to delete the topic **Rust**, which three articles still use. The dialog answers:
+
+> This record is still referenced by other records and cannot be deleted.
+
+That is the `ON DELETE RESTRICT` from your migration, surfaced as a message. Delete the draft article instead, and it goes
+without fuss.
+
+<Checkpoint>
+You should now have seen, in your own browser:
+
+* an empty title refused with a message under the field
+* a duplicate topic name, and an article with a missing topic, each refused with a readable message
+* a stale edit refused, with the latest version one click away
+* a topic that is still in use refused deletion
+
+If any of those did not happen, re-check Part 3: most often the migrations were not applied (`caravel migrate --status`
+should list five `[applied]` lines).
+</Checkpoint>
+
+Next: [Part 5: Roles and the audit log](/caravel/tutorial/05-roles/).

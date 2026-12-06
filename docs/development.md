@@ -24,21 +24,26 @@ cd crates/caravel-admin/frontend && npm run dev   # Vite dev server proxies /adm
 ```
 After changing the UI, run `npm run build` and rebuild the Rust crate before testing the embedded copy.
 
-## Website and tutorial
+## Documentation site and tutorial
 
-`site/` is the hand-written landing page, `book/` the [mdBook](https://rust-lang.github.io/mdBook/) tutorial; the
-`Website` workflow builds both and deploys them to GitHub Pages (one-time setup: *Settings → Pages → Source: GitHub
-Actions*).
+`docs-site/` is an [Astro Starlight](https://starlight.astro.build/) site, deployed to GitHub Pages by the `Website`
+workflow (one-time setup: *Settings → Pages → Source: GitHub Actions*). The tutorial pages are MDX files committed in
+`docs-site/src/content/docs/tutorial/`. Everything else (guides, reference, design, project pages) is **copied at build
+time from `docs/`, `CHANGELOG.md`, `CONTRIBUTING.md` and `bench/README.md`** by `scripts/sync-docs.mjs`, which also rewrites
+links; edit the sources, never the generated copies (they are gitignored).
 
 ```bash
-cargo install mdbook --locked --version 0.5.4
-mdbook serve book                      # live tutorial preview
-mdbook build book --dest-dir "$PWD/_site/tutorial" && cp -r site/. _site/   # what CI assembles
-(cd e2e && BLOG_BIN=../target/release/blog node tools/screenshots.mjs ../site/img)   # regenerate screenshots
+cd docs-site && npm ci
+npm run dev                       # live preview at http://localhost:4321/caravel/
+npm run build                     # sync + type-check content + build to dist/
+node scripts/check-links.mjs      # every internal link and image must resolve
+# regenerate screenshots from a running server (needs the release binaries built):
+cd ../e2e && BLOG_BIN=../target/release/blog node tools/screenshots.mjs ../docs-site/src/assets
+BIN=/path/to/compiled/mysite node tools/tutorial-screenshots.mjs ../docs-site/src/assets/tutorial
 ```
 
-Every command in the tutorial was run against a generated project; when you change CLI output or the scaffold,
-re-walk it (the `scaffold_e2e` test covers generation, not the prose).
+Every command and output quoted in the tutorial was run against a generated project. When you change CLI output, error
+messages or the scaffold, re-walk the affected tutorial part (the `scaffold_e2e` test covers generation, not the prose).
 
 ## Test suites
 

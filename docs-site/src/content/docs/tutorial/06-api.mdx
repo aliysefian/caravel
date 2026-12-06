@@ -1,0 +1,254 @@
+---
+title: "Part 6: The API and your own routes"
+description: "Drive the admin API with curl, understand If-Match, and add a public route next to the admin."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+The admin interface is only a client of a JSON API. In this part we use that API from the command line, which is what a script
+or a mobile app would do, and then add a **public** route of our own next to it. Start the server again.
+
+## Sign in from the command line
+
+```bash title="Terminal" frame="terminal"
+curl -s -c jar -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"YOUR PASSWORD"}' \
+  http://127.0.0.1:8000/admin/api/login
+```
+
+```text
+{"csrf_token":"05f88ac9aa507a049356512c7360e18293cd45dfa5a9b3959ee2c1632801c030","user":{"username":"admin"}}
+```
+
+The session itself is in the cookie file `jar`. Keep the token in a variable. Every request that **changes** data must send it
+as `X-CSRF-Token`:
+
+```bash title="Terminal" frame="terminal"
+CSRF=05f88ac9aa507a049356512c7360e18293cd45dfa5a9b3959ee2c1632801c030
+```
+
+<Why title="What is that token for?">
+Your browser attaches the session cookie to *any* request aimed at the site, including one fired from a malicious page you
+happen to have open. The cookie alone must therefore not be enough to change anything: a request also has to carry a
+per-session secret that the other page cannot read. Caravel also checks the `Origin` header when a browser sends one.
+</Why>
+
+## Discover what exists
+
+```bash title="Terminal" frame="terminal"
+curl -s -b jar http://127.0.0.1:8000/admin/api/models/articles
+```
+
+The reply describes the model: its fields, types and limits. In short:
+
+```text
+articles [('id', 'integer', None), ('title', 'string', 120), ('body', 'text', None), ('topic_id', 'integer', None), ('published', 'boolean', None)]
+```
+
+This description is what the browser uses to draw its tables and forms. No page in the admin is written for a particular model.
+
+## Create and read
+
+```bash title="Terminal" frame="terminal"
+curl -si -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"title":"Why Rust","body":"Because.","topic_id":1,"published":true}' \
+  http://127.0.0.1:8000/admin/api/models/articles/records
+```
+
+```text
+HTTP/1.1 201 Created
+etag: "69d5a6f5f00dd88730ed6d6350bcff08"
+
+{"body":"Because.","id":1,"published":true,"title":"Why Rust","topic_id":1}
+```
+
+Take note of the `etag`. Now list with the same options the admin uses:
+
+```bash title="Terminal" frame="terminal"
+curl -s -b jar 'http://127.0.0.1:8000/admin/api/models/articles/records?sort=-id&filter.published=true&q=rust'
+```
+
+```text
+{"results":[{"body":"Because.","id":1,"published":true,"title":"Why Rust","topic_id":1}],"total":1,"page":1,"per_page":25}
+```
+
+Parameters are `page`, `per_page` (at most 100), `sort` (`field` or `-field`), `q` and `filter.<field>`. Anything else is refused:
+
+```bash title="Terminal" frame="terminal"
+curl -s -b jar 'http://127.0.0.1:8000/admin/api/models/articles/records?sort=body'
+```
+
+```text
+{"error":{"code":"bad_request","message":"cannot sort by 'body'"}}
+```
+
+## Update, and why it asks for If-Match
+
+Try to change the article without saying which version you mean:
+
+```bash title="Terminal" frame="terminal"
+curl -s -b jar -X PATCH -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"published":false}' http://127.0.0.1:8000/admin/api/models/articles/records/1
+```
+
+```text
+{"error":{"code":"precondition_required","message":"An If-Match header with the record's current ETag is required."}}
+```
+
+That is the browser's edit-conflict protection from Part 4, as an API rule: `PUT`, `PATCH` and `DELETE` must say which version
+they are based on. Send the `etag` you received:
+
+```bash title="Terminal" frame="terminal"
+curl -si -b jar -X PATCH -H "X-CSRF-Token: $CSRF" -H 'If-Match: "69d5a6f5f00dd88730ed6d6350bcff08"' \
+  -H 'Content-Type: application/json' -d '{"published":false}' \
+  http://127.0.0.1:8000/admin/api/models/articles/records/1
+```
+
+```text
+HTTP/1.1 200 OK
+etag: "781f9d46b819dec530de94f8e36d0df9"
+
+{"body":"Because.","id":1,"published":false,"title":"Why Rust","topic_id":1}
+```
+
+The record has a new `etag`. Sending the **old** one again is now a stale write, and nothing is changed:
+
+```text
+{"error":{"code":"precondition_failed","message":"This record was changed by someone else since you loaded it. Reload and try again."}}
+```
+
+Scripts and people can therefore never silently overwrite each other. Every endpoint, parameter and status code is in the
+[API reference](/caravel/reference/api/).
+
+## Add a public route of your own
+
+The admin is for staff. Newsroom also needs a **public** endpoint that lists published articles. This is ordinary Axum code
+that lives next to the admin. First the dependencies; add the three highlighted lines:
+
+```toml title="mysite/Cargo.toml" ins={4,7,10}
+[dependencies]
+caravel-admin = { path = "/path/to/caravel/crates/caravel-admin" }
+caravel-cli = { path = "/path/to/caravel/crates/caravel-cli" }
+caravel-http = { path = "/path/to/caravel/crates/caravel-http" }
+caravel-orm = { path = "/path/to/caravel/crates/caravel-orm" }
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+sea-orm = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros"] }
+sea-orm-migration = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+```
+
+Replace `/path/to/caravel` with your clone. The handler returns articles as JSON, so give the article model `Serialize`:
+
+```rust title="mysite/src/article.rs" ins={5} del={4}
+use caravel_orm::AdminModel;
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, AdminModel)]
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, AdminModel, serde::Serialize)]
+#[sea_orm(table_name = "articles")]
+#[admin(name = "Article", slug = "articles")]
+pub struct Model {
+    // ... unchanged
+}
+```
+
+Now override `router` in `lib.rs`. By default a project's router is just the admin; here we add a route and merge it in:
+
+```rust title="mysite/src/lib.rs" ins={6-9,13,31-38,41-51} del={12}
+pub mod article;
+pub mod migrator;
+pub mod note;
+pub mod topic;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::{Json, Router};
+use caravel_admin::{AdminConfig, AdminSite};
+use caravel_orm::SeaAdapter;
+use sea_orm::DatabaseConnection;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+
+pub struct App;
+
+impl caravel_cli::Project for App {
+    type Migrator = migrator::Migrator;
+
+    fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
+        // Only models registered here appear in the admin.
+        AdminSite::new(db.clone(), config)
+            .register(SeaAdapter::<note::Model>::new(db.clone()))
+            .expect("unique slugs")
+            .register(SeaAdapter::<topic::Model>::new(db.clone()))
+            .expect("unique slugs")
+            .register(SeaAdapter::<article::Model>::new(db))
+            .expect("unique slugs")
+    }
+
+    fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
+        // Your own routes. Wrapping them in the base layers gives them the same security
+        // headers, body limit and timeout as the admin.
+        let public = caravel_http::apply_base_layers(
+            Router::new().route("/api/articles", get(published_articles)).with_state(db.clone()),
+        );
+        Self::admin_site(db, config).router().merge(public)
+    }
+}
+
+/// Public and read-only: the 20 newest published articles.
+async fn published_articles(State(db): State<DatabaseConnection>) -> Result<Json<Vec<article::Model>>, StatusCode> {
+    article::Entity::find()
+        .filter(article::Column::Published.eq(true))
+        .order_by_desc(article::Column::Id)
+        .limit(20)
+        .all(&db)
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+```
+
+<Why title="Why apply_base_layers?">
+The admin router comes with a stack of protections: security headers, a 1 MiB request-body limit, a 30 second timeout and request
+tracing. Routes you add **do not get them automatically**, because Caravel cannot know what else you serve. Wrapping them in
+`caravel_http::apply_base_layers` gives your routes the same stack in one line.
+</Why>
+
+Restart the server and ask for the articles **without signing in**:
+
+```bash title="Terminal" frame="terminal"
+curl -si http://127.0.0.1:8000/api/articles
+```
+
+```text
+HTTP/1.1 200 OK
+content-type: application/json
+content-security-policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+x-content-type-options: nosniff
+cache-control: no-store
+
+[{"id":1,"title":"Why Rust","body":"Because.","topic_id":1,"published":true}]
+```
+
+The article you unpublished above would not appear; only published ones do. And your own route carries the same security
+headers as the admin.
+
+<Aside type="caution" title="This endpoint is public on purpose">
+Nothing here checks who is asking, because the route is meant for readers. Anything you add with `Router::route` is *your*
+responsibility: if a route must be private, it needs its own authentication. Caravel's session and permission checks cover the
+`/admin` routes only.
+</Aside>
+
+<Checkpoint>
+* `curl -s http://127.0.0.1:8000/admin/api/models` without a cookie returns `401`.
+* A `PATCH` without `If-Match` returns `428`, with a stale one `412`, with the current one `200`.
+* `curl http://127.0.0.1:8000/api/articles` returns only published articles, and the response carries a
+  `content-security-policy` header.
+</Checkpoint>
+
+Next: [Part 7: Where to go next](/caravel/tutorial/07-next/).

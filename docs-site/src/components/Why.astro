@@ -1,0 +1,8 @@
+---
+// Explains what happens underneath, right after a snippet that triggers it.
+const { title = 'Under the hood' } = Astro.props
+---
+<aside class="callout why" aria-label={title}>
+  <p class="callout-title">{title}</p>
+  <div class="callout-body"><slot /></div>
+</aside>

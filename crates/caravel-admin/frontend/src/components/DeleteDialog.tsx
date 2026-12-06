@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, ApiRequestError, isConflict, type ModelMeta, type RecordData } from '@/api'
+import { api, ApiRequestError, isConflict, NON_FIELD, type ModelMeta, type RecordData } from '@/api'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -11,6 +11,15 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+
+/** Prefer the server's specific reason (e.g. "still referenced by other records") over the generic summary. */
+function deleteMessage(e: Error): string {
+  if (e instanceof ApiRequestError) {
+    const detail = [...(e.fields[NON_FIELD] ?? [])].join(' ')
+    if (detail) return detail
+  }
+  return e.message || 'Could not delete the record.'
+}
 
 /**
  * Confirms deletion of the *current* version of the record: it is re-read when the
@@ -80,7 +89,7 @@ export function DeleteDialog({
         )}
         {del.isError && !isConflict(del.error) && (
           <Alert variant="destructive" role="alert">
-            <AlertDescription>{del.error.message || 'Could not delete the record.'}</AlertDescription>
+            <AlertDescription>{deleteMessage(del.error)}</AlertDescription>
           </Alert>
         )}
         <AlertDialogFooter>

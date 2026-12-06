@@ -1,0 +1,19 @@
+{
+  "name": "caravel-docs",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "sync": "node scripts/sync-docs.mjs",
+    "dev": "npm run sync && astro dev",
+    "build": "npm run sync && astro check && astro build",
+    "preview": "astro preview",
+    "check": "npm run sync && astro check"
+  },
+  "dependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@astrojs/starlight": "^0.43.2",
+    "astro": "^7.4.14",
+    "typescript": "^6.0.3"
+  }
+}

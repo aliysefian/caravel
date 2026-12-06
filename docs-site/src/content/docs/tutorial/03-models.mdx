@@ -1,0 +1,351 @@
+---
+title: "Part 3: Models"
+description: "Add Topic and Article models with a real foreign key, write their migrations, register them, and test that models and tables agree."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+In this part we give Newsroom its data. We add two models, `Topic` and `Article`, create their tables with migrations,
+register them with the admin, and write a test that proves the models and the tables agree.
+
+## The design
+
+An article belongs to exactly one topic. In the database that is a **foreign key**: `articles.topic_id` points at
+`topics.id`, and SQLite refuses to store an article whose topic does not exist.
+
+<Aside type="note" title="What Caravel does and does not do with relations">
+Caravel does not yet have relation widgets: the admin shows `topic_id` as a plain number, not a drop-down of topics. Those
+are planned (see the [roadmap](/caravel/project/roadmap/)). What it *does* do already is translate the database's refusal
+into a readable message instead of a crash, and we will see that at the end of this part.
+</Aside>
+
+## Describe the models
+
+Create the first model. A topic has a short unique name and an optional description.
+
+```rust title="mysite/src/topic.rs"
+use caravel_orm::AdminModel;
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, AdminModel)]
+#[sea_orm(table_name = "topics")]
+#[admin(name = "Topic", slug = "topics")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    #[admin(max_length = 60, searchable)]
+    pub name: String,
+    #[admin(text, blank)]
+    pub description: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+```
+
+Two derives share one struct. `DeriveEntityModel` comes from [SeaORM](https://www.sea-ql.org/SeaORM/) and maps the struct to a
+table. `AdminModel` is Caravel's, and it reads the `#[admin(...)]` attributes:
+
+| Attribute | Meaning |
+|---|---|
+| `name`, `slug` | the display name, and the URL segment (`/admin/api/models/topics/…`) |
+| `max_length = 60` | one-line text, at most 60 characters |
+| `text` | multi-line text with no limit |
+| `blank` | the empty string is acceptable (otherwise a string field must be non-blank) |
+| `searchable` | included in the admin's search box |
+
+Every attribute is listed in the [model reference](/caravel/reference/models/).
+
+Now the article. Create a second file:
+
+```rust title="mysite/src/article.rs"
+use caravel_orm::AdminModel;
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, AdminModel)]
+#[sea_orm(table_name = "articles")]
+#[admin(name = "Article", slug = "articles")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    #[admin(max_length = 120, searchable)]
+    pub title: String,
+    #[admin(text)]
+    pub body: String,
+    #[admin(label = "Topic ID", filterable)]
+    pub topic_id: i32,
+    #[admin(filterable)]
+    pub published: bool,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+```
+
+`filterable` adds an equality filter to the admin; `label` overrides the column heading.
+
+<Why title="What did AdminModel generate?">
+At compile time the derive writes an implementation of the `AdminModel` trait containing: a constant description of every
+field (kind, length limit, whether it is editable, sortable, searchable…); a function that renders a row as JSON; a lookup
+from a field **name** to its typed database column; and a function that copies *already validated* JSON values into
+SeaORM's typed record. The admin's validation and its allow-lists are driven by that one constant, so there is no second
+description of the model to keep in step. ([ADR-0003](/caravel/design/adr-records/0003-model-api-compose-sea-orm-derive/)
+records why we compose with SeaORM's derive instead of replacing it.)
+</Why>
+
+<Aside type="tip" title="The compiler makes you decide">
+Try removing `max_length = 60` from `topic.rs` and build. The derive stops you:
+
+```text
+error: String fields must declare `#[admin(max_length = N)]` or `#[admin(text)]`
+  --> src/topic.rs:11:15
+   |
+11 |     pub name: String,
+   |               ^^^^^^
+```
+
+Put it back. A string with no stated limit is a decision nobody made, so Caravel does not let you skip it.
+</Aside>
+
+## Create the tables
+
+Models describe rows; **migrations** create the tables. Write one for each model.
+
+```rust title="mysite/src/migrator/m0002_create_topic.rs"
+use sea_orm_migration::prelude::*;
+
+#[derive(DeriveMigrationName)]
+pub struct Migration;
+
+#[derive(DeriveIden)]
+pub enum Topics {
+    Table,
+    Id,
+    Name,
+    Description,
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table(Topics::Table)
+                .col(ColumnDef::new(Topics::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(Topics::Name).string_len(60).not_null().unique_key())
+                .col(ColumnDef::new(Topics::Description).text().not_null().default(""))
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table(Topics::Table).to_owned()).await
+    }
+}
+```
+
+Note `unique_key()` on the name: two topics may not share a name. The article's migration adds the foreign key:
+
+```rust title="mysite/src/migrator/m0003_create_article.rs"
+use sea_orm_migration::prelude::*;
+
+use super::m0002_create_topic::Topics;
+
+#[derive(DeriveMigrationName)]
+pub struct Migration;
+
+#[derive(DeriveIden)]
+enum Articles {
+    Table,
+    Id,
+    Title,
+    Body,
+    TopicId,
+    Published,
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table(Articles::Table)
+                .col(ColumnDef::new(Articles::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(Articles::Title).string_len(120).not_null())
+                .col(ColumnDef::new(Articles::Body).text().not_null())
+                .col(ColumnDef::new(Articles::TopicId).integer().not_null())
+                .col(ColumnDef::new(Articles::Published).boolean().not_null().default(false))
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(Articles::Table, Articles::TopicId)
+                        .to(Topics::Table, Topics::Id)
+                        .on_delete(ForeignKeyAction::Restrict),
+                )
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table(Articles::Table).to_owned()).await
+    }
+}
+```
+
+`ON DELETE RESTRICT` means a topic that still has articles cannot be deleted. Now add both migrations to the ordered list:
+
+```rust title="mysite/src/migrator.rs" ins={4-5,13-14}
+use sea_orm_migration::prelude::*;
+
+mod m0001_create_note;
+mod m0002_create_topic;
+mod m0003_create_article;
+
+pub struct Migrator;
+
+impl MigratorTrait for Migrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        let mut m = caravel_admin::migrations();
+        m.push(Box::new(m0001_create_note::Migration));
+        m.push(Box::new(m0002_create_topic::Migration));
+        m.push(Box::new(m0003_create_article::Migration));
+        m
+    }
+}
+```
+
+<Why title="Why is the list written by hand?">
+Order matters (articles need topics first), and a migration is a promise about what has been applied to real databases.
+Caravel does not generate or diff migrations: a tool that decides *for you* to alter a production table is a tool that will
+one day drop one. `makemigrations` is on the roadmap as a generator of **files for you to review**, never as something that
+runs by itself.
+</Why>
+
+## Register the models
+
+Tell the admin about them. Models are registered one by one, exactly as `Note` was:
+
+```rust title="mysite/src/lib.rs" ins={1,4,19,21-24} del={18}
+pub mod article;
+pub mod migrator;
+pub mod note;
+pub mod topic;
+
+use caravel_admin::{AdminConfig, AdminSite};
+use caravel_orm::SeaAdapter;
+use sea_orm::DatabaseConnection;
+
+pub struct App;
+
+impl caravel_cli::Project for App {
+    type Migrator = migrator::Migrator;
+
+    fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
+        // Only models registered here appear in the admin.
+        AdminSite::new(db.clone(), config)
+            .register(SeaAdapter::<note::Model>::new(db))
+            .register(SeaAdapter::<note::Model>::new(db.clone()))
+            .expect("unique slugs")
+            .register(SeaAdapter::<topic::Model>::new(db.clone()))
+            .expect("unique slugs")
+            .register(SeaAdapter::<article::Model>::new(db))
+            .expect("unique slugs")
+    }
+}
+```
+
+Each adapter owns a clone of the database handle (a cheap, reference-counted pool), which is why `db` becomes `db.clone()`
+for all but the last one. The order here is the order of the admin's sidebar.
+
+## Prove the models and the tables agree
+
+We wrote `max_length = 60` in one file and `string_len(60)` in another. Rust cannot notice if they drift apart, so Caravel
+ships a checker. Create a test:
+
+```rust title="mysite/tests/schema.rs"
+use caravel_orm::check_schema;
+use mysite::{article, migrator::Migrator, note, topic};
+use sea_orm_migration::MigratorTrait;
+
+#[tokio::test]
+async fn models_match_their_migrations() {
+    let db = caravel_orm::connect("sqlite::memory:").await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    for problems in [
+        check_schema::<note::Model>(&db).await.unwrap(),
+        check_schema::<topic::Model>(&db).await.unwrap(),
+        check_schema::<article::Model>(&db).await.unwrap(),
+    ] {
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+}
+```
+
+```bash title="Terminal" frame="terminal"
+cargo test
+```
+
+```text
+test models_match_their_migrations ... ok
+```
+
+<Why title="What does check_schema compare?">
+It runs SQLite's `PRAGMA table_info` on the real, migrated database and compares the result with the model's
+constant description: missing or extra columns, a type that does not fit, `VARCHAR(n)` against `max_length`, nullability
+and the primary key. It cannot see `CHECK` constraints or triggers.
+</Why>
+
+Now break it on purpose. In `m0002_create_topic.rs` change `string_len(60)` to `string_len(50)` and run `cargo test` again:
+
+```text
+test models_match_their_migrations ... FAILED
+    "Topic.name: max_length is Some(60) in the model but the column is declared 'varchar(50)'",
+```
+
+The test says exactly which field disagrees and how. Change it back to `60`.
+
+## Apply the migrations
+
+```bash title="Terminal" frame="terminal"
+caravel migrate
+```
+
+```text
+Applied 2 migration(s).
+```
+
+<Checkpoint>
+Start the server (`caravel runserver`) and sign in. The sidebar now lists **Notes**, **Topics** and **Articles**.
+
+1. In **Topics**, create a topic named `Rust`. Try to create a second one named `Rust`: the form stays open and says
+   *A record with the same unique value already exists.*
+2. In **Articles**, click *New article*, fill in a title and a body, and set **Topic ID** to `99`. The form says
+   *A related record does not exist.*
+3. Set **Topic ID** to `1` and save. The article is created.
+
+![The new-article form rejecting an article whose topic does not exist](../../../assets/tutorial/article-bad-topic.png)
+
+Behind steps 1 and 2 the **database** refused the row. Caravel recognised the refusal and turned it into a readable `422`
+message instead of a generic server error. You can see the raw response once you can sign in through the API (Part 6 shows
+how):
+
+```bash title="Terminal" frame="terminal"
+curl -s -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"title":"Hello","body":"b","topic_id":99,"published":true}' \
+  http://127.0.0.1:8000/admin/api/models/articles/records
+```
+
+```text
+{"error":{"code":"validation_error","fields":{"__all__":["A related record does not exist."]},"message":"The submitted data is invalid."}}
+```
+</Checkpoint>
+
+Next: [Part 4: Using the admin](/caravel/tutorial/04-admin/).
