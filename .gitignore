@@ -11,3 +11,5 @@ bench/axum-baseline/target/
 __pycache__/
 e2e/test-results/
 e2e/playwright-report/
+_site/
+book/book/

@@ -24,6 +24,22 @@ cd crates/caravel-admin/frontend && npm run dev   # Vite dev server proxies /adm
 ```
 After changing the UI, run `npm run build` and rebuild the Rust crate before testing the embedded copy.
 
+## Website and tutorial
+
+`site/` is the hand-written landing page, `book/` the [mdBook](https://rust-lang.github.io/mdBook/) tutorial; the
+`Website` workflow builds both and deploys them to GitHub Pages (one-time setup: *Settings → Pages → Source: GitHub
+Actions*).
+
+```bash
+cargo install mdbook --locked --version 0.5.4
+mdbook serve book                      # live tutorial preview
+mdbook build book --dest-dir "$PWD/_site/tutorial" && cp -r site/. _site/   # what CI assembles
+(cd e2e && BLOG_BIN=../target/release/blog node tools/screenshots.mjs ../site/img)   # regenerate screenshots
+```
+
+Every command in the tutorial was run against a generated project; when you change CLI output or the scaffold,
+re-walk it (the `scaffold_e2e` test covers generation, not the prose).
+
 ## Test suites
 
 | Suite | Command | What it covers |

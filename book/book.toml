@@ -1,0 +1,12 @@
+[book]
+title = "Caravel Tutorial"
+authors = ["Ali Yousefian"]
+description = "Build a model-driven admin in Rust, step by step."
+language = "en"
+src = "src"
+
+[output.html]
+site-url = "/caravel/tutorial/"
+git-repository-url = "https://github.com/aliysefian/caravel"
+edit-url-template = "https://github.com/aliysefian/caravel/edit/main/book/{path}"
+default-theme = "light"

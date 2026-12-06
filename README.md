@@ -40,6 +40,8 @@ relations, other databases, user/permission management UI, password reset/MFA, p
 outside the admin, publication to crates.io. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
 
+**Website and tutorial:** <https://aliysefian.github.io/caravel/> (published by the *Website* workflow; sources in [`site/`](site/) and [`book/`](book/)).
+
 ## Quick start
 
 Requirements: Rust (stable, tested on 1.100.1), Node.js ≥ 22 (build time only), `sqlite3` CLI for the seed script.

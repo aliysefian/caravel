@@ -1,0 +1,74 @@
+name: Website
+
+# Builds the landing page (site/) and the tutorial (book/) and publishes them to GitHub Pages.
+# One-time setup: repository Settings -> Pages -> Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "book/**", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["site/**", "book/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  MDBOOK_VERSION: 0.5.4
+
+jobs:
+  build:
+    name: Build site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: true
+      - name: Install mdBook (checksum-verified by cargo)
+        run: cargo install mdbook --locked --version "$MDBOOK_VERSION"
+      - name: Build tutorial
+        run: mdbook build book --dest-dir "$GITHUB_WORKSPACE/_site/tutorial"
+      - name: Assemble site
+        run: |
+          cp -r site/. _site/
+          touch _site/.nojekyll
+      - name: Check the result
+        run: |
+          set -e
+          for f in index.html style.css tutorial/index.html tutorial/01-install.html tutorial/07-next.html \
+                   img/admin-list.png img/admin-validation.png img/admin-conflict.png; do
+            test -s "_site/$f" || { echo "missing $f"; exit 1; }
+          done
+          # every local href/src in the landing page must exist
+          python3 - <<'PY'
+          import re, os, sys
+          html = open('_site/index.html').read()
+          bad = [u for u in re.findall(r'(?:href|src)="([^"#:]+)"', html) if not os.path.exists(os.path.join('_site', u))]
+          if bad: sys.exit(f"broken local links: {bad}")
+          print("landing page links ok")
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

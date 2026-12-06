@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Caravel — a Rust framework with a batteries-included admin</title>
+  <meta name="description" content="Declare a model once in Rust. Get validation, CRUD, logins, permissions, an audit log and a browser admin — in a single binary.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap">
+      <a class="logo" href="./">⛵ Caravel</a>
+      <nav aria-label="Main">
+        <a href="tutorial/">Tutorial</a>
+        <a href="https://github.com/aliysefian/caravel/blob/main/docs/README.md">Docs</a>
+        <a href="https://github.com/aliysefian/caravel/blob/main/docs/features.md">Features</a>
+        <a href="https://github.com/aliysefian/caravel/blob/main/docs/roadmap.md">Roadmap</a>
+        <a href="https://github.com/aliysefian/caravel">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <div class="banner" role="note"><strong>Pre-alpha.</strong> One database (SQLite), nothing on crates.io yet. Great for learning and internal tools on trusted networks — read the <a href="https://github.com/aliysefian/caravel/blob/main/docs/security.md">security notes</a> first.</div>
+
+  <main id="main">
+    <div class="hero">
+      <div class="wrap">
+        <h1>The admin you love, in a single Rust binary.</h1>
+        <p class="lead">Declare a model once. Caravel gives you validation, an API, logins, per-model permissions, an audit trail and a browser admin that never lets two people overwrite each other.</p>
+        <div class="btns">
+          <a class="btn primary" href="tutorial/">Start the tutorial</a>
+          <a class="btn ghost" href="https://github.com/aliysefian/caravel">View on GitHub</a>
+        </div>
+      </div>
+    </div>
+
+    <section>
+      <div class="wrap">
+        <h2>Why Caravel?</h2>
+        <p class="sub">Inspired by the design of Django's admin, built natively on Rust — no Python, and no Node.js on your server.</p>
+        <div class="cols">
+          <div class="card"><h3>Declare once</h3><p>One <code>struct</code> drives the database table mapping, the validation rules and the admin screens. Change the model; the screens follow.</p></div>
+          <div class="card"><h3>The server is the judge</h3><p>Every rule — lengths, types, which fields you may touch, how you may sort — is enforced on the server. The browser is only a convenience.</p></div>
+          <div class="card"><h3>Safe by default</h3><p>Argon2id passwords, CSRF protection, rate-limited logins, no default accounts, and it refuses to listen on a public address without a TLS proxy.</p></div>
+          <div class="card"><h3>No lost updates</h3><p>Two people edit the same record? The second save is refused with a clear message and a one-click reload. No silent overwrites.</p></div>
+          <div class="card"><h3>Least privilege</h3><p>New accounts can do nothing. Grant <code>view</code>, <code>add</code>, <code>change</code>, <code>delete</code> per model. Every change lands in an audit log.</p></div>
+          <div class="card"><h3>One file to ship</h3><p>The admin interface is compiled into your program. Copy one executable to a server and run it.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="alt">
+      <div class="wrap">
+        <h2>One struct, one screen</h2>
+        <p class="sub">This is the whole definition of the model behind the screenshot below.</p>
+        <div class="split">
+          <pre><code>#[derive(Clone, Debug, PartialEq, Eq,
+         DeriveEntityModel, AdminModel)]
+#[sea_orm(table_name = "blog_posts")]
+#[admin(name = "Post", slug = "posts")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+
+    #[admin(max_length = 200, searchable)]
+    pub title: String,
+
+    #[admin(text)]
+    pub content: String,
+
+    #[admin(filterable)]
+    pub published: bool,
+}</code></pre>
+          <figure>
+            <img src="img/admin-list.png" width="1200" height="760" alt="The Caravel admin showing a table of seven posts with a search box, a Published filter, sortable columns and edit and delete buttons" loading="lazy">
+            <figcaption>Search, filter, sort and paginate — generated from the attributes on the left.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>Try it in five minutes</h2>
+        <p class="sub">You need Rust, and Node.js once to build the interface.</p>
+        <div class="split">
+          <ol class="steps">
+            <li><strong>Get and build it</strong>Clone the repository and build the admin interface (Node.js is needed for this step only).</li>
+            <li><strong>Create a project</strong><code>caravel new mysite</code> — a working project with an example model.</li>
+            <li><strong>Create the database and an administrator</strong><code>caravel migrate</code> then <code>caravel createsuperuser</code>.</li>
+            <li><strong>Run and open the admin</strong><code>caravel runserver</code>, then visit <code>/admin/</code>.</li>
+          </ol>
+          <pre><code>git clone https://github.com/aliysefian/caravel.git
+cd caravel
+(cd crates/caravel-admin/frontend \
+  &amp;&amp; npm ci &amp;&amp; npm run build)
+cargo install --path crates/caravel-cli
+
+cd ..
+caravel new mysite --framework-path ./caravel
+cd mysite
+caravel migrate
+caravel createsuperuser --username admin
+caravel runserver
+# → http://127.0.0.1:8000/admin/</code></pre>
+        </div>
+        <p style="margin-top:1.5rem"><a class="btn primary" href="tutorial/">Follow the full tutorial →</a></p>
+      </div>
+    </section>
+
+    <section class="alt">
+      <div class="wrap">
+        <h2>Real behaviour, not mock-ups</h2>
+        <p class="sub">These screenshots were captured by a script from a running server, including a genuine two-session conflict.</p>
+        <div class="split">
+          <figure>
+            <img src="img/admin-validation.png" width="1200" height="760" alt="The new-post form showing the server's message that the title may not be blank" loading="lazy">
+            <figcaption><strong>Validation comes from the server.</strong> The message is shown against the field, accessibly.</figcaption>
+          </figure>
+          <figure>
+            <img src="img/admin-conflict.png" width="1200" height="760" alt="An edit form with a red notice that someone else changed the post, and a Load latest version button" loading="lazy">
+            <figcaption><strong>Edit conflicts are caught.</strong> Nothing was overwritten; one click loads the newest version.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>What works today, honestly</h2>
+        <p class="sub">The complete matrix, with the test behind every line, is in the <a href="https://github.com/aliysefian/caravel/blob/main/docs/features.md">feature docs</a>.</p>
+        <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Area</th><th>Status</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td>Model → admin, validation, CRUD API</td><td class="ok">Working</td><td>Text, numbers, booleans, nullable fields</td></tr>
+            <tr><td>Logins, sessions, CSRF, rate limiting</td><td class="ok">Working</td><td>Rate limiter is per process</td></tr>
+            <tr><td>Per-model permissions &amp; audit log</td><td class="ok">Working</td><td>Managed from the command line; audit log is best-effort</td></tr>
+            <tr><td>Edit-conflict protection</td><td class="ok">Working</td><td>ETag / <code>If-Match</code>, atomic in the database</td></tr>
+            <tr><td>Explicit migrations</td><td class="ok">Working</td><td>Hand-written; <code>makemigrations</code> is planned</td></tr>
+            <tr><td>Dates, relations, more field types</td><td class="plan">Planned</td><td>Roadmap milestone 3</td></tr>
+            <tr><td>PostgreSQL, multi-instance deployments</td><td class="plan">Planned</td><td>Roadmap milestone 4</td></tr>
+            <tr><td>Published crates, benchmarks</td><td class="part">Not yet</td><td>No performance claims are made</td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>Caravel is open source under <a href="https://github.com/aliysefian/caravel/blob/main/LICENSE-MIT">MIT</a> or <a href="https://github.com/aliysefian/caravel/blob/main/LICENSE-APACHE">Apache-2.0</a>.
+      <a href="https://github.com/aliysefian/caravel/blob/main/CONTRIBUTING.md">Contribute</a> ·
+      <a href="https://github.com/aliysefian/caravel/blob/main/SECURITY.md">Report a vulnerability</a> ·
+      <a href="https://github.com/aliysefian/caravel/blob/main/CHANGELOG.md">Changelog</a></p>
+      <p>“Django” is a registered trademark of the Django Software Foundation. Caravel is an independent project, inspired by Django's design and not affiliated with or endorsed by the DSF.</p>
+    </div>
+  </footer>
+</body>
+</html>

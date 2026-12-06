@@ -38,6 +38,11 @@ Nothing has been released. Everything below is on `main`.
 * Benchmark harness comparing the blog, a raw Axum baseline and Django on identical data (no results published).
 * Documentation: README, AGENTS.md, architecture, ADR-0001 … ADR-0010, security, known issues, roadmap, references.
 
+### Added — website (2026-12-06)
+
+* Landing page (`site/`) and a seven-part tutorial (`book/`, mdBook), deployed to GitHub Pages by the `Website`
+  workflow. Screenshots are generated from a running server by `e2e/tools/screenshots.mjs`.
+
 ### Changed
 
 * Project renamed from its working title to **Caravel** before the first commit (crate names, binary, cookie name,
