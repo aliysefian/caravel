@@ -16,7 +16,7 @@ ADR), adds only what is Caravel-specific:
 * `caravel worker` and a `Project::run_workers` hook (default: the built-in maintenance jobs; override to add your own apalis
   workers beside them);
 * built-in jobs: `PurgeExpiredSessions` (hourly) and `PruneAuditLog` (daily, **only if** `--audit-retention-days` is set, since
-  deleting evidence must be opt-in). Pruning records an `audit_pruned` entry. Both are idempotent, so several worker processes
+  deleting evidence must be opt-in). Pruning records an `audit_pruned` entry **in the same transaction** as the deletion, so entries are never gone without the note. Both are idempotent, so several worker processes
   are harmless. Failed jobs are retried up to three times.
 * graceful shutdown on Ctrl-C / SIGTERM through a shared flag.
 

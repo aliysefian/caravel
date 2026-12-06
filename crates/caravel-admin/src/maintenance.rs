@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use sea_orm::entity::prelude::*;
-use sea_orm::{Condition, DatabaseConnection, QueryFilter};
+use sea_orm::{Condition, DatabaseConnection, QueryFilter, TransactionTrait};
 use serde_json::json;
 
 use crate::audit::{self, Actor};
@@ -30,20 +30,25 @@ pub async fn purge_expired_sessions(db: &DatabaseConnection, idle_timeout: Durat
 /// Delete audit entries older than `older_than_days`, and record that fact in the log itself
 /// (`audit_pruned`, actor `system`, with the count) so retention is never silent. Returns how many entries
 /// were removed; when nothing was old enough, nothing is written.
+///
+/// The deletion and the `audit_pruned` entry are **one transaction**: no reader ever sees entries gone
+/// without the note, and if the note cannot be written the deletion is rolled back.
 pub async fn prune_audit_log(db: &DatabaseConnection, older_than_days: u32) -> Result<u64, DbErr> {
     let cutoff = now().saturating_sub(i64::from(older_than_days) * 86_400);
+    let txn = db.begin().await?;
     let res =
-        audit::entity::Entity::delete_many().filter(audit::entity::Column::At.lt(cutoff)).exec(db).await?;
+        audit::entity::Entity::delete_many().filter(audit::entity::Column::At.lt(cutoff)).exec(&txn).await?;
     if res.rows_affected > 0 {
-        audit::record(
-            db,
+        audit::try_record(
+            &txn,
             Actor { user_id: None, username: "system" },
             "audit_pruned",
             None,
             None,
             Some(json!({ "deleted": res.rows_affected, "older_than_days": older_than_days })),
         )
-        .await;
+        .await?;
     }
+    txn.commit().await?;
     Ok(res.rows_affected)
 }

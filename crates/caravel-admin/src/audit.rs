@@ -9,7 +9,7 @@
 //! logged but the change stands, so the log is best-effort rather than transactional.
 
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue::Set, DatabaseConnection, PaginatorTrait, QueryOrder};
+use sea_orm::{ActiveValue::Set, ConnectionTrait, DatabaseConnection, PaginatorTrait, QueryOrder};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -74,6 +74,31 @@ pub(crate) fn clip_record(r: &crate::JsonMap) -> Value {
     Value::Object(r.iter().map(|(k, v)| (k.clone(), clip(v))).collect())
 }
 
+/// Append an entry, reporting failure to the caller. Use this inside a transaction that must not commit
+/// without the entry.
+pub(crate) async fn try_record<C: ConnectionTrait>(
+    db: &C,
+    actor: Actor<'_>,
+    event: &str,
+    model_slug: Option<&str>,
+    record_id: Option<i64>,
+    detail: Option<Value>,
+) -> Result<(), DbErr> {
+    entity::ActiveModel {
+        at: Set(now()),
+        user_id: Set(actor.user_id),
+        username: Set(actor.username.chars().take(MAX_USERNAME_CHARS).collect()),
+        event: Set(event.to_owned()),
+        model_slug: Set(model_slug.map(str::to_owned)),
+        record_id: Set(record_id),
+        detail: Set(detail.map(|d| d.to_string())),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .map(|_| ())
+}
+
 /// Append an entry. Failures are logged, never propagated: the caller's change
 /// has already happened.
 pub async fn record(
@@ -84,17 +109,7 @@ pub async fn record(
     record_id: Option<i64>,
     detail: Option<Value>,
 ) {
-    let row = entity::ActiveModel {
-        at: Set(now()),
-        user_id: Set(actor.user_id),
-        username: Set(actor.username.chars().take(MAX_USERNAME_CHARS).collect()),
-        event: Set(event.to_owned()),
-        model_slug: Set(model_slug.map(str::to_owned)),
-        record_id: Set(record_id),
-        detail: Set(detail.map(|d| d.to_string())),
-        ..Default::default()
-    };
-    if let Err(e) = row.insert(db).await {
+    if let Err(e) = try_record(db, actor, event, model_slug, record_id, detail).await {
         tracing::error!(error = %e, event, "failed to write audit log entry");
     }
 }

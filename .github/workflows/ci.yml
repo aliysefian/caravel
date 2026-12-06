@@ -89,7 +89,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          msg=$(grep -E "^test .* FAILED|panicked at|^---- |left:|right:|error(\[|:)" -A3 test.log | head -80 \
+          msg=$( (grep -E "^TIMING" test.log; grep -E "^test .* FAILED|panicked at|^---- |left:|right:|has been running" -A3 test.log) | head -80 \
                 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
           echo "::error title=Failing tests::${msg:-no failure lines found in test.log}"
       - name: Fail if any service-backed test was skipped

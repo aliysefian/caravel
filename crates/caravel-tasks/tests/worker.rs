@@ -25,6 +25,17 @@ impl MigratorTrait for Migrator {
     }
 }
 
+/// Phase timing, so a slow CI run shows *where* the time went (the CI failure annotation includes these lines).
+struct Phases(&'static str, std::time::Instant);
+impl Phases {
+    fn new(test: &'static str) -> Self {
+        Self(test, std::time::Instant::now())
+    }
+    fn mark(&self, phase: &str) {
+        eprintln!("TIMING {} {phase}: {:?}", self.0, self.1.elapsed());
+    }
+}
+
 fn redis_url() -> Option<String> {
     let url = std::env::var("CARAVEL_TEST_REDIS_URL").ok().filter(|u| !u.is_empty());
     if url.is_none() {
@@ -88,10 +99,13 @@ async fn stop(rx: watch::Receiver<bool>) -> Result<(), std::io::Error> {
 #[tokio::test]
 async fn jobs_are_durable_and_failed_jobs_are_retried() {
     let Some(url) = redis_url() else { return };
+    let ph = Phases::new("durable");
     let (_t, ctx) = context(&url, "retry").await;
+    ph.mark("database+migrations ready");
 
     // Enqueue BEFORE any worker exists: the job must survive in Redis until one starts.
     ctx.enqueue(Flaky { label: "first".into() }).await.unwrap();
+    ph.mark("enqueued");
 
     let (attempts, done) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let (tx, rx) = watch::channel(false);
@@ -102,6 +116,7 @@ async fn jobs_are_durable_and_failed_jobs_are_retried() {
         .retry(RetryPolicy::retries(3))
         .build(flaky);
     let handle = tokio::spawn(worker.run_until(stop(rx)));
+    ph.mark("worker spawned");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while done.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < deadline {
@@ -113,12 +128,14 @@ async fn jobs_are_durable_and_failed_jobs_are_retried() {
         "(attempts, successes): expected one failure then one successful retry"
     );
 
+    ph.mark("job finished");
     tx.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(10), handle)
         .await
         .expect("worker stops on shutdown")
         .unwrap()
         .unwrap();
+    ph.mark("worker stopped");
 }
 
 #[tokio::test]
@@ -169,8 +186,10 @@ async fn insert_session(
 #[tokio::test]
 async fn the_maintenance_worker_purges_sessions_and_prunes_the_audit_log_then_shuts_down_cleanly() {
     let Some(url) = redis_url() else { return };
+    let ph = Phases::new("maintenance");
     let (t, ctx) = context(&url, "maint").await;
     let db = &t.db;
+    ph.mark("database+migrations ready");
     auth::create_admin_user(db, "admin", "a long enough password").await.unwrap();
     let user_id = auth::user::Entity::find().one(db).await.unwrap().unwrap().id;
 
@@ -203,12 +222,14 @@ async fn the_maintenance_worker_purges_sessions_and_prunes_the_audit_log_then_sh
         session::Entity::find().count(db).await.unwrap() == 1
     })
     .await;
+    ph.mark("sessions purged");
     eventually("old audit entries to be pruned", Duration::from_secs(30), || async {
         let events: Vec<String> =
             audit_log::Entity::find().all(db).await.unwrap().into_iter().map(|e| e.event).collect();
         !events.contains(&"ancient".to_owned()) && events.contains(&"recent".to_owned())
     })
     .await;
+    ph.mark("audit pruned");
     assert!(
         audit_log::Entity::find().all(db).await.unwrap().iter().any(|e| e.event == "audit_pruned"),
         "pruning must leave a trace in the log"

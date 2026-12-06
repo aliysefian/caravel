@@ -27,6 +27,10 @@
 * Read-only API `GET /admin/api/audit?page&per_page` (newest first, superusers only) and an *Audit log* page in the UI.
   No update or delete path exists in the API.
 
+## Retention
+Old entries can be pruned (`prune_audit_log`, or `caravel worker --audit-retention-days N`). Deletion and its `audit_pruned` note are one
+transaction. Pruning is opt-in; nothing deletes audit entries by default.
+
 ## Limitations (also in `docs/security.md`)
 * **Not transactional with the change.** The entry is written after the change commits; if that insert fails the error is
   logged and the change stands. A crash in between loses the entry.
