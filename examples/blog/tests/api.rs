@@ -228,3 +228,19 @@ async fn public_endpoint_lists_only_published() {
     let titles: Vec<_> = r.body.as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect();
     assert_eq!(titles, ["live"]);
 }
+
+/// Regression: an empty PATCH used to make SeaORM re-select the row with a differently typed id bind, which
+/// failed (500) on PostgreSQL whenever the prepared statement was already cached with the other type.
+#[tokio::test]
+async fn empty_patch_is_a_harmless_no_op() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    let r = app.post(POSTS, valid(), Some(&s)).await;
+    let item = format!("{POSTS}/{}", r.body["id"]);
+    for _ in 0..3 {
+        let r = app.write_fresh(Method::PATCH, &item, Some(json!({})), &s).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        assert_eq!(r.body["title"], "Hello");
+        assert_eq!(app.get(&item, Some(&s)).await.status, StatusCode::OK);
+    }
+}

@@ -116,3 +116,26 @@ async fn worker_refuses_a_malformed_redis_url_and_pending_migrations() {
     let code = run_with::<Blog>(args(&t.url, &["worker"])).await;
     assert_ne!(code, ExitCode::SUCCESS);
 }
+
+#[tokio::test]
+async fn openapi_export_is_offline_and_matches_the_served_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_file = dir.path().join("never-created.sqlite3");
+    let url = format!("sqlite://{}?mode=rwc", db_file.display());
+    let out = dir.path().join("openapi.json");
+    let code = run_with::<Blog>(args(&url, &["openapi", "export", "--output", out.to_str().unwrap()])).await;
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(!db_file.exists(), "exporting the document must not touch or create the database");
+
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(doc["info"]["title"], "Blog API");
+    for path in ["/api/v1/posts", "/api/v1/posts/{id}", "/api/v1/posts/{id}/publish", "/api/v1/blog/summary"]
+    {
+        assert!(doc["paths"][path].is_object(), "{path}");
+    }
+    // The exported file is the document the running server serves.
+    let site =
+        blog::admin_site(sea_orm::DatabaseConnection::default(), caravel_admin::AdminConfig::default());
+    let served = serde_json::to_value(&*blog::rest_api(&site).openapi).unwrap();
+    assert_eq!(doc, served);
+}

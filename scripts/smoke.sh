@@ -83,6 +83,71 @@ lcsrf="$(curl -fs -c "$LJAR" -H 'Content-Type: application/json' -d '{"username"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" -H "X-CSRF-Token: $lcsrf" -H 'Content-Type: application/json' -d '{"title":"x","content":"y","published":true}' "$BASE/admin/api/models/posts/records")" = 403 ] || fail "viewer could create"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" "$BASE/admin/api/audit")" = 403 ] || fail "viewer could read audit log"
 
+# ---- REST API (/api/v1), its OpenAPI document and the embedded Swagger UI --------------------------------
+REST="$BASE/api/v1/posts"
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+[ "$(code "$REST")" = 200 ] || fail "anonymous read of the public REST list"
+[ "$(code -X POST -H 'Content-Type: application/json' -d '{"title":"x","content":"y"}' "$REST")" = 401 ] || fail "anonymous REST write not refused"
+# Errors are Problem Details.
+ptype="$(curl -s -o /dev/null -w '%{content_type}' "$REST/999999")"
+echo "$ptype" | grep -q 'application/problem+json' || fail "404 is not a problem document: $ptype"
+rcreated="$(post -d '{"title":"rest smoke","content":"via REST"}' "$REST")"
+echo "$rcreated" | grep -q '"title":"rest smoke"' || fail "REST create failed: $rcreated"
+rid="$(echo "$rcreated" | sed -E 's/.*"id":([0-9]+).*/\1/')"
+ritem="$REST/$rid"
+[ "$(code -b "$JAR" -H 'Content-Type: application/json' -d '{"title":"x","content":"y"}' "$REST")" = 403 ] || fail "REST CSRF not enforced"
+[ "$(post -o /dev/null -w '%{http_code}' -d '{"title":"x","content":"y","published":true}' "$REST")" = 422 ] || fail "mass assignment of published not refused"
+[ "$(post -o /dev/null -w '%{http_code}' -X PATCH -d '{"title":"z"}' "$ritem")" = 428 ] || fail "REST PATCH without If-Match not refused"
+retag="$(curl -fsI -b "$JAR" "$ritem" | tr -d '\r' | awk 'tolower($1)=="etag:"{print $2}')"
+[ -n "$retag" ] || fail "no ETag on REST GET"
+[ "$(post -o /dev/null -w '%{http_code}' -X PATCH -H "If-Match: $retag" -d '{"title":"rest smoke 2"}' "$ritem")" = 200 ] || fail "REST PATCH with current ETag"
+[ "$(post -o /dev/null -w '%{http_code}' -X PATCH -H "If-Match: $retag" -d '{"title":"stale"}' "$ritem")" = 412 ] || fail "REST stale ETag accepted"
+# The admin API sees the same record (one database, one set of models).
+curl -fs -b "$JAR" "$BASE/admin/api/models/posts/records/$rid" | grep -q '"title":"rest smoke 2"' || fail "admin does not see the REST change"
+retag="$(curl -fsI -b "$JAR" "$ritem" | tr -d '\r' | awk 'tolower($1)=="etag:"{print $2}')"
+pub="$(post -H "If-Match: $retag" -X POST "$ritem/publish")"
+echo "$pub" | grep -q '"published":true' || fail "publish action: $pub"
+retag="$(curl -fsI -b "$JAR" "$ritem" | tr -d '\r' | awk 'tolower($1)=="etag:"{print $2}')"
+[ "$(post -o /dev/null -w '%{http_code}' -H "If-Match: $retag" -X POST "$ritem/publish")" = 409 ] || fail "second publish not a conflict"
+curl -fs "$REST?search=rest" | grep -q '"count":1' || fail "published post not visible anonymously"
+[ "$(code "$REST?ordering=content")" = 400 ] || fail "ordering by a non-allowlisted field accepted"
+[ "$(code "$REST?page_size=1000")" = 400 ] || fail "page size cap not enforced"
+
+# OpenAPI document: closed to anonymous callers, generated from the live routes.
+[ "$(code "$BASE/openapi.json")" = 401 ] || fail "OpenAPI document is public"
+curl -fs -b "$JAR" "$BASE/openapi.json" -o "$WORK/openapi.json"
+grep -q '"openapi":"3.1' "$WORK/openapi.json" || fail "not an OpenAPI 3.1 document"
+for p in '"/api/v1/posts"' '"/api/v1/posts/{id}"' '"/api/v1/posts/{id}/publish"' '"/api/v1/blog/summary"'; do
+  grep -q "$p" "$WORK/openapi.json" || fail "document lacks $p"
+done
+# `openapi export` needs no database and produces the same document.
+run openapi export --output "$WORK/exported.json" 2>/dev/null
+if command -v python3 >/dev/null 2>&1; then
+  python3 - "$WORK/openapi.json" "$WORK/exported.json" <<'PY' || fail "exported document differs from the served one"
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:3])
+assert a == b, "documents differ"
+ids = [op["operationId"] for item in a["paths"].values() for m, op in item.items() if m in ("get","put","post","patch","delete")]
+assert len(ids) == len(set(ids)) >= 7, ids
+PY
+else
+  echo "note: python3 not found; skipped the exported-vs-served document comparison"
+fi
+
+# Swagger UI is embedded: served by the binary, no external references, assets with the right content types.
+docs="$(curl -fs "$BASE/docs/")"
+echo "$docs" | grep -q 'swagger-ui' || fail "Swagger UI page not served"
+echo "$docs" | grep -Eq 'https?://' && fail "Swagger UI page references an external URL"
+for a in $(echo "$docs" | grep -Eo '"[^"]+\.(js|css)"' | tr -d '"' | sed 's#^\./##'); do
+  ct="$(curl -fsI "$BASE/docs/$a" | tr -d '\r' | grep -i '^content-type:')" || fail "Swagger asset $a not served"
+  case "$a" in *.js) echo "$ct" | grep -qi javascript || fail "bad content type for $a: $ct";; *.css) echo "$ct" | grep -qi text/css || fail "bad content type for $a: $ct";; esac
+done
+csp="$(curl -fsI "$BASE/docs/" | tr -d '\r' | grep -i '^content-security-policy:')"
+echo "$csp" | grep -q "style-src 'self' 'unsafe-inline'" || fail "docs CSP: $csp"
+apicsp="$(curl -fsI -b "$JAR" "$REST" | tr -d '\r' | grep -i '^content-security-policy:')"
+echo "$apicsp" | grep -q "unsafe-inline" && fail "inline styles allowed outside the docs: $apicsp"
+echo "REST + OpenAPI + Swagger UI OK"
+
 # Background worker lifecycle (only when a Redis is available): start, run, SIGTERM -> clean exit 0.
 if [ -n "${SMOKE_REDIS_URL:-}" ]; then
   env -i PATH=/usr/bin:/bin HOME="$WORK" DATABASE_URL="$DB_URL" REDIS_URL="$SMOKE_REDIS_URL" \

@@ -1,7 +1,7 @@
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, header};
-use caravel_http::{ApiError, ct_eq, random_token};
+use caravel_http::{ApiError, AuditEvent, AuditSink, Authenticator, Principal, ct_eq, random_token};
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter};
 
 use crate::AdminConfig;
@@ -26,7 +26,8 @@ pub struct Authed {
 
 pub(crate) fn set_cookie(token: &str, cfg: &AdminConfig) -> String {
     format!(
-        "{COOKIE_NAME}={token}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        "{COOKIE_NAME}={token}; Path={}; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        cfg.session_cookie_path,
         cfg.session_max_age.as_secs(),
         if cfg.secure_cookies { "; Secure" } else { "" }
     )
@@ -34,7 +35,8 @@ pub(crate) fn set_cookie(token: &str, cfg: &AdminConfig) -> String {
 
 pub(crate) fn clear_cookie(cfg: &AdminConfig) -> String {
     format!(
-        "{COOKIE_NAME}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        "{COOKIE_NAME}=; Path={}; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        cfg.session_cookie_path,
         if cfg.secure_cookies { "; Secure" } else { "" }
     )
 }
@@ -100,55 +102,105 @@ impl FromRequestParts<AdminState> for Authed {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, ApiError> {
-        let token = cookie_value(&parts.headers, COOKIE_NAME).ok_or(ApiError::Unauthorized)?;
-        let token_hash = hash_token(token);
-        let internal = |e: sea_orm::DbErr| {
-            tracing::error!(error = %e, "session lookup failed");
-            ApiError::Internal
+        authenticate(&state.db, &state.config, parts).await
+    }
+}
+
+/// Session + CSRF check shared by the admin's own extractor and [`SessionAuthenticator`].
+pub(crate) async fn authenticate(
+    db: &sea_orm::DatabaseConnection,
+    config: &AdminConfig,
+    parts: &Parts,
+) -> Result<Authed, ApiError> {
+    let token = cookie_value(&parts.headers, COOKIE_NAME).ok_or(ApiError::Unauthorized)?;
+    let token_hash = hash_token(token);
+    let internal = |e: sea_orm::DbErr| {
+        tracing::error!(error = %e, "session lookup failed");
+        ApiError::Internal
+    };
+
+    let row = session::Entity::find()
+        .filter(session::Column::TokenHash.eq(&token_hash))
+        .one(db)
+        .await
+        .map_err(internal)?
+        .ok_or(ApiError::Unauthorized)?;
+
+    let t = now();
+    let idle = config.session_idle_timeout.as_secs() as i64;
+    if row.expires_at <= t || row.last_seen_at + idle <= t {
+        destroy(db, &token_hash).await;
+        return Err(ApiError::Unauthorized);
+    }
+    let user = user::Entity::find_by_id(row.user_id)
+        .one(db)
+        .await
+        .map_err(internal)?
+        .filter(|u| u.is_active)
+        .ok_or(ApiError::Unauthorized)?;
+
+    let perms = permissions::load(db, &user).await.map_err(internal)?;
+
+    if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        if !origin_allowed(&parts.headers, config) {
+            return Err(ApiError::Forbidden("Cross-origin request rejected."));
+        }
+        let supplied = parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok());
+        if !supplied.is_some_and(|s| ct_eq(s, &row.csrf_token)) {
+            return Err(ApiError::Forbidden("CSRF token missing or invalid."));
+        }
+    }
+
+    if t - row.last_seen_at >= TOUCH_INTERVAL_SECS {
+        let csrf = row.csrf_token.clone();
+        let mut active = row.into_active_model();
+        active.last_seen_at = Set(t);
+        if let Err(e) = active.update(db).await {
+            tracing::warn!(error = %e, "failed to refresh session");
+        }
+        return Ok(Authed { user, perms, csrf_token: csrf, token_hash });
+    }
+    Ok(Authed { user, perms, csrf_token: row.csrf_token, token_hash })
+}
+
+/// The admin's session authentication offered to other API crates (see `caravel_http::Authenticator`).
+/// Same cookie, same CSRF and `Origin` rules, same per-request permission loading as the admin API.
+#[derive(Clone)]
+pub struct SessionAuthenticator {
+    pub(crate) db: sea_orm::DatabaseConnection,
+    pub(crate) config: AdminConfig,
+}
+
+#[async_trait::async_trait]
+impl Authenticator for SessionAuthenticator {
+    async fn authenticate(&self, parts: &Parts) -> Result<Option<Principal>, ApiError> {
+        if cookie_value(&parts.headers, COOKIE_NAME).is_none() {
+            return Ok(None);
+        }
+        let a = authenticate(&self.db, &self.config, parts).await?;
+        Ok(Some(Principal::new(
+            i64::from(a.user.id),
+            a.user.username,
+            a.perms.is_superuser(),
+            a.perms.grants().map(|(slug, action)| (slug.to_owned(), action.as_str().to_owned())),
+        )))
+    }
+}
+
+/// Writes REST audit entries into the admin's audit log.
+#[derive(Clone)]
+pub struct AdminAuditSink {
+    pub(crate) db: sea_orm::DatabaseConnection,
+}
+
+#[async_trait::async_trait]
+impl AuditSink for AdminAuditSink {
+    async fn record(&self, e: AuditEvent) {
+        let actor = crate::audit::Actor {
+            user_id: e.actor_id.and_then(|i| i32::try_from(i).ok()),
+            username: &e.actor,
         };
-
-        let row = session::Entity::find()
-            .filter(session::Column::TokenHash.eq(&token_hash))
-            .one(&state.db)
-            .await
-            .map_err(internal)?
-            .ok_or(ApiError::Unauthorized)?;
-
-        let t = now();
-        let idle = state.config.session_idle_timeout.as_secs() as i64;
-        if row.expires_at <= t || row.last_seen_at + idle <= t {
-            destroy(&state.db, &token_hash).await;
-            return Err(ApiError::Unauthorized);
-        }
-        let user = user::Entity::find_by_id(row.user_id)
-            .one(&state.db)
-            .await
-            .map_err(internal)?
-            .filter(|u| u.is_active)
-            .ok_or(ApiError::Unauthorized)?;
-
-        let perms = permissions::load(&state.db, &user).await.map_err(internal)?;
-
-        if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
-            if !origin_allowed(&parts.headers, &state.config) {
-                return Err(ApiError::Forbidden("Cross-origin request rejected."));
-            }
-            let supplied = parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok());
-            if !supplied.is_some_and(|s| ct_eq(s, &row.csrf_token)) {
-                return Err(ApiError::Forbidden("CSRF token missing or invalid."));
-            }
-        }
-
-        if t - row.last_seen_at >= TOUCH_INTERVAL_SECS {
-            let csrf = row.csrf_token.clone();
-            let mut active = row.into_active_model();
-            active.last_seen_at = Set(t);
-            if let Err(e) = active.update(&state.db).await {
-                tracing::warn!(error = %e, "failed to refresh session");
-            }
-            return Ok(Authed { user, perms, csrf_token: csrf, token_hash });
-        }
-        Ok(Authed { user, perms, csrf_token: row.csrf_token, token_hash })
+        crate::audit::record(&self.db, actor, &e.event, e.resource.as_deref(), e.object_id, e.detail).await;
     }
 }
 

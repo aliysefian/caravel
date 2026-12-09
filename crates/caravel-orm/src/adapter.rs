@@ -95,6 +95,21 @@ fn json_to_value(v: &serde_json::Value) -> Value {
     }
 }
 
+/// "The row still looks exactly like this": every column equal to the values previously read (as the
+/// record rendered by [`AdminModel::to_record`]). Used as an extra `WHERE` on the write itself, so the
+/// compare-and-write is one atomic SQL statement, not check-then-act. Shared by the admin adapter and REST.
+pub fn unchanged<M: AdminModel>(record: &JsonMap) -> Condition {
+    let mut all = Condition::all();
+    for f in M::META.fields {
+        let col = M::column_by_name(f.name).expect("derive keeps these in sync");
+        all = match record.get(f.name) {
+            None | Some(serde_json::Value::Null) => all.add(col.is_null()),
+            Some(v) => all.add(col.eq(json_to_value(v))),
+        };
+    }
+    all
+}
+
 fn escape_like(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     for c in s.chars() {
@@ -112,21 +127,6 @@ where
     ActiveOf<M>: ActiveModelTrait<Entity = M::Entity> + ActiveModelBehavior + Send,
     M: IntoActiveModel<ActiveOf<M>>,
 {
-    /// "The row still looks exactly like this" — every column equal to the
-    /// values previously read. Used as an extra `WHERE` on the write itself, so the
-    /// compare-and-write is one atomic SQL statement, not check-then-act.
-    fn unchanged(record: &JsonMap) -> Condition {
-        let mut all = Condition::all();
-        for f in M::META.fields {
-            let col = M::column_by_name(f.name).expect("derive keeps these in sync");
-            all = match record.get(f.name) {
-                None | Some(serde_json::Value::Null) => all.add(col.is_null()),
-                Some(v) => all.add(col.eq(json_to_value(v))),
-            };
-        }
-        all
-    }
-
     async fn exists(&self, id: i64) -> Result<bool, AdapterError> {
         Ok(M::Entity::find().filter(M::pk_column().eq(id)).count(&self.db).await.map_err(internal)? > 0)
     }
@@ -227,9 +227,15 @@ where
         }
         let mut active = existing.into_active_model();
         M::apply(&mut active, &clean)?;
+        if !active.is_changed() {
+            // An empty PATCH: nothing to write. (Letting SeaORM "update" nothing makes it re-select the row
+            // binding the id as a 32-bit int, which collides with the 64-bit bind used everywhere else for the
+            // same SQL text in sqlx's per-connection prepared-statement cache and fails on PostgreSQL.)
+            return Ok(before);
+        }
         let mut update = M::Entity::update(active).validate().map_err(internal)?;
         if expected_etag.is_some() {
-            update = update.filter(Self::unchanged(&before));
+            update = update.filter(unchanged::<M>(&before));
         }
         match update.exec(&self.db).await {
             Ok(model) => Ok(model.to_record()),
@@ -249,7 +255,7 @@ where
             if etag(&before) != expected {
                 return Err(AdapterError::Conflict);
             }
-            del = del.filter(Self::unchanged(&before));
+            del = del.filter(unchanged::<M>(&before));
         }
         let res = del.exec(&self.db).await.map_err(delete_error)?;
         if res.rows_affected > 0 {

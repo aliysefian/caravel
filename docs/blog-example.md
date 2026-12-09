@@ -1,5 +1,8 @@
 # Example: the blog
 
+> The blog also exposes a REST API (`src/rest/`: serializers, permissions, services, views, urls) — see [REST framework guide](rest-framework.md).
+> Public reads show published posts only; writes need the admin's grants; `POST /api/v1/posts/{id}/publish` is the only way to publish through REST.
+
 `examples/blog` is the vertical slice.
 
 | File | Role |
@@ -38,3 +41,30 @@ curl -b jar 'localhost:8000/admin/api/models/posts/records?sort=-id&filter.publi
 curl -b jar -X PATCH -H "X-CSRF-Token: <token>" -H 'If-Match: "<etag>"' -H 'Content-Type: application/json' \
      -d '{"published":false}' localhost:8000/admin/api/models/posts/records/1
 ```
+
+## The REST API (`src/rest/`)
+
+Laid out like a Django app. Guide: [rest-framework.md](rest-framework.md).
+
+| File | Role |
+|---|---|
+| `src/rest/serializers.rs` | `PostCreate`, `PostUpdate`, `PostPatch` (with `Patch<T>`), `PostResponse`; **`published` is in none of the write DTOs** |
+| `src/rest/permissions.rs` | `PublicReadGrantedWrite`: reads open, writes need the admin's `add`/`change`/`delete` grants |
+| `src/rest/services.rs` | `check_publishable` (already published → 409, blank content → 422) |
+| `src/rest/views.rs` | `PostResource` (`ModelResource`: explicit mappings, `scope` = published-only unless the caller holds `view`), the `publish` action, and the function-based `summary` view |
+| `src/rest/urls.rs` | `RestRouter` registration: the ViewSet with its action, and `summary` in a nested router at `/blog` |
+| `src/lib.rs` | `rest_api(site)` builds the API from `site.authenticator()`/`site.audit_sink()`; `router()` merges it next to the admin, sets `session_cookie_path = "/"`, `docs_config()` reads `BLOG_API_DOCS` |
+
+Endpoints (all JSON; errors are Problem Details; writes need the admin session cookie, `X-CSRF-Token` and, for existing objects, `If-Match`):
+
+```bash
+curl -s localhost:8000/api/v1/posts                                   # anonymous: published posts only
+curl -s -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+     -d '{"title":"Hello","content":"World"}' localhost:8000/api/v1/posts   # 201 + ETag + Location
+curl -sI -b jar localhost:8000/api/v1/posts/1                          # ETag: "…"
+curl -s -b jar -H "X-CSRF-Token: $CSRF" -H "If-Match: $ETAG" -X POST localhost:8000/api/v1/posts/1/publish
+curl -s -b jar localhost:8000/openapi.json                              # OpenAPI 3.1 (sign in first); Swagger UI at /docs/
+target/release/blog openapi export -o openapi.json                      # no database needed
+```
+REST and the admin read and write the same `blog_posts` rows (tested both ways, including each other's ETags and the audit log).
+

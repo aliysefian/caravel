@@ -6,6 +6,7 @@
 pub mod jobs;
 pub mod migrator;
 pub mod post;
+pub mod rest;
 
 use axum::Router;
 use axum::extract::State;
@@ -14,6 +15,7 @@ use axum::routing::get;
 use caravel_admin::{AdminConfig, AdminSite};
 use caravel_cli::{TaskError, WorkerRuntime};
 use caravel_orm::SeaAdapter;
+use caravel_rest::{DocsAccess, DocsConfig, RestConfig};
 use caravel_tasks::apalis::layers::retry::RetryPolicy;
 use caravel_tasks::apalis::prelude::*;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
@@ -23,7 +25,34 @@ pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
     AdminSite::new(db.clone(), config).register(SeaAdapter::<post::Model>::new(db)).expect("slugs are unique")
 }
 
-pub fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
+/// Documentation policy from `BLOG_API_DOCS`: `off`, `public`, `authenticated` (default) or `admin`.
+fn docs_config() -> DocsConfig {
+    docs_config_for(std::env::var("BLOG_API_DOCS").ok().as_deref())
+}
+
+pub fn docs_config_for(mode: Option<&str>) -> DocsConfig {
+    let access = match mode {
+        Some("off") => return DocsConfig::disabled(),
+        Some("public") => DocsAccess::Public,
+        Some("admin") => DocsAccess::Admin,
+        _ => DocsAccess::Authenticated,
+    };
+    DocsConfig { access, ..DocsConfig::default() }
+}
+
+/// The REST API (`/api/v1/posts`, OpenAPI at `/openapi.json`, Swagger UI at `/docs`).
+///
+/// It authenticates with the admin's sessions and checks the admin's per-model grants, which is why the
+/// admin's session cookie is widened from `/admin` to `/` (see `docs/rest-framework.md`).
+pub fn rest_api(site: &AdminSite) -> caravel_rest::RestApi<DatabaseConnection> {
+    let config = RestConfig { title: "Blog API".into(), docs: docs_config(), ..RestConfig::default() };
+    rest::urls::router(site.database())
+        .build(&config, std::sync::Arc::new(site.authenticator()), std::sync::Arc::new(site.audit_sink()))
+        .unwrap_or_else(|errors| panic!("invalid REST configuration: {errors:?}"))
+}
+
+pub fn router(db: DatabaseConnection, mut config: AdminConfig) -> Router {
+    config.session_cookie_path = "/".into();
     // The admin router carries the framework's base layers (tracing, limits,
     // security headers); the application's own routes must opt in explicitly.
     let public = caravel_http::apply_base_layers(
@@ -32,7 +61,9 @@ pub fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
             .route("/api/posts", get(published_posts))
             .with_state(db.clone()),
     );
-    admin_site(db, config).router().merge(public)
+    let site = admin_site(db, config);
+    let rest = rest_api(&site).router.with_state(site.database());
+    site.router().merge(public).merge(rest)
 }
 
 /// Public, unauthenticated read-only endpoint: the 25 newest published posts.
@@ -63,6 +94,12 @@ impl caravel_cli::Project for Blog {
 
     fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
         router(db, config)
+    }
+
+    /// `blog openapi export`: built from the same registrations as the running API, with no database.
+    fn openapi() -> Option<caravel_cli::serde_json::Value> {
+        let site = admin_site(DatabaseConnection::default(), AdminConfig::default());
+        Some(caravel_cli::serde_json::to_value(&*rest_api(&site).openapi).expect("document serializes"))
     }
 
     /// The built-in maintenance jobs, plus this application's own `PostDigest` worker.

@@ -9,6 +9,7 @@ members = [
     "crates/caravel-admin",
     "crates/caravel-cli",
     "crates/caravel-tasks",
+    "crates/caravel-rest",
     "examples/blog",
 ]
 
@@ -26,6 +27,7 @@ caravel-macros = { path = "crates/caravel-macros" }
 caravel-admin = { path = "crates/caravel-admin" }
 caravel-cli = { path = "crates/caravel-cli" }
 caravel-tasks = { path = "crates/caravel-tasks" }
+caravel-rest = { path = "crates/caravel-rest" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing", "matched-path"] }

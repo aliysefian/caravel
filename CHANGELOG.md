@@ -38,6 +38,41 @@ Nothing has been released. Everything below is on `main`.
 * Benchmark harness comparing the blog, a raw Axum baseline and Django on identical data (no results published).
 * Documentation: README, AGENTS.md, architecture, ADR-0001 … ADR-0010, security, known issues, roadmap, references.
 
+### Added — native REST framework (2026-12-08)
+
+* **`caravel-rest`** (the eighth crate, ADR-0015; never depends on `caravel-admin`): explicit Create/Update/Patch/Response DTOs with
+  server-side validation and `Patch<T>` (absent / `null` / value); function-based views (`Caller`, `Body<T>`, `routes!`); generic views
+  (`ListApiView`, `CreateApiView`, `RetrieveApiView`, `UpdateApiView`, `DestroyApiView`, `ListCreateApiView`, `RetrieveUpdateDestroyApiView`);
+  `ViewSet` over a `ModelResource` (hooks, `scope`, `object_permission`, allowlisted filter/order/search, page-number pagination);
+  custom actions; `RestRouter` (prefix, version, nesting, trailing-slash mode, route-conflict and duplicate-operation-id detection) producing
+  routes and OpenAPI 3.1 from one registration; RFC 9457 Problem Details; embedded Swagger UI at `/docs` and `/openapi.json` with a
+  configurable access policy (can be disabled). Example: the blog's `Post` API with a `publish` action, public reads of published posts and a
+  function-based view in a nested router.
+* **`caravel_http::{Principal, Authenticator, AuditSink}`**: the contracts through which REST uses the admin's accounts, sessions (CSRF and
+  `Origin` included), per-model grants and audit log; implemented by `AdminSite::authenticator()` / `audit_sink()`. REST ETags are the admin's ETags.
+* `AdminConfig::session_cookie_path` (default `/admin`, unchanged) so an application can let the session reach its REST API.
+* CLI: `caravel startapp` (Django-style app skeleton with REST, explicit migration and admin registration; prints the four wiring edits),
+  `openapi export` (offline), global `--db-max-connections` / `CARAVEL_DB_MAX_CONNECTIONS`; generated projects now include a REST API scaffold.
+* `caravel_orm::unchanged::<M>()` (the conditional-write predicate, shared by admin and REST) and `connect_with_pool`.
+* Tests: 77 new Rust tests (REST framework against a real database, blog REST integration through real admin sessions, CLI export, scaffold + `startapp`
+  end to end), a Playwright test of the REST Swagger UI, REST/OpenAPI/Swagger steps in `scripts/smoke.sh`, CI steps (offline OpenAPI export and artifact,
+  baseline query-count test). Mutation spot-check: 13 deliberately introduced security/validation regressions were each caught.
+* Benchmarks: the harness compares `GET /api/v1/posts` across caravel-rest, raw Axum and Django REST framework, reports p95, and counts SQL statements per
+  request in each stack (`bench/query-counts.sh`). First measured results are in `bench/README.md`.
+* Docs: `docs/rest-framework.md`, `rest-security.md`, `rest-openapi.md`, `rest-errors.md`; ADR-0015 (REST framework), ADR-0016 (macro spike: no new macros).
+
+### Fixed — found by running the new tests on PostgreSQL
+
+* **An empty `PATCH` on the admin API returned 500 on PostgreSQL** (SeaORM's no-op update re-selects the row binding the id as `int4`, which collides
+  with the `int8` bind used elsewhere for the same SQL in sqlx's per-connection prepared-statement cache). Empty updates now write nothing in both APIs;
+  REST binds ids as `i64` like the admin. Regression test: `empty_patch_is_a_harmless_no_op`.
+
+### Changed
+
+* The unexplained benchmark result (Rust below Django) is explained: SeaORM opens a single SQLite connection by default. The default is unchanged; a flag
+  and `connect_with_pool` exist and `docs/known-issues.md` records the trade-offs.
+* The blog example now sets the session cookie path to `/` (so the REST API accepts the admin session); `Path=/admin` remains the framework default.
+
 ### Added — website (2026-12-06)
 
 * Documentation site (`docs-site/`, Astro Starlight): a landing page, a seven-part Django-tutorial-style walkthrough that

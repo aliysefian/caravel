@@ -38,6 +38,41 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | OpenAPI 3.0 document, generated from model metadata, per user | Done | ADR-0014; `blog/tests/openapi.rs` (valid, refs resolve, every operation exists on the live router) |
 | Swagger UI (embedded, `/admin/api/docs/`) | Done | Playwright: loads with no CSP violations; *Try it out* returns 200. Application routes you add are not described |
 
+## REST framework (`caravel-rest`, ADR-0015)
+
+Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs` (framework, real database), `examples/blog/tests/rest.rs`
+(through the admin's real sessions), `e2e/tests/x-rest-docs.spec.ts` (browser), `scripts/smoke.sh` (release binary), `bench/` (one endpoint).
+
+| Feature | Status | Notes / evidence |
+|---|---|---|
+| Typed Create/Update/Patch/Response DTOs; models never serialized | Done | `crud_round_trip`, `document_describes_the_contract` |
+| Server-side validation with field-level errors; custom `Validate` | Done | `validation_errors_are_structured_problems` |
+| Mass-assignment protection (unknown / read-only / NUL fields refused) | Done | `mass_assignment_is_refused_not_ignored`, `publishing_is_only_possible_through_the_action` |
+| PATCH distinguishes missing / `null` / value | Done | `patch_distinguishes_missing_null_and_value`, `patch_semantics_and_validation` |
+| Function-based views (`Caller`, `Body<T>`, `routes!`) | Done | `function_based_views_get_the_same_authentication`, blog `summary` |
+| Generic views (`ListApiView` … `RetrieveUpdateDestroyApiView`) | Done | `generic_views_expose_only_their_operations` |
+| ViewSet with six CRUD operations, hooks, custom actions | Done | `custom_actions_share_the_crud_pipeline`, blog `publish_action` |
+| `RestRouter`: prefix, version, nesting, trailing-slash mode, conflict + duplicate-id detection | Done | `route_conflicts_are_detected_at_build_time`, `prefix_version_and_nesting`, `trailing_slash_modes` |
+| Routes and OpenAPI from one registration | Done | `every_documented_operation_is_served` (both directions for ViewSets) |
+| Page-number pagination, max page size, overflow-safe | Done | `pagination_boundaries`, `pages_partition_the_result_set_without_overlap` |
+| Allowlisted filters (+ range/contains operators), ordering, search; SQL parameters; LIKE escaping | Done | `filters_and_operators`, `invalid_filters_are_rejected_with_400`, `ordering_is_allowlisted_and_deterministic`, `like_wildcards_in_client_input_are_literals`, `sql_injection_attempts_are_inert` |
+| Policies `AllowAny`, `IsAuthenticated`, `IsAdmin`, `IsAdminOrReadOnly`, `ModelPermissions` (default, deny by default) | Done | `permission::tests`, `grants_are_the_admins_grants` |
+| Object-level permission and query scoping (before count/pagination) | Done | `object_level_permission_blocks_writes_but_not_reads`, `query_scoping_applies_before_counting_and_pagination`, `anonymous_callers_see_only_published_posts` |
+| Admin sessions + CSRF/Origin for REST; revoked grants and deactivated users take effect immediately | Done | `authentication_and_csrf`, `deactivated_users_lose_rest_access_immediately` |
+| `If-Match` (428/412), atomic conditional writes, admin-compatible ETags, audit entries | Done | `conditional_writes`, `crud_lifecycle_persists_to_the_database_the_admin_uses`, `writes_appear_in_the_admin_audit_log` |
+| RFC 9457 Problem Details; no internal detail | Done | `error::tests`, `internal_errors_do_not_leak`, `hostile_input` |
+| OpenAPI 3.1 document (parameters, schemas, errors, security, ids, versions) | Done | `document_is_valid_openapi_31` (parsed by `oas3`); not validated against the official JSON Schema |
+| Embedded Swagger UI (`/docs`), configurable paths, access policy, can be disabled | Done | `docs_access_policies`, `docs_can_be_disabled`, `swagger_ui_is_embedded_and_needs_no_network`, Playwright `x-rest-docs.spec.ts` |
+| No N+1 queries | Done | `query_count_is_constant_no_n_plus_one` |
+| PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |
+| CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
+| Bearer / API-key / OAuth authentication | Planned | `Authenticator` trait is the extension point |
+| CORS, per-endpoint rate limiting | Planned | not implemented |
+| Limit/offset and cursor pagination, related-object serializers, bulk operations | Planned | `Pagination` trait only |
+| DTO/ViewSet derive macros | Rejected for now | ADR-0016 |
+| Garde / Validator integration | Not adopted | ADR-0015 (one validation vocabulary: `ValidationErrors`) |
+| Authenticated / write / PostgreSQL benchmarks | Planned | only the anonymous list endpoint is measured (`bench/README.md`) |
+
 ## Admin UI
 
 | Feature | Status | Notes / evidence |

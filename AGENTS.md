@@ -5,8 +5,10 @@ Guidance for AI agents and human contributors.
 ## Ground rules
 
 * **Native Rust only.** No PyO3/Python bindings/Django compatibility layers.
-* **Seven framework crates** (`core`, `http`, `orm`, `macros`, `admin`, `cli`, `tasks`; the seventh came with ADR-0013). Do
-  not add another without an ADR and approval. `core` must not depend on any other Caravel crate; `macros` depends on no runtime crate.
+* **Eight framework crates** (`core`, `http`, `orm`, `macros`, `admin`, `cli`, `tasks`, `rest`; the seventh came with ADR-0013, the
+  eighth with ADR-0015). Do not add another without an ADR and approval. `core` must not depend on any other Caravel crate;
+  `macros` depends on no runtime crate; **`rest` must not depend on `admin`** (it reaches accounts, sessions, grants and the audit log
+  only through the `caravel_http` `Authenticator` / `AuditSink` traits).
 * **No global mutable registries, no `inventory`/`linkme`**, no auto-exposed models. Exposure is `AdminSite::register`.
 * **No automatic schema changes.** Migrations are explicit files; no diffing, no destructive automation.
 * **Server-side validation is the authority.** Never rely on frontend checks; never widen the editable-field,
@@ -33,6 +35,10 @@ cargo build --release --locked -p blog && scripts/smoke.sh target/release/blog
   on client input. Internal errors must never reach clients (`ApiError::Internal` carries no detail).
 * Every new admin endpoint must go through the `model()` permission guard (and the `Authed` extractor), and every write must
   require `If-Match` and write an audit entry. Test the 401/403/404 matrix.
+* REST (`caravel-rest`): resources default to `ModelPermissions` (the admin's grants) and must stay closed by default; `AllowAny`
+  is always written out. Writes to existing objects keep `If-Match` (428/412) and audit. Never widen a `QuerySpec` allowlist, a
+  DTO's writable fields or a policy without a test that includes a hostile case. Function-based views must check access themselves
+  (`Caller::require…`). Don't add a derive that generates DTOs or policies (ADR-0016).
 * Anything backend-specific (SQL, types, errors) must work on **both** SQLite and PostgreSQL: run the suite with
   `CARAVEL_TEST_DATABASE_URL` (and `CARAVEL_TEST_REDIS_URL`) set. Tests that need a service must say `SKIPPED` when it is missing
   (CI fails if anything was skipped).
@@ -40,6 +46,8 @@ cargo build --release --locked -p blog && scripts/smoke.sh target/release/blog
 * Macro changes → add a trybuild case in `crates/caravel-orm/tests/ui/` (`fail_*.rs` + `.stderr` snapshot; review
   the snapshot text before accepting it).
 * Migration names are persisted in user databases: give them explicit stable names; never rename an applied one.
+* Anything touching integer binds in SeaORM queries must use one width per SQL text across the admin and REST (sqlx caches prepared
+  statements per connection by text: `int4` vs `int8` binds of the same query fail on PostgreSQL). Run the suite on PostgreSQL.
 * Frontend: components under `src/components/ui/` come from shadcn (check generated imports — see ADR-0002);
   everything else must stay model-agnostic. `npm run lint` uses `--deny-warnings`.
 * Rebuilding the UI requires rebuilding `caravel-admin` (assets are embedded, even in debug builds).

@@ -1,6 +1,8 @@
 # Command-line reference
 
-Two binaries exist (ADR-0008):
+Two binaries exist (ADR-0008). The commands named in the task brief map as follows: `caravel new`, `caravel startapp`, `caravel migrate`,
+`caravel runserver`, `caravel openapi export` (the tool is `caravel`, not `djangors`).
+
 
 * **The project binary** (e.g. `blog`, or whatever `caravel new` generated). Its `main` is
   `caravel_cli::run::<MyProject>()`, which gives it every command below except `new`. Only the project binary can
@@ -13,6 +15,7 @@ Two binaries exist (ADR-0008):
 | Option | Default | Notes |
 |---|---|---|
 | `--database-url <URL>` / `DATABASE_URL` | `sqlite://db.sqlite3?mode=rwc` | SQLite (`mode=rwc` creates the file; `sqlite::memory:` loses data on exit) or PostgreSQL (`postgres://user:pass@host:5432/db`, database must exist). |
+| `--db-max-connections <N>` / `CARAVEL_DB_MAX_CONNECTIONS` | SeaORM's default: **1** for SQLite files, 10 for PostgreSQL | Pool size (1–200). A SQLite file with a single connection serializes all queries; raise it for concurrent load (see `bench/README.md`). In-memory SQLite always uses 1. |
 
 Logging: `RUST_LOG` (tracing `EnvFilter` syntax), default `info,sqlx=warn`.
 
@@ -23,6 +26,18 @@ Creates `./<NAME>` with a working project: one `Note` model, its migration, admi
 `NAME` must be `[a-z][a-z0-9_-]*`. Dependencies are **path dependencies** on the Caravel checkout (nothing is on
 crates.io yet); `--framework-path` points at the directory containing `crates/` and defaults to the checkout the tool
 was built from. Refuses to overwrite a non-empty directory.
+
+### `caravel startapp <NAME> [--model <TypeName>]`
+Run inside a project. Creates `src/<NAME>/` with the Django-style files for a REST-enabled app — `models.rs` (entity + `AdminModel`),
+`migration.rs` (explicit migration with a stable, dated name), `serializers.rs` (create/update/patch/response DTOs), `permissions.rs`,
+`services.rs`, `views.rs` (a `ModelResource`), `urls.rs`, `admin.rs` — and prints **four explicit edits** to make (`pub mod`, the migration
+registration, the admin registration, the REST route merge); it changes nothing else and refuses to overwrite. `NAME` is `[a-z][a-z0-9_]*`
+(also the URL segment and table name; reserved: `admin api docs migrator note self super crate`); `--model` defaults to the CamelCase of `NAME`.
+Verified end to end by `scaffold_e2e` (generate → wire → compile → migrate → serve → create a record through the REST API and see it in the admin).
+
+### `openapi export [--output <FILE>]`
+Project command. Prints (or writes) the project's REST OpenAPI 3.1 document as JSON. It does **not** open the database. Available when the
+project overrides `Project::openapi()` (the blog and `caravel new` projects do); otherwise it fails with "this project does not define a REST API".
 
 ### `migrate [--status]`
 Applies all pending migrations in order (admin tables first, then the project's). Idempotent. `--status` lists each

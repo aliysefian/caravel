@@ -86,6 +86,11 @@ impl Permissions {
         self.superuser || self.grants.get(slug).is_some_and(|a| a.contains(&action))
     }
 
+    /// Explicit `(model slug, action)` grants (superuser status is separate).
+    pub fn grants(&self) -> impl Iterator<Item = (&str, Action)> {
+        self.grants.iter().flat_map(|(slug, actions)| actions.iter().map(move |a| (slug.as_str(), *a)))
+    }
+
     pub fn is_superuser(&self) -> bool {
         self.superuser
     }

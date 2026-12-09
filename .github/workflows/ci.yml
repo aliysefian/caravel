@@ -99,9 +99,13 @@ jobs:
             grep "SKIPPED" test.log | sort | uniq -c >&2
             exit 1
           fi
-      - name: Scaffold test (generates, compiles and migrates a new project)
+      - name: Scaffold test (`new` + `startapp`: generates, compiles, migrates and serves a REST API; needs curl)
         if: matrix.database == 'sqlite'
         run: cargo test -p caravel-cli --locked --test scaffold_e2e -- --ignored
+      - name: Benchmark baseline builds and runs its query-count test (standalone workspace)
+        if: matrix.database == 'sqlite'
+        working-directory: bench/axum-baseline
+        run: cargo test --locked
 
   release:
     name: Release build + embedded binary smoke test
@@ -131,8 +135,25 @@ jobs:
           name: admin-ui-dist
           path: crates/caravel-admin/frontend/dist
       - run: cargo build --release --locked -p blog -p caravel-cli
-      - name: Smoke test on SQLite (minimal PATH; no Node.js involved)
+      - name: Smoke test on SQLite (minimal PATH; no Node.js involved) — UI, admin API, REST API, OpenAPI export, embedded Swagger UI
         run: scripts/smoke.sh target/release/blog
+      - name: Export the OpenAPI document offline (no database, no Node.js) and sanity-check it
+        run: |
+          env -i PATH=/usr/bin:/bin target/release/blog --database-url sqlite:///nonexistent/never.sqlite3 openapi export --output openapi.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open("openapi.json"))
+          assert d["openapi"].startswith("3.1"), d["openapi"]
+          ops = [o["operationId"] for p in d["paths"].values() for m, o in p.items() if m in ("get", "put", "post", "patch", "delete")]
+          assert len(ops) == len(set(ops)) >= 7, ops
+          assert "Problem" in d["components"]["schemas"] and "csrfToken" in d["components"]["securitySchemes"]
+          print("OpenAPI", d["openapi"], len(d["paths"]), "paths,", len(ops), "operations")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openapi-document
+          path: openapi.json
+          if-no-files-found: error
       - name: Smoke test on PostgreSQL, plus the background worker against Redis
         env:
           PGPASSWORD: caravel

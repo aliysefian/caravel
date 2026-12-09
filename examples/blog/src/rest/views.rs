@@ -1,0 +1,126 @@
+use axum::Json;
+use axum::extract::State;
+use axum::http::{Method, StatusCode};
+use caravel_orm::AdminModel;
+use caravel_rest::Grant;
+use caravel_rest::RestError;
+use caravel_rest::permission::{Operation, Permission};
+use caravel_rest::query::QuerySpec;
+use caravel_rest::{ActionRoute, ActionSpec, Caller, ModelResource, NoInput, Reply};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, Select,
+};
+
+use super::permissions::PublicReadGrantedWrite;
+use super::serializers::{PostCreate, PostPatch, PostResponse, PostUpdate};
+use super::services;
+use crate::post;
+
+pub struct PostResource;
+
+impl ModelResource for PostResource {
+    type Model = post::Model;
+    type Active = post::ActiveModel;
+    type Pk = i32;
+    type Create = PostCreate;
+    type Update = PostUpdate;
+    type Patch = PostPatch;
+    type Response = PostResponse;
+
+    fn to_response(&self, m: &post::Model) -> PostResponse {
+        PostResponse::from(m)
+    }
+
+    fn create(&self, dto: PostCreate) -> post::ActiveModel {
+        // Explicit mapping: new posts always start unpublished, whatever the client sends.
+        post::ActiveModel {
+            title: Set(dto.title),
+            content: Set(dto.content),
+            published: Set(false),
+            ..Default::default()
+        }
+    }
+
+    fn update(&self, a: &mut post::ActiveModel, dto: PostUpdate) {
+        a.title = Set(dto.title);
+        a.content = Set(dto.content);
+    }
+
+    fn patch(&self, a: &mut post::ActiveModel, dto: PostPatch) {
+        if let Some(t) = dto.title.value() {
+            a.title = Set(t.clone());
+        }
+        if let Some(c) = dto.content.value() {
+            a.content = Set(c.clone());
+        }
+    }
+
+    fn permission(&self, _op: Operation) -> &dyn Permission {
+        &PublicReadGrantedWrite
+    }
+
+    /// Query scoping: without the admin's `view` grant on posts, only published posts exist.
+    fn scope(&self, caller: &Caller, select: Select<post::Entity>) -> Select<post::Entity> {
+        match caller.principal() {
+            Some(p) if p.can(<post::Model as AdminModel>::META.slug, "view") => select,
+            _ => select.filter(post::Column::Published.eq(true)),
+        }
+    }
+
+    fn query_spec(&self) -> QuerySpec {
+        // Defaults from the model's flags: filter by `published` (exact), search `title`, order by sortable fields.
+        QuerySpec::from_meta(&<post::Model as AdminModel>::META)
+    }
+}
+
+/// `POST /posts/{id}/publish`
+pub fn publish_action() -> ActionRoute<PostResource> {
+    ActionRoute::new(
+        ActionSpec::detail("publish", Method::POST, Grant::Change)
+            .summary("Publish a post")
+            .description(
+                "Marks the post as published. Fails with 409 if it already is, and 422 if it has no content.",
+            )
+            .status(StatusCode::OK),
+        |call: caravel_rest::ActionCall<PostResource, NoInput>| async move {
+            let post = call.object.as_ref().expect("detail action");
+            services::check_publishable(post)?;
+            let saved = call.save(|_, a| a.published = Set(true)).await?;
+            Ok(Reply::new(PostResponse::from(&saved)).with_etag(&saved.to_record()))
+        },
+    )
+}
+
+/// A function-based view: a plain async Axum handler. Authentication, permissions and the response are written
+/// by hand; the `#[utoipa::path]` attribute is its documentation and `routes!` registers both together.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct BlogSummary {
+    pub total: u64,
+    pub published: u64,
+}
+
+#[utoipa::path(
+    get,
+    path = "/summary",
+    operation_id = "blog_summary",
+    tag = "blog",
+    summary = "Post counts",
+    responses(
+        (status = 200, description = "Counts of all and of published posts.", body = BlogSummary),
+        (status = 401, description = "Authentication required.", body = caravel_rest::Problem, content_type = "application/problem+json"),
+    ),
+    security(("sessionCookie" = []))
+)]
+pub async fn summary(
+    State(db): State<DatabaseConnection>,
+    caller: Caller,
+) -> Result<Json<BlogSummary>, RestError> {
+    caller.require_authenticated()?;
+    let total = post::Entity::find().count(&db).await.map_err(RestError::internal)?;
+    let published = post::Entity::find()
+        .filter(post::Column::Published.eq(true))
+        .count(&db)
+        .await
+        .map_err(RestError::internal)?;
+    Ok(Json(BlogSummary { total, published }))
+}

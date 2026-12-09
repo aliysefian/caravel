@@ -48,6 +48,7 @@ export default defineConfig({
             { slug: 'guides/production' },
             { slug: 'guides/deployment' },
             { slug: 'guides/development' },
+            { slug: 'guides/rest-framework' },
             { slug: 'guides/blog-example' },
             { slug: 'guides/benchmarks' },
           ],
@@ -58,6 +59,9 @@ export default defineConfig({
           items: [
             { slug: 'reference/models' },
             { slug: 'reference/api' },
+            { slug: 'reference/rest-security' },
+            { slug: 'reference/rest-openapi' },
+            { slug: 'reference/rest-errors' },
             { slug: 'reference/cli' },
             { slug: 'reference/configuration' },
           ],

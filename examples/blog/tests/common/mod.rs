@@ -42,8 +42,22 @@ impl TestApp {
     }
 
     pub async fn with_config(config: AdminConfig) -> Self {
+        Self::build(config, None).await
+    }
+
+    /// Like [`TestApp::new`], recording every SQL statement the application executes after start-up.
+    pub async fn with_query_log() -> (Self, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let log = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        (Self::build(AdminConfig::default(), Some(log.clone())).await, log)
+    }
+
+    async fn build(config: AdminConfig, log: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>) -> Self {
         // SQLite by default; PostgreSQL when CARAVEL_TEST_DATABASE_URL is set.
-        let t = TestDatabase::new().await;
+        let mut t = TestDatabase::new().await;
+        if let Some(log) = log {
+            // Set before the first clone so the router's handle shares it; setup statements are cleared below.
+            t.db.set_metric_callback(move |info| log.lock().unwrap().push(info.statement.sql.clone()));
+        }
         let db = t.db.clone();
         Migrator::up(&db, None).await.unwrap();
         auth::create_admin_user(&db, "admin", PASSWORD).await.unwrap();
@@ -100,6 +114,26 @@ impl TestApp {
             .uri(uri)
             .header(header::HOST, "localhost:8000")
             .header(header::CONTENT_TYPE, content_type)
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let (parts, body) = res.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        let body =
+            serde_json::from_slice(&bytes).unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into()));
+        Resp { status: parts.status, headers: parts.headers, body }
+    }
+
+    /// Authenticated JSON-ish request with an arbitrary raw body (for malformed/oversized payloads).
+    pub async fn raw_send(&self, method: Method, uri: &str, s: &Session, body: &str) -> Resp {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::HOST, "localhost:8000")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::COOKIE, &s.cookie)
+            .header("x-csrf-token", &s.csrf)
             .body(Body::from(body.to_owned()))
             .unwrap();
         req.extensions_mut().insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));

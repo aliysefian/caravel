@@ -21,7 +21,8 @@ use sea_orm_migration::MigratorTrait;
 
 pub use caravel_tasks::{MaintenanceOptions, TaskContext, TaskError, WorkerRuntime};
 pub use commands::CliError;
-pub use scaffold::{ScaffoldError, new_project};
+pub use scaffold::{ScaffoldError, StartedApp, new_project, start_app};
+pub use serde_json;
 
 /// What a project must tell the framework.
 pub trait Project: 'static {
@@ -45,6 +46,13 @@ pub trait Project: 'static {
         async move { rt.run_maintenance().await }
     }
 
+    /// The OpenAPI document of the project's REST API, for `openapi export`. `None` (the default) means the
+    /// project has no REST API. It is built **without a database connection** (pass
+    /// `DatabaseConnection::default()` when constructing resources), so exporting never touches a database.
+    fn openapi() -> Option<serde_json::Value> {
+        None
+    }
+
     /// The full application router. Override to add your own routes; remember to wrap
     /// them with `caravel_http::apply_base_layers`.
     fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
@@ -60,6 +68,9 @@ pub struct Cli {
     /// SQLite database URL.
     #[arg(long, env = "DATABASE_URL", default_value = DEFAULT_DATABASE_URL, global = true)]
     pub database_url: String,
+    /// Maximum database pool size. Default: SeaORM's (1 for SQLite files, 10 for PostgreSQL).
+    #[arg(long, env = "CARAVEL_DB_MAX_CONNECTIONS", global = true, value_parser = clap::value_parser!(u32).range(1..=200))]
+    pub db_max_connections: Option<u32>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -99,6 +110,11 @@ pub enum Command {
         #[arg(long, default_value = "caravel")]
         queue_namespace: String,
     },
+    /// OpenAPI tooling for the project's REST API.
+    Openapi {
+        #[command(subcommand)]
+        command: OpenapiCommand,
+    },
     /// Create a fully privileged administrator. The password is read from the terminal
     /// (hidden) or, when stdin is not a terminal, from the first line of stdin.
     Createsuperuser {
@@ -133,6 +149,16 @@ pub enum Command {
     Permissions {
         #[arg(long)]
         username: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum OpenapiCommand {
+    /// Print the OpenAPI document (JSON), or write it to a file. Needs no database.
+    Export {
+        /// Write to this file instead of standard output.
+        #[arg(long, short)]
+        output: Option<std::path::PathBuf>,
     },
 }
 

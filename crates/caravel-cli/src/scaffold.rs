@@ -8,6 +8,10 @@ pub enum ScaffoldError {
     Exists(PathBuf),
     #[error("cannot locate the Caravel framework sources; pass --framework-path <dir containing crates/>")]
     FrameworkNotFound,
+    #[error(
+        "'{0}' is not a Caravel project (no Cargo.toml and src/lib.rs); run this from the project directory"
+    )]
+    NotAProject(PathBuf),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -66,6 +70,109 @@ pub fn new_project(
     Ok(dest)
 }
 
+/// Create `<project>/src/<name>/` with the Django-style app files. Nothing existing is modified: the caller
+/// prints the (four) explicit wiring edits.
+pub fn start_app(project: &Path, name: &str, model: Option<&str>) -> Result<StartedApp, ScaffoldError> {
+    let valid_slug = name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && !RESERVED.contains(&name);
+    if !valid_slug {
+        return Err(ScaffoldError::InvalidName(name.into()));
+    }
+    let model = match model {
+        Some(m) if is_type_name(m) => m.to_owned(),
+        Some(m) => return Err(ScaffoldError::InvalidName(m.into())),
+        None => camel_case(name),
+    };
+    if !project.join("Cargo.toml").is_file() || !project.join("src/lib.rs").is_file() {
+        return Err(ScaffoldError::NotAProject(project.to_path_buf()));
+    }
+    let dest = project.join("src").join(name);
+    if dest.exists() {
+        return Err(ScaffoldError::Exists(dest));
+    }
+    let migration_name = format!("m{}_create_{name}", utc_stamp());
+    let render = |tpl: &str| {
+        tpl.replace("{{slug}}", name)
+            .replace("{{Model}}", &model)
+            .replace("{{migration_name}}", &migration_name)
+    };
+    let files: [(&str, &str); 9] = [
+        ("mod.rs", include_str!("templates/app/mod.rs.tpl")),
+        ("models.rs", include_str!("templates/app/models.rs.tpl")),
+        ("migration.rs", include_str!("templates/app/migration.rs.tpl")),
+        ("serializers.rs", include_str!("templates/app/serializers.rs.tpl")),
+        ("permissions.rs", include_str!("templates/app/permissions.rs.tpl")),
+        ("services.rs", include_str!("templates/app/services.rs.tpl")),
+        ("views.rs", include_str!("templates/app/views.rs.tpl")),
+        ("urls.rs", include_str!("templates/app/urls.rs.tpl")),
+        ("admin.rs", include_str!("templates/app/admin.rs.tpl")),
+    ];
+    std::fs::create_dir_all(&dest)?;
+    for (rel, tpl) in files {
+        std::fs::write(dest.join(rel), render(tpl))?;
+    }
+    Ok(StartedApp { dir: dest, slug: name.to_owned(), model, migration_name })
+}
+
+/// What `start_app` created, for the instructions the CLI prints.
+#[derive(Debug)]
+pub struct StartedApp {
+    pub dir: PathBuf,
+    pub slug: String,
+    pub model: String,
+    pub migration_name: String,
+}
+
+impl StartedApp {
+    pub fn instructions(&self) -> String {
+        let n = &self.slug;
+        format!(
+            "Created {dir}.\n\nNothing is active yet. Replace the `startapp:` marker comments with these four lines:\n\
+             1. src/lib.rs       // startapp:mod         ->  pub mod {n};\n\
+             2. src/migrator.rs  // startapp:migration   ->  m.push(Box::new(crate::{n}::migration::Migration));   (migration '{mig}')\n\
+             3. src/lib.rs       // startapp:admin       ->  let site = {n}::admin::register(site, db.clone()).expect(\"unique slugs\");\n\
+             4. src/lib.rs       // startapp:rest        ->  .merge({n}::urls::router(db.clone()))\n\
+             Then: caravel migrate, and grant users access with `caravel grant --username U --model {n} --actions view,add,change,delete`.",
+            dir = self.dir.display(),
+            mig = self.migration_name,
+        )
+    }
+}
+
+const RESERVED: [&str; 8] = ["admin", "api", "docs", "migrator", "note", "self", "super", "crate"];
+
+fn is_type_name(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && s.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn camel_case(slug: &str) -> String {
+    slug.split('_')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut c = p.chars();
+            c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+        })
+        .collect()
+}
+
+/// `YYYYMMDD_HHMMSS` in UTC, for migration names.
+fn utc_stamp() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}{m:02}{d:02}_{:02}{:02}{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,5 +201,57 @@ mod tests {
         let main = std::fs::read_to_string(dest.join("src/main.rs")).unwrap();
         assert!(main.contains("my_site::App"));
         assert!(dest.join("src/migrator/m0001_create_note.rs").is_file());
+    }
+
+    #[test]
+    fn camel_case_and_stamp() {
+        assert_eq!(camel_case("blog_posts"), "BlogPosts");
+        assert_eq!(camel_case("tickets"), "Tickets");
+        let stamp = utc_stamp();
+        assert_eq!(stamp.len(), 15);
+        assert!(stamp.starts_with("20"));
+    }
+
+    #[test]
+    fn start_app_validates_and_generates() {
+        let tmp = tempfile::tempdir().unwrap();
+        for bad in ["", "Bad", "1x", "a-b", "admin", "../x", "a b"] {
+            assert!(
+                matches!(
+                    start_app(tmp.path(), bad, None),
+                    Err(ScaffoldError::InvalidName(_)) | Err(ScaffoldError::NotAProject(_))
+                ),
+                "{bad:?}"
+            );
+        }
+        assert!(matches!(start_app(tmp.path(), "tickets", None), Err(ScaffoldError::NotAProject(_))));
+        std::fs::create_dir_all(tmp.path().join("src")).unwrap();
+        std::fs::write(tmp.path().join("Cargo.toml"), "").unwrap();
+        std::fs::write(tmp.path().join("src/lib.rs"), "").unwrap();
+        assert!(matches!(
+            start_app(tmp.path(), "tickets", Some("lower")),
+            Err(ScaffoldError::InvalidName(_))
+        ));
+        let app = start_app(tmp.path(), "tickets", Some("Ticket")).unwrap();
+        for f in
+            ["mod", "models", "migration", "serializers", "permissions", "services", "views", "urls", "admin"]
+        {
+            let text = std::fs::read_to_string(app.dir.join(format!("{f}.rs"))).unwrap();
+            assert!(!text.contains("{{"), "{f}.rs has an unfilled placeholder");
+        }
+        let views = std::fs::read_to_string(app.dir.join("views.rs")).unwrap();
+        assert!(
+            views.contains("TicketResource")
+                && views.contains(
+                    "use super::serializers::{TicketCreate, TicketPatch, TicketResponse, TicketUpdate};"
+                ),
+            "{views}"
+        );
+        let migration = std::fs::read_to_string(app.dir.join("migration.rs")).unwrap();
+        assert!(migration.contains(&format!("\"{}\"", app.migration_name)));
+        assert!(
+            matches!(start_app(tmp.path(), "tickets", None), Err(ScaffoldError::Exists(_))),
+            "never overwrites"
+        );
     }
 }

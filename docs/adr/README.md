@@ -5,7 +5,7 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 
 | # | Title | Status |
 |---|---|---|
-| [0001](0001-workspace-and-crate-boundaries.md) | Native Rust workspace and crate boundaries | Accepted (amended by 0013) |
+| [0001](0001-workspace-and-crate-boundaries.md) | Native Rust workspace and crate boundaries | Accepted (amended by 0013, 0015) |
 | [0002](0002-technology-stack-and-versions.md) | Technology stack and verified versions | Accepted |
 | [0003](0003-model-api-compose-sea-orm-derive.md) | Model API: compose SeaORM's derive with `AdminModel` | Accepted |
 | [0004](0004-explicit-registry-and-type-erased-adapters.md) | Explicit registry with type-erased adapters | Accepted |
@@ -19,3 +19,5 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 | [0012](0012-redis-shared-rate-limiting.md) | Redis for shared login rate limiting | Accepted |
 | [0013](0013-background-tasks-with-apalis.md) | Background tasks with apalis | Accepted |
 | [0014](0014-openapi-and-swagger-ui.md) | OpenAPI document and Swagger UI | Accepted |
+| [0015](0015-native-rest-framework.md) | Native REST framework (`caravel-rest`) | Accepted |
+| [0016](0016-rest-macro-feasibility-spike.md) | REST macro feasibility spike: no new macros | Accepted |

@@ -6,7 +6,7 @@ use caravel_admin::{AdminConfig, auth};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationStatus, MigratorTrait};
 
-use crate::{Cli, Command, Project};
+use crate::{Cli, Command, OpenapiCommand, Project};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
@@ -25,7 +25,11 @@ pub enum CliError {
 }
 
 pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
-    let db = caravel_orm::connect(&cli.database_url).await?;
+    // Document export is offline: do not open (or, for SQLite, create) the database for it.
+    if let Command::Openapi { command: OpenapiCommand::Export { output } } = &cli.command {
+        return export_openapi::<P>(output.as_deref());
+    }
+    let db = caravel_orm::connect_with_pool(&cli.database_url, cli.db_max_connections).await?;
     match cli.command {
         Command::Migrate { status } => migrate::<P>(&db, status).await,
         Command::Runserver { addr, behind_tls_proxy, trusted_origins, redis_url } => {
@@ -72,6 +76,7 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
             tracing::info!("worker stopped");
             Ok(())
         }
+        Command::Openapi { .. } => unreachable!("handled before connecting"),
         Command::Createsuperuser { username } => create(&db, &username, true).await,
         Command::Createuser { username } => create(&db, &username, false).await,
         Command::Grant { username, model, actions } => {
@@ -178,4 +183,19 @@ fn check_model<P: Project>(db: &DatabaseConnection, slug: &str) -> Result<(), Cl
 async fn cli_audit(db: &DatabaseConnection, event: &str, target: &str, model: &str, actions: &[&str]) {
     let detail = serde_json::json!({ "username": target, "actions": actions });
     audit::record(db, Actor { user_id: None, username: "cli" }, event, Some(model), None, Some(detail)).await;
+}
+
+fn export_openapi<P: Project>(output: Option<&std::path::Path>) -> Result<(), CliError> {
+    let doc =
+        P::openapi().ok_or_else(|| CliError::Input("this project does not define a REST API".into()))?;
+    let mut text = serde_json::to_string_pretty(&doc).map_err(|e| CliError::Input(e.to_string()))?;
+    text.push('\n');
+    match output {
+        Some(path) => {
+            std::fs::write(path, text)?;
+            eprintln!("Wrote {}", path.display());
+        }
+        None => print!("{text}"),
+    }
+    Ok(())
 }

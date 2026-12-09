@@ -10,10 +10,10 @@ mod adapter;
 mod connection;
 mod schema_check;
 pub mod testing;
-pub use connection::connect;
+pub use connection::{connect, connect_with_pool};
 pub use schema_check::check_schema;
 
-pub use adapter::SeaAdapter;
+pub use adapter::{SeaAdapter, unchanged};
 
 pub use caravel_core::{
     AdapterError, FieldKind, FieldMeta, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page, PayloadMode,

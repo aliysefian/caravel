@@ -1,5 +1,7 @@
 # Admin HTTP API
 
+> This page is the **admin** API. The REST framework for application APIs (`/api/v1/...`, Problem Details errors) is documented in [rest-framework.md](rest-framework.md).
+
 Base path: `/admin/api`. All bodies are JSON; requests with a body must send `Content-Type: application/json`
 (anything else is **415**). Every response carries the security headers listed in ADR-0006.
 

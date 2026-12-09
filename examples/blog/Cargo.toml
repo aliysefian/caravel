@@ -12,6 +12,9 @@ caravel-cli = { workspace = true }
 caravel-orm = { workspace = true }
 caravel-http = { workspace = true }
 caravel-tasks = { workspace = true }
+caravel-rest = { workspace = true }
+utoipa-axum = "0.3"
+utoipa = { version = "6", default-features = false, features = ["macros"] }
 sea-orm = { workspace = true }
 sea-orm-migration = { workspace = true }
 axum = { workspace = true }

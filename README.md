@@ -32,12 +32,16 @@ pub struct Model {
 * **OpenAPI 3.0 + Swagger UI** generated from model metadata (per user), embedded in the binary
 * **Redis**-shared login rate limits across instances, and **background jobs** ([apalis](https://docs.rs/apalis)) with a `worker` command, built-in session purge and opt-in audit-log retention
 * `check_schema::<M>()` test helper: model metadata vs. the real SQLite table
-* **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 17), explicit migrations (`migrate`), CLI: `new`, `migrate`, `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`, `worker`
+* **Native REST framework** (`caravel-rest`, [guide](docs/rest-framework.md)): typed create/update/patch/response DTOs, function-based views, generic views,
+  a `ModelViewSet`-style `ViewSet`, custom actions, `RestRouter` (prefix, version, nesting, conflict detection) generating routes **and** OpenAPI 3.1 from
+  one registration, page-number pagination with allowlisted filter/order/search, RFC 9457 Problem Details, the admin's sessions/grants/audit/ETags,
+  embedded Swagger UI at `/docs` (no CDN, no Node)
+* **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 17), explicit migrations (`migrate`), CLI: `new`, `startapp`, `migrate`, `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`, `worker`, `openapi export`
 * CI on GitHub (SQLite and PostgreSQL legs), benchmark harness (no published results)
 
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
-**Not implemented** (proposed only; see [docs/roadmap.md](docs/roadmap.md)): `makemigrations`/schema diffing,
+**Not implemented** (proposed only; see [docs/roadmap.md](docs/roadmap.md)): REST bearer-token auth, CORS and rate limiting, limit/offset and cursor pagination, a DTO-generating derive, `makemigrations`/schema diffing,
 relations, MySQL, TLS to Redis, user/permission management UI, password reset/MFA, plugin system, templates/forms
 outside the admin, publication to crates.io. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
@@ -66,6 +70,14 @@ target/release/blog grant --username reader --model posts --actions view
 
 The binary is self-contained: copy `target/release/blog` anywhere without Node.js.
 
+The blog also serves a REST API (`/api/v1/posts`, Swagger UI at `/docs/` after signing in to the admin, OpenAPI at `/openapi.json`):
+
+```bash
+curl -s localhost:8000/api/v1/posts                      # anonymous: published posts only
+# sign in via POST /admin/api/login (cookie + csrf_token), then use the cookie and X-CSRF-Token for writes; see docs/rest-framework.md
+target/release/blog openapi export -o openapi.json       # needs no database
+```
+
 Create your own project (framework is not on crates.io yet, so it uses path dependencies):
 
 ```bash
@@ -83,7 +95,8 @@ cd mysite && cargo run -- migrate && cargo run -- createsuperuser --username adm
 | `crates/caravel-http` | `ApiError`, security headers/base layers, rate limiter, serving/bind policy. |
 | `crates/caravel-admin` | Registry (`AdminSite`), JSON API, auth/sessions, embedded UI (`frontend/`). |
 | `crates/caravel-tasks` | Background jobs: thin glue over apalis, `worker`, built-in maintenance jobs. |
-| `crates/caravel-cli` | Project-side command runner and the `caravel` tool. |
+| `crates/caravel-rest` | REST framework: DTOs, views, ViewSets, `RestRouter`, pagination/filtering, Problem Details, OpenAPI + embedded Swagger UI. Never depends on `caravel-admin`. |
+| `crates/caravel-cli` | Project-side command runner and the `caravel` tool (`new`, `startapp`, `openapi export`, …). |
 | `examples/blog` | The vertical slice: `Post` model, migration, wiring, integration tests. |
 | `e2e/` | Playwright browser tests. `bench/` benchmark harness. `scripts/smoke.sh` binary smoke test. |
 | `docs/` | Architecture, ADRs, security, known issues, roadmap. |
@@ -97,7 +110,7 @@ cargo test --workspace --locked                                     # unit, tryb
 # the same suite on PostgreSQL + Redis (see docs/development.md for starting them):
 CARAVEL_TEST_DATABASE_URL=postgres://caravel:caravel@127.0.0.1:15432/caravel \
 CARAVEL_TEST_REDIS_URL=redis://127.0.0.1:16379/0 cargo test --workspace --locked
-cargo test -p caravel-cli --test scaffold_e2e -- --ignored         # `caravel new` → compile → migrate
+cargo test -p caravel-cli --test scaffold_e2e -- --ignored         # `caravel new` + `startapp` → compile → migrate → serve REST (needs curl)
 (cd crates/caravel-admin/frontend && npm run lint && npx tsc -b)   # frontend lint + typecheck
 scripts/smoke.sh target/release/blog                                # release binary, no Node on PATH
 (cd e2e && npm ci && npx playwright install chromium && npx playwright test)   # needs target/release/blog
@@ -115,6 +128,7 @@ Start at [docs/README.md](docs/README.md). Most-wanted pages:
 | [Feature matrix](docs/features.md) | what is done, partial, planned — with the test behind each item |
 | [Requirements](docs/requirements.md) · [Configuration](docs/configuration.md) · [Deployment](docs/deployment.md) | running it |
 | [API](docs/api.md) · [CLI](docs/cli.md) · [Models](docs/models.md) | references |
+| [REST framework](docs/rest-framework.md) · [auth & permissions](docs/rest-security.md) · [OpenAPI & Swagger](docs/rest-openapi.md) · [error reference](docs/rest-errors.md) | the REST API |
 | [Architecture](docs/architecture.md) · [ADRs](docs/adr/README.md) | how and why |
 | [Security](docs/security.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | the honest parts |
 | [Blog example](docs/blog-example.md) · [Benchmarks](bench/README.md) | examples and measurement |

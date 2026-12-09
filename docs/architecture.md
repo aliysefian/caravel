@@ -18,7 +18,9 @@ Status legend: everything here is **implemented** unless marked *(proposed)*.
 ```
 (`admin` uses `orm` only in its tests; at runtime it sees models solely through `core::ModelAdapter`. A seventh crate,
 `caravel-tasks` (apalis-based background jobs, [ADR-0013](/caravel/design/adr-records/0013-background-tasks-with-apalis/)),
-sits between `admin` and `cli`.)
+sits between `admin` and `cli`. An eighth, **`caravel-rest`** ([ADR-0015](adr/0015-native-rest-framework.md)), depends on `core`, `http` and `orm` —
+**never on `admin`**: it reaches accounts, sessions, grants and the audit log through the `Authenticator` / `AuditSink` traits in
+`caravel-http`, which `admin` implements (`AdminSite::authenticator()`, `::audit_sink()`). The application (e.g. `examples/blog`) wires the two together.)
 Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md).
 
 ## One model, end to end
@@ -51,6 +53,30 @@ Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md).
 
 Errors: `{"error":{"code","message","fields?"}}` — 400 bad request, 401, 403 (CSRF/Origin), 404, 413, 415,
 412 stale `If-Match`, 422 validation (`fields` keyed by field name, `__all__` for non-field), 428 missing `If-Match`, 429 (`Retry-After`), 500 (generic).
+
+## The REST request path (`caravel-rest`)
+
+```
+request ─► base layers (trace, body limit 1 MiB, 30 s timeout, security headers)
+        ─► Axum route from RestRouter (the same UtoipaMethodRouter that produced the OpenAPI operation)
+        ─► `Caller` extractor ── Authenticator (admin session lookup, active user, grants, CSRF/Origin on unsafe methods)
+        ─► policy check (`ModelResource::permission`)           401 anonymous / 403 authenticated
+        ─► scope → object lookup → object_permission → If-Match  404 / 403 / 428 / 412
+        ─► body: JSON → writable-field check (from the DTO schema) → serde → `Validate`    415 / 413 / 400 / 422
+        ─► explicit DTO→ActiveModel mapping → hook → conditional SQL write → audit (AuditSink)
+        ─► explicit model→Response DTO, ETag header          errors anywhere: RFC 9457 Problem Details
+```
+Startup (`RestRouter::build`): collect endpoints → normalize trailing slashes → reject duplicate (method, path) and operation ids →
+nest under `/{prefix}/{version}` with Problem fallbacks inside that prefix → assemble the OpenAPI 3.1 document from the same endpoints → mount
+Swagger UI/`/openapi.json` → wrap with the base layers. Guide: [rest-framework.md](rest-framework.md).
+
+| Method & path (blog example) | Purpose |
+|---|---|
+| `GET/POST /api/v1/posts` | list (page, page_size, ordering, search, filters), create |
+| `GET/PUT/PATCH/DELETE /api/v1/posts/{id}` | retrieve (ETag), replace, partial update, delete (`If-Match`) |
+| `POST /api/v1/posts/{id}/publish` | custom action |
+| `GET /api/v1/blog/summary` | function-based view in a nested router |
+| `GET /openapi.json`, `GET /docs/` | OpenAPI 3.1 document (policy-protected) and embedded Swagger UI |
 
 ## Frontend
 

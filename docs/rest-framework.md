@@ -1,0 +1,202 @@
+# REST framework developer guide
+
+`caravel-rest` is Caravel's native REST layer: typed request/response DTOs, function-based views, generic views, a
+`ModelViewSet`-style resource, a router that creates HTTP routes **and** OpenAPI operations from one registration, page-number
+pagination with allowlisted filtering/ordering/search, Problem Details errors, and an embedded Swagger UI. It reuses the admin's
+accounts, sessions, per-model grants, model metadata and audit log without depending on `caravel-admin`
+([ADR-0015](adr/0015-native-rest-framework.md)).
+
+Everything in this page is **implemented and tested** unless it sits under "Not implemented / proposed" at the end.
+Related: [rest-security.md](rest-security.md) · [rest-openapi.md](rest-openapi.md) · [rest-errors.md](rest-errors.md).
+
+## Quick start
+
+```bash
+caravel new shop && cd shop
+caravel startapp tickets          # writes src/tickets/{models,migration,serializers,permissions,services,views,urls,admin}.rs
+# replace the four `// startapp:` marker comments with the lines startapp printed, then:
+caravel migrate
+caravel createsuperuser --username admin
+caravel runserver                 # REST at /api/v1/tickets, docs at /docs (sign in at /admin/ first)
+caravel openapi export -o openapi.json   # no database needed
+```
+The complete worked example is `examples/blog` (`src/rest/`): a `Post` API with a custom `publish` action, public reads of
+published posts, grant-protected writes, and a function-based view in a nested router.
+
+## The pieces
+
+```rust
+let api = RestRouter::new()                                  // collects endpoints; nothing is validated yet
+    .viewset(ViewSet::new(PostResource, db.clone())          // six CRUD operations …
+        .action(publish_action()))                           // … plus a custom action
+    .nest("/blog", RestRouter::new().routes(routes!(summary)))   // function-based view under /blog
+    .build(&RestConfig::default(), Arc::new(site.authenticator()), Arc::new(site.audit_sink()))?; // validate + mount + document
+let app = site.router().merge(api.router);                   // api.openapi is the document
+```
+`build` returns `Err(Vec<BuildError>)` for route conflicts, duplicate operation ids, a bad prefix/version, or a resource that
+cannot be documented; the application should treat that as a startup failure.
+
+`RestConfig`: `title`, `description`, `prefix` (default `/api`; required), `version` (URL segment, default `v1`; `None` for
+none), `api_version` (`info.version`), `trailing_slash` (`Never` default / `Always`; the other form is a 404 Problem),
+`docs` (see [rest-openapi.md](rest-openapi.md)), `session_cookie_name` and `csrf_header` (documentation only).
+`RestRouter::nest("/x", other)` re-roots another router's endpoints; `merge(other)` combines routers at the same level.
+Routers outside the API prefix (the admin, your own routes) keep their own 404 behaviour: the Problem fallbacks live inside the prefix.
+
+## DTOs and validation
+
+Requests and responses are your own types; **models are never serialized to clients**.
+
+```rust
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PostCreate {
+    #[schema(max_length = 200)]
+    pub title: String,
+    pub content: String,
+}
+impl Validate for PostCreate {
+    fn validate(&self, e: &mut ValidationErrors) {
+        check::not_blank(e, "title", &self.title);
+        check::max_chars(e, "title", &self.title, 200);
+    }
+}
+```
+* Separate `Create`, `Update` (PUT, full replacement), `Patch` and `Response` types; each gets its own OpenAPI schema.
+* `Validate` runs after deserialization and fills the same `ValidationErrors` the admin uses (`{field: [messages]}`,
+  `__all__` for non-field). Helpers in `validate::check`: `not_blank`, `max_chars`, `min_chars`, `range`.
+* **Writable fields come from the schema.** A body key that is not a property of the DTO's schema, or is `#[schema(read_only)]`,
+  is refused with `422 {"errors": {"<key>": ["Unknown or read-only field."]}}` (mass-assignment protection that does not rely on
+  remembering `deny_unknown_fields`, though you should still add it). NUL characters anywhere in a body are refused (422).
+  A missing required field is reported against that field. Serde's parser messages are never echoed.
+  If the writable set cannot be derived (a DTO with `#[serde(flatten)]` or an enum schema), requests fail closed with a 500 and a log line.
+* **PATCH semantics:** declare fields as `Patch<T>` with `#[serde(default)]` and `#[schema(value_type = Option<T>)]`.
+  `Patch::Missing` (absent), `Patch::Null` (explicit `null`), `Patch::Value(v)`. A `null` for a non-nullable column must be
+  rejected in `Validate` (see the blog's `PostPatch`); for a nullable column apply `Null` as `NULL`.
+
+## Function-based views
+
+Plain async Axum handlers. `Caller` runs the shared authenticator (including CSRF/`Origin` for unsafe methods) and yields
+`Option<Principal>`; `Body<T>` is the validated JSON body.
+
+```rust
+#[utoipa::path(get, path = "/summary", operation_id = "blog_summary", tag = "blog",
+    responses((status = 200, body = BlogSummary),
+              (status = 401, body = caravel_rest::Problem, content_type = "application/problem+json")),
+    security(("sessionCookie" = [])))]
+pub async fn summary(State(db): State<DatabaseConnection>, caller: Caller) -> Result<Json<BlogSummary>, RestError> {
+    caller.require_authenticated()?;
+    …
+}
+// registration (note the `__path_summary` import that `routes!` needs):
+RestRouter::<DatabaseConnection>::new().routes(routes!(summary))
+```
+The handler *must* check access itself (`caller.require_authenticated()` or `caller.require(&policy, "resource", Operation::…)`); nothing is
+enforced for you beyond authentication and CSRF. The operation id must be unique across the API (utoipa defaults to the function name).
+`#[utoipa::path]` security names are `sessionCookie` and `csrfToken`. Router state: `RestRouter<S>`; apply the state to the built
+`api.router` with `.with_state(...)` before merging.
+
+## Resources, ViewSets and generic views
+
+A resource is a type implementing `ModelResource` (add `#[caravel_rest::async_trait]` if you override an async hook):
+
+| Item | Required? | Meaning |
+|---|---|---|
+| `type Model`, `type Active` | yes | The SeaORM model (it must derive `AdminModel`) and its `ActiveModel` |
+| `type Pk` | yes | URL id type (`i32`, `i64`, …); an id that does not parse is a 404 |
+| `type Create / Update / Patch / Response` | yes | The four DTOs |
+| `to_response`, `create`, `update`, `patch` | yes | Explicit mappings. Set only what clients may control |
+| `permission(op)` | no | Default `ModelPermissions` (the admin's grants). See [rest-security.md](rest-security.md) |
+| `scope(caller, select)` | no | Query scoping, applied before filter/count/pagination and to every lookup |
+| `object_permission(caller, op, model)` | no | Object-level check on one object (false → 403) |
+| `query_spec()` | no | Filter/order/search allowlists (default: the model metadata's flags, equality filters only) |
+| `pagination()` | no | Default `PageNumberPagination` (25, max 100) |
+| `before_create`, `before_update`, `before_destroy` | no | Async business-logic hooks (set the owner, enforce rules) |
+
+`ViewSet::new(resource, db)` exposes all six operations (a `ModelViewSet`); `.operations(Operations::LIST | Operations::RETRIEVE)`
+restricts them; `.if_match(IfMatch::Optional)` relaxes the precondition requirement; `.action(route)` adds a custom action.
+The generic views are the same thing with a fixed operation set:
+
+| Type | Operations |
+|---|---|
+| `ListApiView` | `GET /{r}` |
+| `CreateApiView` | `POST /{r}` |
+| `RetrieveApiView` | `GET /{r}/{id}` |
+| `UpdateApiView` | `PUT`, `PATCH /{r}/{id}` |
+| `DestroyApiView` | `DELETE /{r}/{id}` |
+| `ListCreateApiView` | `GET`, `POST /{r}` |
+| `RetrieveUpdateDestroyApiView` | `GET`, `PUT`, `PATCH`, `DELETE /{r}/{id}` |
+
+(`ListApiView::viewset(resource, db)` returns a `ViewSet`; two views on the same operation conflict at `build`.) `{r}` is the model's
+admin slug. Operation ids: `{slug}_list|create|retrieve|update|partial_update|destroy`, `{slug}_{action}`.
+
+Behaviour of the standard operations (all tested):
+
+| Operation | Success | Notes |
+|---|---|---|
+| list | 200 page envelope | scope → filter/search → count → order → page; `page_size` ≤ max |
+| retrieve | 200 + `ETag` | out of scope or bad id → 404 |
+| create | 201 + `Location` (relative) + `ETag` | audited (`create`) |
+| update / patch | 200 + new `ETag` | needs `If-Match` (428/412), conditional in SQL, audited (`update`, with a field diff); an empty PATCH writes nothing |
+| destroy | 204 | needs `If-Match`; audited (`delete`); a foreign-key block is a 409 |
+
+Unique/foreign-key violations caused by the client are 409 Problems; every other database failure is an opaque 500.
+
+## Custom actions
+
+```rust
+ActionRoute::new(
+    ActionSpec::detail("publish", Method::POST, Grant::Change).summary("Publish a post"),
+    |call: ActionCall<PostResource, NoInput>| async move {
+        let post = call.object.as_ref().expect("detail action");
+        services::check_publishable(post)?;
+        let saved = call.save(|_, a| a.published = Set(true)).await?;   // conditional, audited as `action:publish`
+        Ok(Reply::new(PostResponse::from(&saved)).with_etag(&saved.to_record()))
+    },
+)
+```
+`ActionSpec::detail` → `/{r}/{id}/{name}`, `::collection` → `/{r}/{name}`; methods GET/POST/PUT/PATCH/DELETE (GET is *safe*: it
+may only require the `view` grant and must not change state). By the time the closure runs: authenticated, authorized
+(`permission(Operation::Custom{..})`, default: the grant you named), object loaded through `scope` and `object_permission`,
+`If-Match` verified (state-changing detail actions), body parsed and validated (`Input<B>`; `NoInput` for none). Outputs:
+`Reply<T>` (JSON) or `NoContent`. Action names, methods and grants are validated at `build`.
+
+## Pagination, filtering, ordering, search
+
+`GET /api/v1/posts?page=2&page_size=25&published=true&title__contains=rust&ordering=-id,title&search=hello`
+
+| Parameter | Rule |
+|---|---|
+| `page`, `page_size` | integers ≥ 1; `page_size` ≤ the resource maximum (default 100); `page` is overflow-checked; past the end → empty page |
+| `field=value`, `field__op=value` | `field` must be allowlisted; ops per type: `exact` (default), `gt gte lt lte` (integers), `contains startswith` (text, case-insensitive, `%`/`_`/`\` escaped); values are typed (bad integer/boolean → 400), ≤ 200 chars |
+| `ordering` | comma-separated allowlisted fields, `-` for descending, ≤ 3 distinct; the primary key is always the final tie-breaker |
+| `search` | case-insensitive substring over the allowlisted text fields, ≤ 100 chars |
+| anything else | 400; a parameter given twice → 400 |
+
+Response: `{"count", "page", "page_size", "total_pages", "next", "previous", "results": [...]}` (`next`/`previous` are page numbers
+or `null`; `count` excludes rows the caller may not see). Widen an allowlist **explicitly**:
+
+```rust
+fn query_spec(&self) -> QuerySpec {
+    let meta = &<post::Model as AdminModel>::META;
+    QuerySpec::from_meta(meta)                       // filterable/sortable/searchable flags of the model
+        .allow(meta, "rank", &[FilterOp::Gt, FilterOp::Lte])   // panics at startup for a typo or a wrong type
+        .order_by(&["id", "rank"])
+}
+```
+Never widen an allowlist without a test (`crates/caravel-rest/tests/listing.rs` shows the patterns). The `Pagination` trait is the
+extension point for other styles.
+
+## Testing your API
+
+`examples/blog/tests/common` builds the whole router, logs in through the admin API and drives requests with `tower::ServiceExt`
+against a real database (`TestDatabase`: SQLite, or PostgreSQL when `CARAVEL_TEST_DATABASE_URL` is set). Cover at least: the 401/403/404
+matrix, validation and a hostile case for every new client-controlled input, `If-Match`, and (if you use `scope`) a test that an
+out-of-scope row is invisible to list, count and retrieve.
+
+## Not implemented / proposed
+
+* **Authentication:** only the admin's session cookie. No bearer tokens/API keys/OAuth (the `Authenticator` trait is the extension point).
+* **CORS** (same-origin use only), per-endpoint **rate limiting** (`RestError::RateLimited` exists for your own handlers), content negotiation other than JSON.
+* **Pagination:** limit/offset and cursor styles are not provided (trait only). **Nested/related objects**, bulk operations, `HEAD`/`OPTIONS` handling beyond Axum's defaults.
+* **Macros:** no `#[derive]` generating resources or DTOs ([ADR-0016](adr/0016-rest-macro-feasibility-spike.md)); DTOs and mappings are written by hand, `caravel startapp` writes the first copy.
+* Validation is hand-written (no Garde/Validator derive).

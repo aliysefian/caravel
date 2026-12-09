@@ -5,6 +5,10 @@ pub struct AdminConfig {
     /// Set the `Secure` cookie attribute. Must be true whenever the admin is
     /// reached over HTTPS (i.e. behind a TLS-terminating proxy).
     pub secure_cookies: bool,
+    /// `Path` attribute of the session cookie. `/admin` (default) keeps the cookie away from every other
+    /// route. An application that serves a REST API next to the admin and wants it to accept the same
+    /// session must widen this to a prefix covering both (e.g. `/`); see docs/rest-framework.md.
+    pub session_cookie_path: String,
     /// Extra `Origin` values (e.g. `https://admin.example.com`) accepted for
     /// state-changing requests, for deployments where the proxy rewrites `Host`.
     pub trusted_origins: Vec<String>,
@@ -29,6 +33,7 @@ impl Default for AdminConfig {
     fn default() -> Self {
         Self {
             secure_cookies: false,
+            session_cookie_path: "/admin".to_owned(),
             trusted_origins: vec![],
             session_idle_timeout: Duration::from_secs(2 * 60 * 60),
             session_max_age: Duration::from_secs(12 * 60 * 60),

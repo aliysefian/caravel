@@ -48,7 +48,8 @@ async fn login_logout_and_session_cookie_attributes() {
     let r = app.login_as("admin", PASSWORD, "10.0.0.1:1").await;
     assert_eq!(r.status, StatusCode::OK);
     let cookie = r.headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().to_owned();
-    for attr in ["HttpOnly", "SameSite=Strict", "Path=/admin", "Max-Age="] {
+    // The blog widens the cookie to `/` so the REST API (/api/v1) accepts the same session; the framework default is /admin.
+    for attr in ["HttpOnly", "SameSite=Strict", "Path=/;", "Max-Age="] {
         assert!(cookie.contains(attr), "{cookie}");
     }
     assert!(!cookie.contains("Secure"), "plain-HTTP localhost default");

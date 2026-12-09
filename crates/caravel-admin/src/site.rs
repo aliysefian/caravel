@@ -11,6 +11,7 @@ use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter, apply_base_layers};
 use sea_orm::DatabaseConnection;
 use utoipa_swagger_ui::{Config, SwaggerUi};
 
+use crate::session::{AdminAuditSink, SessionAuthenticator};
 use crate::{AdminConfig, api, assets};
 
 #[derive(Debug, thiserror::Error)]
@@ -62,6 +63,22 @@ impl AdminSite {
     /// Slugs of the registered models, in registration order.
     pub fn model_slugs(&self) -> Vec<&'static str> {
         self.models.iter().map(|m| m.meta().slug).collect()
+    }
+
+    /// The database connection the site was built with.
+    pub fn database(&self) -> DatabaseConnection {
+        self.db.clone()
+    }
+
+    /// Session authentication for API crates that must accept the admin's accounts and sessions
+    /// (`caravel-rest` takes it through the `caravel_http::Authenticator` trait; it never depends on this crate).
+    pub fn authenticator(&self) -> SessionAuthenticator {
+        SessionAuthenticator { db: self.db.clone(), config: self.config.clone() }
+    }
+
+    /// Audit sink writing to the admin's audit log.
+    pub fn audit_sink(&self) -> AdminAuditSink {
+        AdminAuditSink { db: self.db.clone() }
     }
 
     /// Router serving `/admin/api/*` and the embedded UI under `/admin/`.

@@ -25,6 +25,15 @@ enum Cmd {
         #[arg(long)]
         framework_path: Option<PathBuf>,
     },
+    /// Add an app (models, migration, serializers, views, urls, permissions, services, admin) to the current
+    /// project under `src/<name>/`. Prints the explicit wiring edits; changes nothing else.
+    Startapp {
+        /// Lowercase name, also the URL segment and table name (e.g. `tickets`).
+        name: String,
+        /// Model type name (default: CamelCase of the app name).
+        #[arg(long)]
+        model: Option<String>,
+    },
     /// Forwarded to the project: apply pending migrations.
     #[command(disable_help_flag = true)]
     Migrate {
@@ -34,6 +43,12 @@ enum Cmd {
     /// Forwarded to the project: start the server.
     #[command(disable_help_flag = true)]
     Runserver {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: OpenAPI tooling (`openapi export`).
+    #[command(disable_help_flag = true)]
+    Openapi {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -92,9 +107,22 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Cmd::Startapp { name, model } => {
+            match caravel_cli::start_app(std::path::Path::new("."), &name, model.as_deref()) {
+                Ok(app) => {
+                    println!("{}", app.instructions());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Cmd::Migrate { args } => forward("migrate", args),
         Cmd::Runserver { args } => forward("runserver", args),
         Cmd::Createsuperuser { args } => forward("createsuperuser", args),
+        Cmd::Openapi { args } => forward("openapi", args),
         Cmd::Worker { args } => forward("worker", args),
         Cmd::Createuser { args } => forward("createuser", args),
         Cmd::Grant { args } => forward("grant", args),

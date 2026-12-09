@@ -7,6 +7,10 @@
 | [requirements.md](requirements.md) | What you need to build, run, develop and deploy Caravel |
 | [architecture.md](architecture.md) | How the crates fit together and how a request flows |
 | [models.md](models.md) | Declaring models: `#[admin(...)]` attribute reference |
+| [rest-framework.md](rest-framework.md) | The REST framework: DTOs, views, ViewSets, router, actions, pagination/filtering — and what is not implemented |
+| [rest-security.md](rest-security.md) | REST authentication, CSRF, permission policies, scoping, concurrency, audit |
+| [rest-openapi.md](rest-openapi.md) | REST OpenAPI document and embedded Swagger UI: configuration, access, export, validation |
+| [rest-errors.md](rest-errors.md) | REST error reference (RFC 9457 Problem Details) |
 | [api.md](api.md) | Admin HTTP API reference: endpoints, parameters, headers, status codes |
 | [cli.md](cli.md) | Command-line reference for `caravel` and project binaries |
 | [configuration.md](configuration.md) | `AdminConfig`, flags, environment variables, build-time switches |

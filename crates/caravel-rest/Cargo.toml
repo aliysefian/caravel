@@ -1,0 +1,30 @@
+[package]
+name = "caravel-rest"
+description = "Native REST framework for Caravel: typed DTOs, generic views, ModelViewSet, RestRouter, OpenAPI and embedded Swagger UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+caravel-core = { workspace = true }
+caravel-http = { workspace = true }
+caravel-orm = { workspace = true }
+axum = { workspace = true }
+tower = { workspace = true }
+sea-orm = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+utoipa = { version = "6", default-features = false, features = ["macros"] }
+utoipa-axum = "0.3"
+utoipa-swagger-ui = { version = "10", default-features = false, features = ["axum", "vendored"] }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+http-body-util = "0.1"
+oas3 = "0.22"
+serde = { workspace = true }

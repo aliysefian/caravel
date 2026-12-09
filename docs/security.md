@@ -36,6 +36,26 @@ implemented and covered by the tests named; the limitations are real.
 | No path traversal in embedded asset serving | `admin/tests/assets.rs` |
 | Public bind refusal | `caravel-http` unit test, `cli.rs`, `scripts/smoke.sh` |
 
+### REST API controls (ADR-0015)
+
+| Control | Test |
+|---|---|
+| Same sessions, CSRF and `Origin` rules as the admin on every unsafe REST request; cookie-only and wrong-token writes are 403 | `rest.rs::authentication_and_csrf` |
+| Deny by default: a resource's default policy is the admin's per-model grants; each verb needs its own grant; revocation is immediate | `grants_are_the_admins_grants`, `viewset.rs::authentication_and_authorization_matrix` |
+| Policy runs before the body is read; scoping before filtering/counting; out-of-scope is 404 | `query_scoping_applies_before_counting_and_pagination`, `anonymous_callers_see_only_published_posts` |
+| Object-level permission on single objects and actions | `object_level_permission_blocks_writes_but_not_reads`, `custom_actions_share_the_crud_pipeline` |
+| Mass assignment refused (unknown/read-only/NUL fields → 422), fail-closed when the writable set is unknown | `mass_assignment_is_refused_not_ignored`, `publishing_is_only_possible_through_the_action` |
+| Lost-update protection on REST writes (`If-Match`, conditional SQL) shared with the admin's ETags | `conditional_writes`, `crud_lifecycle_persists_to_the_database_the_admin_uses` |
+| Allowlisted filters/ordering/search, bound parameters, LIKE escaping, capped page size, overflow-safe offsets | `listing.rs` (`sql_injection_attempts_are_inert`, `invalid_filters_are_rejected_with_400`, `pagination_boundaries`) |
+| Problem Details without internals (SQL, tables, parser positions) | `internal_errors_do_not_leak`, `hostile_input` |
+| The OpenAPI document is closed to anonymous callers by default; docs can be disabled; inline styles only under the docs path; the page loads nothing external | `docs_access_policies`, `docs_can_be_disabled`, `swagger_ui_is_embedded_and_needs_no_network`, `x-rest-docs.spec.ts` |
+| REST writes appear in the audit log with a field diff and no secrets | `writes_appear_in_the_admin_audit_log` |
+
+**REST limitations:** the session cookie must be widened from `/admin` for browser use (the cookie then reaches every route; CSRF is
+enforced by the authenticator, not by path); no bearer tokens, CORS or REST rate limiting; function-based views must enforce their own access
+checks; policies, scoping and DTO field lists are only as good as the application's tests; the audit entry is written after the commit
+(best-effort). See [rest-security.md](rest-security.md) and [known-issues.md](known-issues.md).
+
 ## Known limitations and risks
 
 1. **No TLS in-process.** See above; `--behind-tls-proxy` is trust-based. Proxy must set/forward `Host` correctly

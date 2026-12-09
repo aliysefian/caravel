@@ -31,6 +31,14 @@ Goal: a team can run it on an internal network without reading the source first.
 * ⬜ Pin an MSRV and test it in CI; test on x86_64 Linux and macOS
 * ✅ Vite scaffold leftovers removed; `LICENSE-*` and `SECURITY.md` in place
 
+## REST framework ✅ (initial release, ADR-0015) — implemented on `main`
+
+* ✅ `caravel-rest`: DTOs, function-based views, generic views, ViewSet, custom actions, `RestRouter`, Problem Details, pagination/filter/order/search,
+  OpenAPI 3.1 + embedded Swagger UI, `startapp`, `openapi export`
+* ⬜ Not done, proposed: bearer/API-key authentication behind the existing `Authenticator` trait; per-endpoint rate limiting; limit/offset and cursor
+  pagination; related-object serializers and bulk operations; CORS; validating the document against the official schema and generating a client;
+  authenticated/write benchmarks; a decision on the SQLite pool-size default
+
 ## M3 — Richer models ⬜
 
 Goal: most "CRUD over a few tables" applications need no custom code.
@@ -56,8 +64,7 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 
 ## Later / maybe
 
-Application-level forms and templates outside the admin, background jobs, WebSocket live updates, plugin points,
-OpenAPI document generation, i18n. Only if the earlier milestones prove the model is worth it.
+Application-level forms and templates outside the admin, WebSocket live updates, plugin points, i18n. Only if the earlier milestones prove the model is worth it.
 
 ## Explicitly not planned
 

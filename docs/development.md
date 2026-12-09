@@ -69,16 +69,19 @@ run accept `SMOKE_DATABASE_URL` / `SMOKE_REDIS_URL` / `E2E_DATABASE_URL` for the
 | macro + ORM | `cargo test -p caravel-orm` | typed CRUD on real SQLite, injection, LIKE escaping; trybuild pass/fail |
 | admin | `cargo test -p caravel-admin` | embedded asset serving, SPA fallback, traversal, cookie/Origin parsing |
 | blog integration | `cargo test -p blog` | migrations (incl. schema-vs-metadata check, superuser backfill), CRUD API, validation, SQLi regression, auth, CSRF, rate limits, sessions, headers, ETag/If-Match concurrency, permissions, audit log, CLI |
-| scaffold | `cargo test -p caravel-cli --test scaffold_e2e -- --ignored` | generated project compiles and migrates |
+| rest | `cargo test -p caravel-rest` | the REST framework against a real database: CRUD, validation, PATCH, mass assignment, auth matrix, scoping, object permissions, If-Match, pagination/filter/order/search, SQL-injection regressions, route conflicts, trailing slash/versioning, actions, OpenAPI validity and consistency, Swagger assets |
+| scaffold | `cargo test -p caravel-cli --test scaffold_e2e -- --ignored` | `new` + `startapp`: generated project compiles, migrates, serves REST (needs `curl`) |
 | smoke | `scripts/smoke.sh target/release/blog` | release binary with minimal PATH |
 | browser | `cd e2e && npx playwright test` | login, Post create/edit/delete, server validation display, search/filter/sort/pagination, XSS-as-text, mobile drawer, two-session edit/delete conflicts, view-only user, audit log page |
 
-### Last verified run (2026-12-06)
+### Last verified run (2026-12-08)
 
-Locally (aarch64 Linux, Rust 1.100.1, Node 26, PostgreSQL 17, Redis 7): **110 Rust tests pass on SQLite and again on PostgreSQL**
-(6 ignored: illustrative doctests and the scaffold test, which was run separately and passed), nothing skipped; **16 Playwright
-tests pass on both databases**; the release-binary smoke test passes on SQLite and on PostgreSQL with a Redis-backed `worker`;
-`fmt --check`, `clippy -D warnings`, frontend lint/typecheck and the docs-site build with its link check are clean.
+Locally (aarch64 Linux, Rust 1.100.1, Node 26, PostgreSQL 17, Redis 7), uncommitted working tree: **187 Rust tests pass on SQLite and the same 187 on
+PostgreSQL** (6 ignored: illustrative doctests and the scaffold test), nothing skipped; the scaffold test (`new` + `startapp` → compile → migrate →
+serve REST) and the benchmark baseline's query-count test pass; **18 Playwright tests pass on both databases**; the release-binary smoke test (UI, admin
+API, REST API, offline OpenAPI export, embedded Swagger UI) passes on SQLite and on PostgreSQL with a Redis-backed `worker`; `fmt --check` and
+`clippy -D warnings` are clean; the docs-site builds. A mutation spot-check (13 deliberately introduced regressions in scoping, writable-field checks,
+`If-Match`, authorization, LIKE escaping, page-size cap, ordering allowlist, route-conflict detection, docs policy, CSRF and the default policy) was caught
+by the suites every time. GitHub Actions has not run on this change yet.
 
-On GitHub, the CI workflow (SQLite and PostgreSQL legs with service containers, release smoke tests, browser tests) and the
-Website workflow both pass for the latest commit.
+Previous run (2026-12-06): 110 Rust tests and 16 Playwright tests on both databases.
