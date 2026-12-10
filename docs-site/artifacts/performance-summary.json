@@ -1,0 +1,50 @@
+[
+  {
+    "page": "home",
+    "mode": "mobile",
+    "scores": {
+      "performance": 100,
+      "accessibility": 100,
+      "best-practices": 100,
+      "seo": 100
+    },
+    "cls": 0.001723495051314281,
+    "lcp": 1355.477
+  },
+  {
+    "page": "tutorial",
+    "mode": "mobile",
+    "scores": {
+      "performance": 100,
+      "accessibility": 100,
+      "best-practices": 100,
+      "seo": 100
+    },
+    "cls": 0,
+    "lcp": 1356.4369
+  },
+  {
+    "page": "home",
+    "mode": "desktop",
+    "scores": {
+      "performance": 100,
+      "accessibility": 100,
+      "best-practices": 100,
+      "seo": 100
+    },
+    "cls": 0.0009350078031196362,
+    "lcp": 404.612
+  },
+  {
+    "page": "tutorial",
+    "mode": "desktop",
+    "scores": {
+      "performance": 100,
+      "accessibility": 100,
+      "best-practices": 100,
+      "seo": 100
+    },
+    "cls": 0,
+    "lcp": 403.4194
+  }
+]

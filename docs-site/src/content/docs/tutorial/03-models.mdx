@@ -17,9 +17,10 @@ An article belongs to exactly one topic. In the database that is a **foreign key
 `topics.id`, and SQLite refuses to store an article whose topic does not exist.
 
 <Aside type="note" title="What Caravel does and does not do with relations">
-Caravel does not yet have relation widgets: the admin shows `topic_id` as a plain number, not a drop-down of topics. Those
-are planned (see the [roadmap](/caravel/project/roadmap/)). What it *does* do already is translate the database's refusal
-into a readable message instead of a crash, and we will see that at the end of this part.
+This tutorial keeps `topic_id` as a plain number so you can exercise the database constraint directly.
+Caravel also supports a paginated related-record selector when you declare `#[admin(fk = "topics")]` on the field
+and have permission to view topics. See the [model reference](/caravel/reference/models/) for that extension.
+The database's refusal is translated into a readable message, which we will see at the end of this part.
 </Aside>
 
 ## Describe the models

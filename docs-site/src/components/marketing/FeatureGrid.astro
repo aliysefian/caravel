@@ -1,0 +1,87 @@
+---
+import {
+  Database,
+  Route,
+  ShieldCheck,
+  PanelsTopLeft,
+  Braces,
+  FileCode,
+  ArrowUpRight,
+} from '@lucide/astro'
+import { href } from '../../lib/links'
+const features = [
+  {
+    icon: Database,
+    title: 'Models with meaning',
+    text: 'Compose SeaORM entities with AdminModel. Field metadata drives validation, forms, and related-record selection.',
+    path: 'reference/models/',
+    label: 'Explore models',
+  },
+  {
+    icon: Route,
+    title: 'Your routes. Your rules.',
+    text: 'Function-based views and typed ViewSets, registered explicitly with RestRouter. Built on Axum.',
+    path: 'guides/rest-framework/',
+    label: 'Build an endpoint',
+  },
+  {
+    icon: PanelsTopLeft,
+    title: 'An admin, already built',
+    text: 'Search, filters, forms, and edit-conflict protection. The browser interface ships inside your Rust binary.',
+    path: 'tutorial/04-admin/',
+    label: 'Meet the admin',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Permissions from the start',
+    text: 'Session authentication, CSRF protection, per-model grants, and an audit log. New accounts start without access.',
+    path: 'reference/rest-security/',
+    label: 'Understand access',
+  },
+  {
+    icon: Braces,
+    title: 'A proper REST layer',
+    text: 'Explicit request and response types, paginated CRUD, conditional writes, and structured Problem Details errors.',
+    path: 'guides/rest-framework/',
+    label: 'Explore REST',
+  },
+  {
+    icon: FileCode,
+    title: 'Documentation that follows',
+    text: 'OpenAPI operations travel with their routes. Explore the resulting API in an embedded Swagger UI.',
+    path: 'reference/rest-openapi/',
+    label: 'See OpenAPI',
+  },
+]
+---
+
+<section class="marketing-section" aria-labelledby="features-title">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">A considered set of batteries</p>
+      <h2 id="features-title">
+        Less plumbing.
+        <br />
+        More application.
+      </h2>
+    </div>
+    <p>
+      The repetitive parts belong in the framework.
+      <br />
+      The decisions that matter belong to you.
+    </p>
+  </div>
+  <div class="feature-grid">
+    {features.map(({ icon: Icon, ...feature }) => (
+      <article class="feature">
+        <Icon size={24} stroke-width={1.5} />
+        <h3>{feature.title}</h3>
+        <p>{feature.text}</p>
+        <a href={href(feature.path)}>
+          {feature.label}
+          <ArrowUpRight size={15} />
+        </a>
+      </article>
+    ))}
+  </div>
+</section>

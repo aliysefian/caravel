@@ -1,0 +1,130 @@
+---
+import { Image } from 'astro:assets'
+import { ArrowRight, ArrowUpRight, Check, Terminal } from '@lucide/astro'
+import Github from '../layout/GitHubIcon.astro'
+import CodeShowcase from './CodeShowcase.astro'
+import FeatureGrid from './FeatureGrid.astro'
+import ArchitectureOverview from './ArchitectureOverview.astro'
+import DeveloperExperience from './DeveloperExperience.astro'
+import CallToAction from './CallToAction.astro'
+import SiteFooter from '../layout/SiteFooter.astro'
+import admin from '../../assets/admin-list.png'
+import { href, repo } from '../../lib/links'
+---
+
+<div class="marketing not-content">
+  <div class="site-width">
+    <section class="home-hero" aria-labelledby="_top">
+      <div class="hero-copy">
+        <a class="release-note" href={href('project/roadmap/')}>
+          <span class="status-dot"></span>Built in Rust. Growing in the open.
+          <ArrowUpRight size={14} />
+        </a>
+        <p class="eyebrow hero-label">The Django-inspired Rust framework</p>
+        <h1 id="_top">
+          Caravel<span class="brand-dot">.</span>
+        </h1>
+        <p class="hero-statement">
+          Familiar productivity.
+          <br />
+          <span>Native Rust.</span>
+        </p>
+        <p class="hero-description">
+          Build reliable web applications with declarative models, a ready-to-use admin, and typed
+          REST APIs. One coherent framework. One Rust binary.
+        </p>
+        <div class="button-row">
+          <a class="button primary" href={href('tutorial/introduction/')}>
+            Get started
+            <ArrowRight size={17} />
+          </a>
+          <a class="button secondary" href={repo}>
+            <Github size={17} />
+            View on GitHub
+          </a>
+        </div>
+        <p class="hero-note">
+          <span>PRE-ALPHA</span> Open source · MIT / Apache-2.0
+        </p>
+      </div>
+      <div class="hero-code">
+        <CodeShowcase />
+      </div>
+    </section>
+    <div class="foundation-strip">
+      <span>Built on tools you know</span>
+      <strong>Rust</strong>
+      <strong>Axum</strong>
+      <strong>SeaORM</strong>
+      <strong>SQLite</strong>
+      <strong>PostgreSQL</strong>
+    </div>
+    <FeatureGrid />
+    <section class="marketing-section admin-section" aria-labelledby="admin-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Your models, made tangible</p>
+          <h2 id="admin-title">The admin is part of the framework.</h2>
+        </div>
+        <a class="text-link" href={href('tutorial/04-admin/')}>
+          Take a closer look
+          <ArrowUpRight size={16} />
+        </a>
+      </div>
+      <p class="section-intro">
+        A real interface over your real data. Search, filter, and edit records with server-side
+        validation and protection against lost updates.
+      </p>
+      <figure class="admin-preview">
+        <div class="preview-toolbar">
+          <span>
+            <Terminal size={15} />
+            Caravel admin
+          </span>
+          <span>127.0.0.1:8000/admin/</span>
+        </div>
+        <Image
+          src={admin}
+          alt="Caravel admin showing posts with searchable titles, publication filters, and edit and delete controls"
+          widths={[640, 960, 1200]}
+          sizes="(max-width: 768px) 100vw, 1120px"
+          loading="lazy"
+          format="webp"
+        />
+        <figcaption>
+          <Check size={15} />
+          Captured from the working blog application. Included in the compiled binary.
+        </figcaption>
+      </figure>
+    </section>
+    <DeveloperExperience />
+    <ArchitectureOverview />
+    <section class="status-section" aria-labelledby="status-title">
+      <div>
+        <p class="eyebrow">Know what you're building on</p>
+        <h2 id="status-title">Early software. Clear boundaries.</h2>
+        <p>
+          Caravel is pre-alpha and installed from source. SQLite, PostgreSQL, explicit migrations,
+          admin permissions, and REST CRUD work today. Richer field types, migration generation, and
+          crate publication remain on the roadmap.
+        </p>
+      </div>
+      <nav aria-label="Project status">
+        <a href={href('project/features/')}>
+          Implemented features
+          <ArrowUpRight size={17} />
+        </a>
+        <a href={href('project/known-issues/')}>
+          Current limitations
+          <ArrowUpRight size={17} />
+        </a>
+        <a href={href('project/roadmap/')}>
+          The roadmap
+          <ArrowUpRight size={17} />
+        </a>
+      </nav>
+    </section>
+  </div>
+  <CallToAction />
+  <SiteFooter />
+</div>

@@ -1,0 +1,63 @@
+---
+import { Code } from '@astrojs/starlight/components'
+import { ArrowUpRight } from '@lucide/astro'
+import { href } from '../../lib/links'
+const install = `git clone https://github.com/aliysefian/caravel.git\ncd caravel\n(cd crates/caravel-admin/frontend && npm ci && npm run build)\ncargo install --path crates/caravel-cli --locked`
+const run = `cd ..\ncaravel new mysite --framework-path ./caravel\ncd mysite\ncaravel migrate\ncaravel createsuperuser --username admin\ncaravel runserver`
+---
+
+<section class="marketing-section developer-experience" aria-labelledby="dx-title">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">From source to something real</p>
+      <h2 id="dx-title">
+        Your first application,
+        <br />
+        one deliberate step at a time.
+      </h2>
+    </div>
+    <a class="text-link" href={href('tutorial/introduction/')}>
+      Build Newsroom
+      <ArrowUpRight size={17} />
+    </a>
+  </div>
+  <div class="workflow-grid">
+    <div>
+      <ol class="workflow">
+        <li>
+          <span>01</span>
+          <div>
+            <h3>Build the framework</h3>
+            <p>
+              Install from source. Node builds the admin assets once; Rust embeds them into your
+              application.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span>02</span>
+          <div>
+            <h3>Make it your own</h3>
+            <p>
+              Scaffold a project, declare your models, and register the views you want to expose.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span>03</span>
+          <div>
+            <h3>Migrate. Sign in. Build.</h3>
+            <p>
+              Apply explicit migrations, create your administrator, and open <code>/admin/</code>.
+            </p>
+          </div>
+        </li>
+      </ol>
+      <p class="prerequisites">Prerequisites: stable Rust, Node.js 22+, Git, and a C compiler.</p>
+    </div>
+    <div class="workflow-code">
+      <Code code={install} lang="bash" title="Install from source" frame="terminal" />
+      <Code code={run} lang="bash" title="Create and run" frame="terminal" />
+    </div>
+  </div>
+</section>

@@ -1,0 +1,75 @@
+---
+import { ArrowDown, ArrowUpRight } from '@lucide/astro'
+import { href } from '../../lib/links'
+---
+
+<section class="marketing-section architecture" aria-labelledby="architecture-title">
+  <div class="architecture-copy">
+    <p class="eyebrow">Familiar foundations</p>
+    <h2 id="architecture-title">
+      Opinionated where it helps.
+      <br />
+      Explicit where it matters.
+    </h2>
+    <p>
+      Django-inspired ergonomics, built natively in Rust. Compose established tools instead of
+      learning a new HTTP server or database driver.
+    </p>
+    <p>
+      Models are registered deliberately. Migrations are files you review. REST types and policies
+      are yours to define.
+    </p>
+    <a class="text-link" href={href('design/architecture/')}>
+      Read the architecture
+      <ArrowUpRight size={16} />
+    </a>
+  </div>
+  <figure
+    class="architecture-diagram"
+    aria-label="Application composition: CLI and application wire admin, REST, HTTP, ORM and tasks; core and macros provide shared types and compile-time derivation."
+  >
+    <div class="architecture-layer">
+      <span class="diagram-label">APPLICATION</span>
+      <strong>Your Rust application</strong>
+      <code>caravel-cli</code>
+    </div>
+    <ArrowDown class="diagram-arrow" size={19} />
+    <div class="architecture-modules">
+      <div>
+        <strong>Admin</strong>
+        <span>Embedded interface</span>
+      </div>
+      <div>
+        <strong>REST</strong>
+        <span>Typed resources</span>
+      </div>
+      <div>
+        <strong>Tasks</strong>
+        <span>apalis + Redis</span>
+      </div>
+    </div>
+    <ArrowDown class="diagram-arrow" size={19} />
+    <div class="architecture-foundations">
+      <div>
+        <strong>HTTP</strong>
+        <span>Axum · auth traits</span>
+      </div>
+      <div>
+        <strong>ORM</strong>
+        <span>SeaORM · migrations</span>
+      </div>
+    </div>
+    <div class="architecture-base">
+      <span>
+        <strong>Core</strong> Shared types
+      </span>
+      <span>
+        <strong>Macros</strong> Compile-time derives
+      </span>
+    </div>
+    <figcaption>
+      Eight focused crates. The application wires them together; REST accesses authentication
+      through HTTP traits, independently of admin.
+    </figcaption>
+  </figure>
+</section>

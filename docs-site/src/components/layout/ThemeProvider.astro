@@ -1,0 +1,9 @@
+<script is:inline>
+  ;(() => {
+    let theme = 'dark'
+    try {
+      theme = localStorage.getItem('starlight-theme') === 'light' ? 'light' : 'dark'
+    } catch {}
+    document.documentElement.dataset.theme = theme
+  })()
+</script>

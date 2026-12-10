@@ -48,8 +48,8 @@ The server listens on `127.0.0.1` only. To serve other people, put an HTTPS prox
 The [deployment guide](/caravel/guides/deployment/) has proxy examples, a systemd unit, backups and upgrades.
 
 <Aside type="caution" title="Before anyone else uses it">
-Read [Security](/caravel/project/security/). The server speaks plain HTTP, the login rate limiter lives in one process's
-memory, and the audit log is helpful but not tamper-proof. None of that is hidden; all of it matters.
+Read [Security](/caravel/project/security/). The server speaks plain HTTP, login limits are per-process unless you configure
+Redis, and the audit log is best-effort and not tamper-proof.
 </Aside>
 
 ## What Newsroom does not have, and Caravel does not do yet
@@ -58,7 +58,7 @@ We built something real, but it is worth being clear about the edges:
 
 | You may want | Today | Planned |
 |---|---|---|
-| A drop-down of topics instead of a topic number | not available; foreign keys work, but the admin shows a plain number | milestone 3 |
+| A drop-down of topics instead of a topic number | available: add `#[admin(fk = "topics")]` to `topic_id`; selection requires view permission on topics | done |
 | Dates, decimals, choices, JSON fields | not available (text, integers and booleans) | milestone 3 |
 | Customised admin pages | not available; the admin is generated from metadata | not planned |
 | `makemigrations` | not available; write migrations by hand | milestone 3 |

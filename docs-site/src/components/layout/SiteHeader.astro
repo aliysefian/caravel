@@ -1,0 +1,60 @@
+---
+import { Menu, X, ArrowUpRight } from '@lucide/astro'
+import Github from './GitHubIcon.astro'
+import Search from '@astrojs/starlight/components/Search.astro'
+import Brand from './Brand.astro'
+import ThemeToggle from './ThemeToggle.astro'
+import { href, navigation, repo } from '../../lib/links'
+const home = !Astro.locals.starlightRoute.hasSidebar
+---
+
+<div class="site-header">
+  <Brand />
+  <nav class="desktop-navigation" aria-label="Main">
+    {navigation.map(([label, path]) => (
+      <a href={href(path)}>{label}</a>
+    ))}
+  </nav>
+  <div class="header-tools">
+    <Search />
+    <a class="icon-button github-link" href={repo} aria-label="Caravel on GitHub" title="GitHub">
+      <Github size={19} />
+    </a>
+    <ThemeToggle />
+    {home && (
+      <button
+        class="icon-button mobile-nav-toggle"
+        popovertarget="site-navigation"
+        aria-label="Open navigation"
+        title="Navigation"
+      >
+        <Menu size={21} />
+      </button>
+    )}
+  </div>
+</div>
+{home && (
+  <nav id="site-navigation" popover aria-label="Mobile navigation">
+    <div class="drawer-heading">
+      <Brand />
+      <button
+        class="icon-button"
+        popovertarget="site-navigation"
+        popovertargetaction="hide"
+        aria-label="Close navigation"
+      >
+        <X size={21} />
+      </button>
+    </div>
+    {navigation.map(([label, path]) => (
+      <a href={href(path)}>
+        {label}
+        <ArrowUpRight size={17} />
+      </a>
+    ))}
+    <a href={repo}>
+      GitHub
+      <ArrowUpRight size={17} />
+    </a>
+  </nav>
+)}

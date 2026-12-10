@@ -1,0 +1,38 @@
+---
+import { ChevronRight, BookOpen } from '@lucide/astro'
+import DefaultTitle from '@astrojs/starlight/components/PageTitle.astro'
+import { href } from '../../lib/links'
+const { entry, hasSidebar } = Astro.locals.starlightRoute
+const category = entry.id.split('/')[0] || 'Documentation'
+const step = entry.id.match(/tutorial\/0(\d)-/)?.[1]
+---
+
+{hasSidebar && (
+  <>
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <a href={href()}>Home</a>
+      <ChevronRight size={12} />
+      <a href={href('tutorial/introduction/')}>Docs</a>
+      <ChevronRight size={12} />
+      <span>{category}</span>
+    </nav>
+    <div class="article-label">
+      <BookOpen size={14} />
+      {step
+        ? `Newsroom / Step ${step} of 7`
+        : category === 'tutorial'
+          ? 'The Newsroom tutorial'
+          : 'Caravel documentation'}
+    </div>
+    <DefaultTitle />
+    {step && (
+      <progress
+        class="tutorial-progress"
+        value={Number(step)}
+        max="7"
+        aria-label={`Tutorial step ${step} of 7`}
+      />
+    )}
+  </>
+)}
+{!hasSidebar && entry.id.includes('404') && <DefaultTitle />}

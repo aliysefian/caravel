@@ -1,0 +1,30 @@
+---
+import { ArrowRight } from '@lucide/astro'
+import Github from '../layout/GitHubIcon.astro'
+import { href, repo } from '../../lib/links'
+---
+
+<section class="final-cta" aria-labelledby="cta-title">
+  <div class="site-width">
+    <p class="eyebrow">Start small. Build deliberately.</p>
+    <h2 id="cta-title">Start building with Caravel.</h2>
+    <p>
+      Seven chapters. One working editorial application.
+      <br />
+      Models, migrations, an admin, permissions, and your own API.
+    </p>
+    <div class="button-row">
+      <a class="button primary" href={href('tutorial/01-install/')}>
+        Install Caravel
+        <ArrowRight size={17} />
+      </a>
+      <a class="button secondary" href={href('tutorial/introduction/')}>
+        Start the tutorial
+      </a>
+      <a class="text-link" href={repo}>
+        <Github size={17} />
+        GitHub
+      </a>
+    </div>
+  </div>
+</section>

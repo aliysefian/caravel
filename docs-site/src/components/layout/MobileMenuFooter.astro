@@ -1,0 +1,10 @@
+---
+import { href, navigation, repo } from '../../lib/links'
+---
+
+<nav class="mobile-site-links" aria-label="Site navigation">
+  {navigation.map(([label, path]) => (
+    <a href={href(path)}>{label}</a>
+  ))}
+  <a href={repo}>GitHub</a>
+</nav>

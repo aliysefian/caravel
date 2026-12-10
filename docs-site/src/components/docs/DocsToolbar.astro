@@ -1,0 +1,52 @@
+---
+import { List, ChevronDown } from '@lucide/astro'
+const { toc } = Astro.locals.starlightRoute
+---
+
+{toc && (
+  <nav class="docs-toolbar" aria-label="Article contents">
+    <details>
+      <summary>
+        <List size={16} />
+        Contents
+        <ChevronDown size={14} />
+      </summary>
+      <ul>
+        {toc.items
+          .filter((item) => item.slug !== '_top')
+          .map((item) => (
+            <li>
+              <a href={`#${item.slug}`}>{item.text}</a>
+              {item.children?.length > 0 && (
+                <ul>
+                  {item.children.map((child) => (
+                    <li>
+                      <a href={`#${child.slug}`}>{child.text}</a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+      </ul>
+    </details>
+  </nav>
+)}
+<script>
+  document.querySelectorAll<HTMLDetailsElement>('.docs-toolbar details').forEach((details) => {
+    details.querySelectorAll('a').forEach((link) =>
+      link.addEventListener('click', () => {
+        details.open = false
+      }),
+    )
+    document.addEventListener('click', (event) => {
+      if (!details.contains(event.target as Node)) details.open = false
+    })
+    details.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        details.open = false
+        details.querySelector('summary')?.focus()
+      }
+    })
+  })
+</script>

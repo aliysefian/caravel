@@ -5,3 +5,7 @@ src/content/docs/guides/
 src/content/docs/reference/
 src/content/docs/design/
 src/content/docs/project/
+test-results/
+playwright-report/
+artifacts/responsive/
+artifacts/lighthouse/

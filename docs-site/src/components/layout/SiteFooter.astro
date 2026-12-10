@@ -1,0 +1,32 @@
+---
+import Brand from './Brand.astro'
+import { href, repo } from '../../lib/links'
+---
+
+<footer class="site-footer">
+  <div class="site-width footer-top">
+    <div>
+      <Brand />
+      <p>
+        Built with Rust. Inspired by Django.
+        <br />
+        Made in the open.
+      </p>
+    </div>
+    <nav aria-label="Footer">
+      <a href={href('project/contributing/')}>Contribute</a>
+      <a href={href('project/changelog/')}>Changelog</a>
+      <a href={href('project/security/')}>Security</a>
+      <a href={repo}>GitHub</a>
+    </nav>
+  </div>
+  <div class="site-width footer-bottom">
+    <p>
+      <a href={`${repo}/blob/main/LICENSE-MIT`}>MIT</a> /{' '}
+      <a href={`${repo}/blob/main/LICENSE-APACHE`}>Apache-2.0</a>
+    </p>
+    <p>
+      An independent project, not affiliated with or endorsed by the Django Software Foundation.
+    </p>
+  </div>
+</footer>

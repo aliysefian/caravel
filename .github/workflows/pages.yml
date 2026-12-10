@@ -14,6 +14,8 @@ on:
       - "bench/README.md"
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
+      - "examples/blog/src/**"
+      - ".nvmrc"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
@@ -22,6 +24,8 @@ on:
       - "bench/README.md"
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
+      - "examples/blog/src/**"
+      - ".nvmrc"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -29,29 +33,63 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build site
+    name: Build and verify (${{ matrix.mode }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [deployment, root]
     defaults:
       run:
         working-directory: docs-site
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+        id: pages
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: docs-site/package-lock.json
       - run: npm ci
+      - run: npm run format:check
+      - run: npx playwright install --with-deps chromium
       - name: Sync docs, type-check content, build
         run: npm run build
+        env:
+          SITE_URL: ${{ steps.pages.outputs.origin }}
+          SITE_BASE: ${{ matrix.mode == 'root' && '/' || steps.pages.outputs.base_path }}
       - name: Check internal links and assets
-        run: node scripts/check-links.mjs
+        run: npm run check:links
+        env:
+          SITE_URL: ${{ steps.pages.outputs.origin }}
+          SITE_BASE: ${{ matrix.mode == 'root' && '/' || steps.pages.outputs.base_path }}
+      - name: Responsive layouts, accessibility, navigation, search and copy
+        run: npm test
+        env:
+          SITE_BASE: ${{ matrix.mode == 'root' && '/' || steps.pages.outputs.base_path }}
+      - name: Measure Lighthouse budgets
+        if: matrix.mode == 'deployment'
+        run: npm run test:performance
+        env:
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: website-quality-${{ matrix.mode }}
+          path: |
+            docs-site/playwright-report
+            docs-site/artifacts
       - uses: actions/upload-pages-artifact@v3
+        if: matrix.mode == 'deployment'
         with:
           path: docs-site/dist
 

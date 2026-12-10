@@ -90,5 +90,6 @@ SQLite or PostgreSQL, chosen from the URL. Tables: `blog_posts` (example), `admi
 
 ## Not yet designed *(proposed)*
 
-Relations/foreign keys in the admin, other databases, permission/user management UI, multi-instance rate limiting and session
-stores, background jobs, a non-admin application layer.
+Richer field types, other database backends, permission/user management UI, and broader application-level forms and templates.
+Integer foreign-key selectors, Redis-shared login limits, background jobs, and the native REST layer are implemented;
+see the [feature matrix](features.md) and [roadmap](roadmap.md) for their current limits.

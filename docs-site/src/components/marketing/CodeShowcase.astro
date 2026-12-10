@@ -1,0 +1,34 @@
+---
+import source from '../../../../examples/blog/src/post.rs?raw'
+import routes from '../../../../examples/blog/src/rest/urls.rs?raw'
+import { Code, Tabs, TabItem } from '@astrojs/starlight/components'
+import { CircleCheck, ArrowUpRight } from '@lucide/astro'
+import { repo } from '../../lib/links'
+const model = source.slice(source.indexOf('#[derive('), source.indexOf('#[derive(Copy')).trim()
+---
+
+<div class="code-showcase">
+  <div class="code-project">
+    <span>
+      <span class="status-dot"></span>examples / blog
+    </span>
+    <span>Rust</span>
+  </div>
+  <Tabs>
+    <TabItem label="post.rs">
+      <Code code={model} lang="rust" frame="none" />
+    </TabItem>
+    <TabItem label="rest/urls.rs">
+      <Code code={routes} lang="rust" frame="none" />
+    </TabItem>
+  </Tabs>
+  <div class="code-status">
+    <span>
+      <CircleCheck size={14} />
+      From the working blog example
+    </span>
+    <a href={`${repo}/tree/main/examples/blog/src`} aria-label="View example source on GitHub">
+      <ArrowUpRight size={17} />
+    </a>
+  </div>
+</div>

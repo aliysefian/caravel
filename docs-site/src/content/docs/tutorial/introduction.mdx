@@ -15,7 +15,8 @@ Throughout this tutorial we will build **Newsroom**, a small editorial applicati
 * two staff roles, an **editor** who may write and a **reader** who may only look, plus an audit trail of who did what;
 * your own public JSON route, `/api/articles`, served next to the admin.
 
-It takes about an hour, and every command and every piece of output shown in it was produced by running it.
+Follow the seven parts in order. Each part ends with a checkpoint, and the navigation shows where you are in the tutorial.
+The commands and captured output come from running the example; exact tool versions and build timings may differ.
 
 <Aside type="caution" title="Caravel is pre-alpha">
 SQLite and PostgreSQL only, nothing published on crates.io yet. It is a good fit for learning and for internal tools on trusted
@@ -34,7 +35,7 @@ networks. The [security notes](/caravel/project/security/) say exactly what is, 
 ## How to read this tutorial
 
 Every code block names the file it belongs to. Lines that **you add** are highlighted in green; lines you remove are red.
-The line `pub mod topic;` above is one you would add; it is drawn that way. Terminal commands appear in a terminal frame, and the output you should see follows in a plain block.
+The line `pub mod topic;` below is one you would add; it is drawn that way. Terminal commands appear in a terminal frame, and the output you should see follows in a plain block.
 
 ```rust title="mysite/src/lib.rs" ins={4}
 use sea_orm::DatabaseConnection;

@@ -1,0 +1,20 @@
+---
+import DefaultHead from '@astrojs/starlight/components/Head.astro'
+import inter from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
+import { href } from '../../lib/links'
+const image = new URL(href('img/admin-list.png'), Astro.site)
+if (Astro.locals.starlightRoute.entry.id === '404') {
+  for (const tag of Astro.locals.starlightRoute.head) {
+    if (tag.tag === 'link' && tag.attrs?.rel === 'canonical')
+      tag.attrs.href = new URL(href('404.html'), Astro.site).href
+    if (tag.tag === 'meta' && tag.attrs?.property === 'og:url')
+      tag.attrs.content = new URL(href('404.html'), Astro.site).href
+  }
+}
+---
+
+<DefaultHead />
+<link rel="preload" href={inter} as="font" type="font/woff2" crossorigin />
+<meta property="og:image" content={image.href} />
+<meta property="og:image:alt" content="Caravel's model-driven admin interface" />
+<meta name="twitter:card" content="summary_large_image" />
