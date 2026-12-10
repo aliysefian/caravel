@@ -24,6 +24,18 @@ pub trait ModelAdapter: Send + Sync {
     fn meta(&self) -> &'static ModelMeta;
     async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError>;
     async fn get(&self, id: i64) -> Result<Record, AdapterError>;
+    /// Fetch a bounded set of records by primary key for permission-checked admin relation display.
+    async fn lookup(&self, ids: &[i64]) -> Result<Vec<Record>, AdapterError> {
+        let mut records = Vec::new();
+        for id in ids {
+            match self.get(*id).await {
+                Ok(record) => records.push(record),
+                Err(AdapterError::NotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(records)
+    }
     async fn create(&self, payload: JsonMap) -> Result<Record, AdapterError>;
     /// `partial == false` is a full replacement (all required fields needed).
     ///

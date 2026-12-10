@@ -8,6 +8,7 @@ struct ModelAttrs {
     slug: Option<LitStr>,
     verbose_name: Option<LitStr>,
     verbose_name_plural: Option<LitStr>,
+    unique_together: Vec<LitStr>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -32,6 +33,10 @@ struct Field {
     no_sort: bool,
     filterable: bool,
     searchable: bool,
+    fk: Option<LitStr>,
+    fk_table: Option<LitStr>,
+    fk_column: Option<LitStr>,
+    unique: bool,
 }
 
 pub fn expand(input: DeriveInput) -> Result<TokenStream> {
@@ -67,6 +72,25 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
             "the primary key must be a non-optional auto-incrementing integer (i32 or i64)",
         ));
     }
+
+    let unique_together = attrs
+        .unique_together
+        .iter()
+        .map(|lit| {
+            let names: Vec<_> = lit.value().split(',').map(str::trim).map(str::to_owned).collect();
+            if names.len() < 2
+                || names.iter().any(|n| !fields.iter().any(|f| f.ident == n.as_str()))
+                || names.iter().collect::<std::collections::BTreeSet<_>>().len() != names.len()
+            {
+                return Err(Error::new_spanned(
+                    lit,
+                    "unique_together needs two or more distinct model fields",
+                ));
+            }
+            let names: Vec<_> = names.iter().map(|n| LitStr::new(n, lit.span())).collect();
+            Ok(quote! { &[#(#names),*] })
+        })
+        .collect::<Result<Vec<_>>>()?;
 
     let name = attrs.name.ok_or_else(|| {
         Error::new(Span::call_site(), "missing `#[admin(name = \"...\", slug = \"...\")]` on the struct")
@@ -121,6 +145,7 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
                 verbose_name: #verbose_lit,
                 verbose_name_plural: #plural_lit,
                 fields: &[ #(#field_metas),* ],
+                unique_together: &[ #(#unique_together),* ],
             };
 
             fn to_record(&self) -> ::caravel_orm::JsonMap {
@@ -182,6 +207,14 @@ fn field_meta(f: &Field) -> TokenStream {
     let blank = f.blank;
     let sortable = !f.no_sort && !(f.kind == Kind::String && f.text);
     let (filterable, searchable) = (f.filterable, f.searchable);
+    let fk = if let Some(model) = &f.fk {
+        let table = f.fk_table.as_ref().unwrap_or(model);
+        let column = f.fk_column.as_ref().map_or_else(|| LitStr::new("id", model.span()), Clone::clone);
+        quote!(::core::option::Option::Some(::caravel_orm::ForeignKeyMeta { model: #model, table: #table, column: #column }))
+    } else {
+        quote!(::core::option::Option::None)
+    };
+    let unique = f.unique;
     quote! {
         ::caravel_orm::FieldMeta {
             name: #name, label: #label,
@@ -189,6 +222,7 @@ fn field_meta(f: &Field) -> TokenStream {
             max_length: #max, nullable: #nullable, primary_key: #pk, auto: #auto,
             editable: #editable, blank: #blank, sortable: #sortable,
             filterable: #filterable, searchable: #searchable,
+            foreign_key: #fk, unique: #unique,
         }
     }
 }
@@ -205,9 +239,12 @@ fn parse_model_attrs(input: &DeriveInput) -> Result<ModelAttrs> {
                 &mut out.verbose_name
             } else if m.path.is_ident("verbose_name_plural") {
                 &mut out.verbose_name_plural
+            } else if m.path.is_ident("unique_together") {
+                out.unique_together.push(m.value()?.parse()?);
+                return Ok(());
             } else {
                 return Err(m.error(
-                    "unknown struct-level admin attribute; expected name, slug, verbose_name, verbose_name_plural",
+                    "unknown struct-level admin attribute; expected name, slug, verbose_name, verbose_name_plural, unique_together",
                 ));
             };
             *slot = Some(m.value()?.parse()?);
@@ -235,6 +272,10 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
         no_sort: false,
         filterable: false,
         searchable: false,
+        fk: None,
+        fk_table: None,
+        fk_column: None,
+        unique: false,
     };
 
     // SeaORM's own attribute tells us about the primary key; everything else in
@@ -281,9 +322,17 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
                 out.filterable = true;
             } else if p.is_ident("searchable") {
                 out.searchable = true;
+            } else if p.is_ident("fk") {
+                out.fk = Some(m.value()?.parse()?);
+            } else if p.is_ident("fk_table") {
+                out.fk_table = Some(m.value()?.parse()?);
+            } else if p.is_ident("fk_column") {
+                out.fk_column = Some(m.value()?.parse()?);
+            } else if p.is_ident("unique") {
+                out.unique = true;
             } else {
                 return Err(m.error(
-                    "unknown admin attribute; expected max_length, label, text, blank, read_only, no_sort, filterable, searchable",
+                    "unknown admin attribute; expected max_length, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique",
                 ));
             }
             Ok(())
@@ -308,6 +357,26 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
             &f.ty,
             "`text`, `max_length`, `blank` and `searchable` only apply to String fields",
         ));
+    }
+    if out.fk.is_some() {
+        if out.kind != Kind::Integer || out.primary_key || out.read_only {
+            return Err(Error::new_spanned(&f.ty, "fk requires an editable non-primary-key integer field"));
+        }
+        for value in [&out.fk, &out.fk_table, &out.fk_column].into_iter().flatten() {
+            if value.value().is_empty()
+                || !value.value().bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+            {
+                return Err(Error::new_spanned(
+                    value,
+                    "fk identifiers must be non-empty ASCII [a-zA-Z0-9_-]",
+                ));
+            }
+        }
+    } else if out.fk_table.is_some() || out.fk_column.is_some() {
+        return Err(Error::new_spanned(&f.ty, "fk_table and fk_column require fk"));
+    }
+    if out.unique && out.primary_key {
+        return Err(Error::new_spanned(&f.ty, "primary keys are already unique"));
     }
     Ok(out)
 }

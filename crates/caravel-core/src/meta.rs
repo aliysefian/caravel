@@ -31,6 +31,19 @@ pub struct FieldMeta {
     pub sortable: bool,
     pub filterable: bool,
     pub searchable: bool,
+    /// Optional admin relation. The database constraint is created by a migration.
+    pub foreign_key: Option<ForeignKeyMeta>,
+    /// Expected database uniqueness (useful for one-to-one relations).
+    pub unique: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ForeignKeyMeta {
+    /// Slug of the registered target model (not automatically exposed).
+    pub model: &'static str,
+    /// Referenced database table and column, for schema drift checks.
+    pub table: &'static str,
+    pub column: &'static str,
 }
 
 impl FieldMeta {
@@ -50,6 +63,8 @@ pub struct ModelMeta {
     pub verbose_name: &'static str,
     pub verbose_name_plural: &'static str,
     pub fields: &'static [FieldMeta],
+    /// Composite unique indexes expected from explicit migrations.
+    pub unique_together: &'static [&'static [&'static str]],
 }
 
 impl ModelMeta {

@@ -152,6 +152,14 @@ fn model_paths(
                                "401": r("Unauthorized"), "404": r("NotFound") },
             } }),
         );
+        paths.insert(format!("/models/{slug}/choices"), json!({ "get": {
+            "tags": [tag], "operationId": format!("{slug}_choices"), "summary": format!("Find {} by id", meta.verbose_name_plural),
+            "security": security(), "parameters": [{ "name": "ids", "in": "query", "required": true,
+                "description": "One to 100 comma-separated integer ids.", "schema": { "type": "string" } }],
+            "responses": { "200": { "description": "Matching records", "content": { "application/json": { "schema": {
+                "type": "array", "items": { "$ref": format!("#/components/schemas/{name}") }
+            } } } }, "400": r("BadRequest"), "401": r("Unauthorized"), "404": r("NotFound") },
+        } }));
     }
 
     let mut collection = Map::new();
@@ -323,11 +331,15 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
     all_schemas.insert("ModelMeta".into(), json!({
         "type": "object", "properties": {
             "name": { "type": "string" }, "slug": { "type": "string" }, "verbose_name": { "type": "string" }, "verbose_name_plural": { "type": "string" },
+            "unique_together": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
             "fields": { "type": "array", "items": { "type": "object", "properties": {
                 "name": { "type": "string" }, "label": { "type": "string" }, "kind": { "type": "string", "enum": ["integer", "string", "text", "boolean"] },
                 "max_length": { "type": "integer", "nullable": true }, "nullable": { "type": "boolean" }, "primary_key": { "type": "boolean" },
                 "auto": { "type": "boolean" }, "editable": { "type": "boolean" }, "blank": { "type": "boolean" },
-                "sortable": { "type": "boolean" }, "filterable": { "type": "boolean" }, "searchable": { "type": "boolean" } } } } } }));
+                "sortable": { "type": "boolean" }, "filterable": { "type": "boolean" }, "searchable": { "type": "boolean" },
+                "unique": { "type": "boolean" }, "foreign_key": { "type": "object", "nullable": true, "properties": {
+                    "model": { "type": "string" }, "table": { "type": "string" }, "column": { "type": "string" }
+                } } } } } } }));
     all_schemas.insert("AuditPage".into(), json!({
         "type": "object", "properties": {
             "results": { "type": "array", "items": { "type": "object", "properties": {

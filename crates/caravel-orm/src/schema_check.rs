@@ -14,8 +14,8 @@ use crate::AdminModel;
 /// Checked: the table exists; every field has a column and vice versa; the
 /// declared type fits the field kind; `max_length` equals the declared
 /// `VARCHAR(n)` (SQLite does not enforce it, so the declaration is the only
-/// place the intent is recorded); nullability; primary key. It reads
-/// `PRAGMA table_info` (SQLite) or `information_schema` (PostgreSQL) and cannot see `CHECK` constraints or triggers.
+/// place the intent is recorded); nullability; primary key; declared foreign
+/// keys and unique indexes. It cannot see `CHECK` constraints or triggers.
 pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<String>, sea_orm::DbErr> {
     let table = M::Entity::default().table_name().to_owned();
     let cols = introspect(db, &table).await?;
@@ -73,7 +73,142 @@ pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<
             problems.push(format!("{}: database column '{}' has no model field", M::META.name, c.name));
         }
     }
+    let constraints = introspect_constraints(db, &table).await?;
+    for f in M::META.fields {
+        if let Some(expected) = f.foreign_key
+            && !constraints
+                .foreign_keys
+                .iter()
+                .any(|(from, target, to)| from == f.name && target == expected.table && to == expected.column)
+        {
+            problems.push(format!(
+                "{}.{}: expected foreign key to {}.{}",
+                M::META.name,
+                f.name,
+                expected.table,
+                expected.column
+            ));
+        }
+        if f.unique && !has_unique(&constraints.unique_indexes, &[f.name]) {
+            problems.push(format!("{}.{}: expected unique constraint or index", M::META.name, f.name));
+        }
+    }
+    for columns in M::META.unique_together {
+        if !has_unique(&constraints.unique_indexes, columns) {
+            problems.push(format!(
+                "{}: expected unique constraint or index on ({})",
+                M::META.name,
+                columns.join(", ")
+            ));
+        }
+    }
     Ok(problems)
+}
+
+fn has_unique(indexes: &[Vec<String>], fields: &[&str]) -> bool {
+    let mut expected = fields.to_vec();
+    expected.sort_unstable();
+    indexes.iter().any(|index| {
+        let mut actual: Vec<&str> = index.iter().map(String::as_str).collect();
+        actual.sort_unstable();
+        actual == expected
+    })
+}
+
+#[derive(Default)]
+struct Constraints {
+    foreign_keys: Vec<(String, String, String)>,
+    unique_indexes: Vec<Vec<String>>,
+}
+
+fn quoted(identifier: &str) -> String {
+    format!("\"{}\"", identifier.replace('"', "\"\""))
+}
+
+async fn introspect_constraints(db: &DatabaseConnection, table: &str) -> Result<Constraints, sea_orm::DbErr> {
+    let mut out = Constraints::default();
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            let fk_sql = "SELECT src_att.attname AS source_column, target.relname AS target_table, \
+                target_att.attname AS target_column FROM pg_constraint c \
+                JOIN pg_class src ON src.oid = c.conrelid \
+                JOIN pg_namespace n ON n.oid = src.relnamespace \
+                JOIN pg_class target ON target.oid = c.confrelid \
+                JOIN pg_attribute src_att ON src_att.attrelid = src.oid AND src_att.attnum = c.conkey[1] \
+                JOIN pg_attribute target_att ON target_att.attrelid = target.oid AND target_att.attnum = c.confkey[1] \
+                WHERE src.relname = $1 AND n.nspname = current_schema() \
+                AND c.contype = 'f' AND cardinality(c.conkey) = 1";
+            for row in db
+                .query_all_raw(Statement::from_sql_and_values(DbBackend::Postgres, fk_sql, [table.into()]))
+                .await?
+            {
+                out.foreign_keys.push((
+                    row.try_get("", "source_column")?,
+                    row.try_get("", "target_table")?,
+                    row.try_get("", "target_column")?,
+                ));
+            }
+            let unique_sql = "SELECT string_agg(a.attname, ',' ORDER BY key.pos) AS columns \
+                FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid \
+                JOIN pg_namespace n ON n.oid = t.relnamespace \
+                JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS key(attnum, pos) ON true \
+                JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = key.attnum \
+                WHERE t.relname = $1 AND n.nspname = current_schema() \
+                AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL \
+                GROUP BY i.indexrelid";
+            for row in db
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    unique_sql,
+                    [table.into()],
+                ))
+                .await?
+            {
+                let columns: String = row.try_get("", "columns")?;
+                out.unique_indexes.push(columns.split(',').map(str::to_owned).collect());
+            }
+        }
+        _ => {
+            let table = quoted(table);
+            let fk_sql = format!("PRAGMA foreign_key_list({table})");
+            let fk_rows = db.query_all_raw(Statement::from_string(DbBackend::Sqlite, fk_sql)).await?;
+            for row in &fk_rows {
+                let id: i32 = row.try_get("", "id")?;
+                let seq: i32 = row.try_get("", "seq")?;
+                if seq == 0
+                    && !fk_rows.iter().any(|r| {
+                        r.try_get::<i32>("", "id").ok() == Some(id)
+                            && r.try_get::<i32>("", "seq").ok().is_some_and(|s| s > 0)
+                    })
+                {
+                    out.foreign_keys.push((
+                        row.try_get("", "from")?,
+                        row.try_get("", "table")?,
+                        row.try_get("", "to")?,
+                    ));
+                }
+            }
+            let index_sql = format!("PRAGMA index_list({table})");
+            for row in db.query_all_raw(Statement::from_string(DbBackend::Sqlite, index_sql)).await? {
+                if row.try_get::<i32>("", "unique")? == 0 || row.try_get::<i32>("", "partial")? != 0 {
+                    continue;
+                }
+                let name: String = row.try_get("", "name")?;
+                let info_sql = format!("PRAGMA index_info({})", quoted(&name));
+                let cols = db.query_all_raw(Statement::from_string(DbBackend::Sqlite, info_sql)).await?;
+                let mut names = Vec::new();
+                for col in &cols {
+                    if let Some(name) = col.try_get::<Option<String>>("", "name")? {
+                        names.push(name);
+                    }
+                }
+                if names.len() == cols.len() {
+                    out.unique_indexes.push(names);
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 struct Col {

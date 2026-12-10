@@ -46,7 +46,10 @@ export function DeleteDialog({
   const del = useMutation({
     mutationFn: () => api.remove(model.slug, record[pk], current.data!.etag),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['records', model.slug] })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['records', model.slug] }),
+        qc.invalidateQueries({ queryKey: ['choices', model.slug] }),
+      ])
       onClose(true)
     },
   })

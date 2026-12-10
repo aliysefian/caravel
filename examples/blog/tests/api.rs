@@ -41,6 +41,53 @@ async fn model_discovery_and_metadata() {
 }
 
 #[tokio::test]
+async fn related_records_are_bounded_and_foreign_key_writes_are_validated() {
+    let app = common::related::app().await;
+    let s = app.login().await;
+    let meta = app.get("/admin/api/models/books", Some(&s)).await;
+    let fk = meta.body["fields"].as_array().unwrap().iter().find(|f| f["name"] == "author_id").unwrap();
+    assert_eq!(fk["foreign_key"]["model"], "authors");
+    assert_eq!(fk["foreign_key"]["table"], "test_authors");
+
+    let authors = "/admin/api/models/authors/records";
+    let books = "/admin/api/models/books/records";
+    let a = app.post(authors, json!({"name": "Ada"}), Some(&s)).await;
+    assert_eq!(a.status, StatusCode::CREATED);
+    let id = a.body["id"].as_i64().unwrap();
+    let b = app.post(books, json!({"title": "Rust", "author_id": id}), Some(&s)).await;
+    assert_eq!(b.status, StatusCode::CREATED, "{:?}", b.body);
+    let bid = b.body["id"].as_i64().unwrap();
+    let lookup = app.get(&format!("/admin/api/models/authors/choices?ids={id},99999"), Some(&s)).await;
+    assert_eq!(lookup.status, StatusCode::OK);
+    assert_eq!(lookup.body.as_array().unwrap().len(), 1);
+    assert_eq!(lookup.body[0]["name"], "Ada");
+    let changed =
+        app.write_fresh(Method::PATCH, &format!("{books}/{bid}"), Some(json!({"title": "New"})), &s).await;
+    assert_eq!(changed.status, StatusCode::OK);
+
+    for bad in [
+        json!({"title": "Bad", "author_id": 99999}),
+        json!({"title": "Bad", "author_id": "1 OR 1=1"}),
+        json!({"title": "Bad", "author_id": id, "author": {"name": "forged"}}),
+    ] {
+        assert_eq!(app.post(books, bad, Some(&s)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    for query in ["ids=", "ids=1,evil", "ids=1&ids=2", "ids=1%2C2&sort=id", "ids=1%2C2%2C3%27"] {
+        let r = app.get(&format!("/admin/api/models/authors/choices?{query}"), Some(&s)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    let oversized = (0..101).map(|_| "1").collect::<Vec<_>>().join(",");
+    assert_eq!(
+        app.get(&format!("/admin/api/models/authors/choices?ids={oversized}"), Some(&s)).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        app.get("/admin/api/models/authors/records?q=%27%20OR%201%3D1%20--", Some(&s)).await.body["total"],
+        0
+    );
+}
+
+#[tokio::test]
 async fn full_crud_lifecycle() {
     let app = TestApp::new().await;
     let s = app.login().await;

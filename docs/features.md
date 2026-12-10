@@ -10,7 +10,8 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | `#[derive(AdminModel)]` on a SeaORM entity | Done | ADR-0003; `orm/tests/crud.rs`, `orm/tests/ui/` |
 | Field types `i32`, `i64`, `String`, `bool`, `Option<_>` | Done | compile error for anything else |
 | Dates, decimals, enums, UUIDs, JSON | Planned | roadmap M3 |
-| Relations / foreign keys in the admin | Planned | roadmap M3 |
+| Integer foreign keys in the admin | Implemented | model metadata, permission-checked selector and labels; explicit migrations |
+| Nested relation writes | Planned | junction records can be edited directly; related-object serializers remain application-owned |
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
 | Uniqueness and custom validators | Planned | roadmap M3 |
 | Explicit migrations (`migrate`, `--status`) | Done | ADR-0005; `blog/tests/migrations.rs` |

@@ -48,8 +48,16 @@ pub struct PageRequest {
 /// contract does not model; see `docs/rest-framework.md`).
 pub trait Pagination: Send + Sync {
     fn parse(&self, params: &mut Params) -> Result<PageRequest, RestError>;
-    /// Wrap a page of already-rendered items into the response body.
-    fn envelope(&self, req: &PageRequest, total: u64, results: Vec<Json>) -> Json;
+    /// Wrap a page of already-rendered items. `path` is the request path and `query` contains
+    /// validated query pairs, including the original pagination parameters.
+    fn envelope(
+        &self,
+        req: &PageRequest,
+        total: u64,
+        results: Vec<Json>,
+        path: &str,
+        query: &[(String, String)],
+    ) -> Json;
     /// OpenAPI query parameters this strategy adds.
     fn openapi_parameters(&self) -> Vec<Json>;
     /// JSON Schema of the envelope, given a `$ref` to the item schema.
@@ -99,15 +107,37 @@ impl Pagination for PageNumberPagination {
         Ok(PageRequest { page, page_size, offset })
     }
 
-    fn envelope(&self, req: &PageRequest, total: u64, results: Vec<Json>) -> Json {
+    fn envelope(
+        &self,
+        req: &PageRequest,
+        total: u64,
+        results: Vec<Json>,
+        path: &str,
+        query: &[(String, String)],
+    ) -> Json {
         let total_pages = total.div_ceil(req.page_size);
+        let next_page = (req.page < total_pages).then_some(req.page + 1);
+        let previous_page = (req.page > 1 && total_pages > 0).then_some(Ord::min(req.page - 1, total_pages));
+        let link = |page: u64| {
+            let mut serializer = form_urlencoded::Serializer::new(String::new());
+            serializer.extend_pairs(
+                query
+                    .iter()
+                    .filter(|(key, _)| key != "page")
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            );
+            serializer.append_pair("page", &page.to_string());
+            format!("{path}?{}", serializer.finish())
+        };
         json!({
             "count": total,
             "page": req.page,
             "page_size": req.page_size,
             "total_pages": total_pages,
-            "next": (req.page < total_pages).then_some(req.page + 1),
-            "previous": (req.page > 1).then_some(Ord::min(req.page - 1, Ord::max(total_pages, 1))),
+            "next": next_page.map(link),
+            "previous": previous_page.map(link),
+            "next_page": next_page,
+            "previous_page": previous_page,
             "results": results,
         })
     }
@@ -130,14 +160,16 @@ impl Pagination for PageNumberPagination {
     fn envelope_schema(&self, item: Json) -> Json {
         json!({
             "type": "object",
-            "required": ["count", "page", "page_size", "total_pages", "next", "previous", "results"],
+            "required": ["count", "page", "page_size", "total_pages", "next", "previous", "next_page", "previous_page", "results"],
             "properties": {
                 "count": {"type": "integer", "format": "int64", "minimum": 0, "description": "Total items matching the query, after authorization scoping."},
                 "page": {"type": "integer", "format": "int64", "minimum": 1},
                 "page_size": {"type": "integer", "format": "int64", "minimum": 1, "maximum": self.max_page_size},
                 "total_pages": {"type": "integer", "format": "int64", "minimum": 0},
-                "next": {"type": ["integer", "null"], "format": "int64", "description": "Next page number, or null."},
-                "previous": {"type": ["integer", "null"], "format": "int64", "description": "Previous page number, or null."},
+                "next": {"type": ["string", "null"], "description": "Root-relative URL of the next page, or null."},
+                "previous": {"type": ["string", "null"], "description": "Root-relative URL of the previous page, or null."},
+                "next_page": {"type": ["integer", "null"], "format": "int64"},
+                "previous_page": {"type": ["integer", "null"], "format": "int64"},
                 "results": {"type": "array", "items": item},
             }
         })
@@ -583,15 +615,34 @@ mod tests {
     fn envelope_links() {
         let p = PageNumberPagination::default();
         let req = PageRequest { page: 2, page_size: 10, offset: 10 };
-        let e = p.envelope(&req, 25, vec![]);
+        let query = [("page".into(), "2".into()), ("page_size".into(), "10".into())];
+        let e = p.envelope(&req, 25, vec![], "/api/v1/notes", &query);
         assert_eq!(
-            (e["count"].as_u64(), e["total_pages"].as_u64(), e["next"].as_u64(), e["previous"].as_u64()),
+            (
+                e["count"].as_u64(),
+                e["total_pages"].as_u64(),
+                e["next_page"].as_u64(),
+                e["previous_page"].as_u64()
+            ),
             (Some(25), Some(3), Some(3), Some(1))
         );
-        let e = p.envelope(&PageRequest { page: 3, page_size: 10, offset: 20 }, 25, vec![]);
+        assert_eq!(e["next"], "/api/v1/notes?page_size=10&page=3");
+        let e = p.envelope(
+            &PageRequest { page: 3, page_size: 10, offset: 20 },
+            25,
+            vec![],
+            "/api/v1/notes",
+            &query,
+        );
         assert_eq!(e["next"], Json::Null);
         // Past the end: previous never points beyond the last page.
-        let e = p.envelope(&PageRequest { page: 9, page_size: 10, offset: 80 }, 25, vec![]);
-        assert_eq!(e["previous"], 3);
+        let e = p.envelope(
+            &PageRequest { page: 9, page_size: 10, offset: 80 },
+            25,
+            vec![],
+            "/api/v1/notes",
+            &query,
+        );
+        assert_eq!(e["previous"], "/api/v1/notes?page_size=10&page=3");
     }
 }

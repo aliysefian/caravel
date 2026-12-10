@@ -172,8 +172,10 @@ may only require the `view` grant and must not change state). By the time the cl
 | `search` | case-insensitive substring over the allowlisted text fields, ≤ 100 chars |
 | anything else | 400; a parameter given twice → 400 |
 
-Response: `{"count", "page", "page_size", "total_pages", "next", "previous", "results": [...]}` (`next`/`previous` are page numbers
-or `null`; `count` excludes rows the caller may not see). Widen an allowlist **explicitly**:
+Response: `{"count", "page", "page_size", "total_pages", "next", "previous", "next_page", "previous_page", "results": [...]}`.
+`next`/`previous` are root-relative URLs (or `null`) that preserve filters, search, ordering and the requested page size;
+`next_page`/`previous_page` are the corresponding page numbers. Past the last page, `previous` links to the last available
+page. `count` excludes rows the caller may not see. Widen an allowlist **explicitly**:
 
 ```rust
 fn query_spec(&self) -> QuerySpec {

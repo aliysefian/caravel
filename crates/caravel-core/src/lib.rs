@@ -18,7 +18,7 @@ mod validate;
 pub use adapter::{ModelAdapter, Page, Record};
 pub use error::{AdapterError, ValidationErrors};
 pub use etag::etag;
-pub use meta::{FieldKind, FieldMeta, ModelMeta};
+pub use meta::{FieldKind, FieldMeta, ForeignKeyMeta, ModelMeta};
 pub use query::{DEFAULT_PER_PAGE, Filter, ListQuery, MAX_PER_PAGE, SortDirection};
 pub use validate::{PayloadMode, validate_payload};
 

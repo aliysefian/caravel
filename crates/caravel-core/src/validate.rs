@@ -99,6 +99,8 @@ mod tests {
             sortable: true,
             filterable: false,
             searchable: false,
+            foreign_key: None,
+            unique: false,
         },
         FieldMeta {
             name: "title",
@@ -113,6 +115,8 @@ mod tests {
             sortable: true,
             filterable: false,
             searchable: true,
+            foreign_key: None,
+            unique: false,
         },
         FieldMeta {
             name: "note",
@@ -127,6 +131,8 @@ mod tests {
             sortable: false,
             filterable: false,
             searchable: false,
+            foreign_key: None,
+            unique: false,
         },
         FieldMeta {
             name: "live",
@@ -141,10 +147,18 @@ mod tests {
             sortable: true,
             filterable: true,
             searchable: false,
+            foreign_key: None,
+            unique: false,
         },
     ];
-    const META: ModelMeta =
-        ModelMeta { name: "T", slug: "ts", verbose_name: "T", verbose_name_plural: "Ts", fields: FIELDS };
+    const META: ModelMeta = ModelMeta {
+        name: "T",
+        slug: "ts",
+        verbose_name: "T",
+        verbose_name_plural: "Ts",
+        fields: FIELDS,
+        unique_together: &[],
+    };
 
     fn obj(v: serde_json::Value) -> JsonMap {
         v.as_object().unwrap().clone()

@@ -60,6 +60,8 @@ export function Shell({ username }: { username: string }) {
       // Drop cached data first, then flip the (still observed) session query,
       // so App re-renders to the login screen. qc.clear() would detach it.
       qc.removeQueries({ queryKey: ['records'] })
+      qc.removeQueries({ queryKey: ['record'] })
+      qc.removeQueries({ queryKey: ['choices'] })
       qc.removeQueries({ queryKey: ['models'] })
       qc.setQueryData(['session'], null)
     },

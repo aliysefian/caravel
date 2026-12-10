@@ -739,6 +739,7 @@ dependencies = [
  "caravel-core",
  "caravel-http",
  "caravel-orm",
+ "form_urlencoded",
  "http-body-util",
  "oas3",
  "sea-orm",

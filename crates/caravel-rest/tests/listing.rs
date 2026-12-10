@@ -35,19 +35,30 @@ async fn pagination_boundaries() {
         (Some(8), Some(1), Some(3), Some(3))
     );
     assert!(r.body["previous"].is_null());
-    assert_eq!(r.body["next"], 2);
+    assert_eq!(r.body["next"], format!("{NOTES}?page_size=3&page=2"));
+    assert_eq!(r.body["next_page"], 2);
     assert_eq!(r.body["results"].as_array().unwrap().len(), 3);
 
     let last = app.get(&format!("{NOTES}?page_size=3&page=3"), Some("alice")).await;
     assert_eq!(last.body["results"].as_array().unwrap().len(), 2);
     assert!(last.body["next"].is_null());
-    assert_eq!(last.body["previous"], 2);
+    assert_eq!(last.body["previous"], format!("{NOTES}?page_size=3&page=2"));
+    assert_eq!(last.body["previous_page"], 2);
 
     // Beyond the end: an empty page, not an error; `previous` never points past the last page.
     let past = app.get(&format!("{NOTES}?page_size=3&page=50"), Some("alice")).await;
     assert_eq!(past.status, StatusCode::OK);
     assert_eq!(past.body["results"], serde_json::json!([]));
-    assert_eq!(past.body["previous"], 3);
+    assert_eq!(past.body["previous"], format!("{NOTES}?page_size=3&page=3"));
+    assert_eq!(past.body["previous_page"], 3);
+
+    let empty = app.get(&format!("{NOTES}?search=not-found"), Some("alice")).await;
+    assert_eq!(empty.body["count"], 0);
+    assert!(empty.body["next"].is_null());
+    assert!(empty.body["previous"].is_null());
+    let empty_late = app.get(&format!("{NOTES}?search=not-found&page=50"), Some("alice")).await;
+    assert_eq!(empty_late.body["count"], 0);
+    assert!(empty_late.body["previous"].is_null());
 
     // Exactly the maximum is fine, one more is refused.
     assert_eq!(app.get(&format!("{NOTES}?page_size=100"), Some("alice")).await.status, StatusCode::OK);
@@ -67,6 +78,24 @@ async fn pagination_boundaries() {
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
         assert_eq!(r.body["code"], "invalid-request");
     }
+}
+
+#[tokio::test]
+async fn pagination_links_preserve_query_and_can_be_followed() {
+    let app = seeded().await;
+    let first = app.get(&format!("{NOTES}?search=note%20&ordering=-rank&page_size=2"), Some("alice")).await;
+    assert_eq!(first.body["count"], 7);
+    assert_eq!(first.body["next"], format!("{NOTES}?search=note+&ordering=-rank&page_size=2&page=2"));
+    let second = app.get(first.body["next"].as_str().unwrap(), Some("alice")).await;
+    assert_eq!(second.body["count"], 7);
+    assert_eq!(second.body["page"], 2);
+    assert_eq!(second.body["previous"], format!("{NOTES}?search=note+&ordering=-rank&page_size=2&page=1"));
+    let back = app.get(second.body["previous"].as_str().unwrap(), Some("alice")).await;
+    assert_eq!(titles(&back), titles(&first));
+
+    let literal = app.get(&format!("{NOTES}?search=%25&page_size=1"), Some("alice")).await;
+    assert_eq!(literal.body["count"], 1);
+    assert!(literal.body["next"].is_null());
 }
 
 #[tokio::test]

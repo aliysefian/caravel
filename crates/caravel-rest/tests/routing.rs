@@ -168,11 +168,11 @@ async fn prefix_version_and_nesting() {
 
 #[tokio::test]
 async fn trailing_slash_modes() {
-    let t = common::database().await;
     for (mode, canonical, other) in [
         (TrailingSlash::Never, "/api/v1/notes", "/api/v1/notes/"),
         (TrailingSlash::Always, "/api/v1/notes/", "/api/v1/notes"),
     ] {
+        let t = common::database().await;
         let config = RestConfig { trailing_slash: mode, docs: DocsConfig::disabled(), ..Default::default() };
         let api =
             build(RestRouter::new().viewset(ViewSet::new(NoteResource, t.db.clone())), &config).unwrap();
@@ -180,10 +180,14 @@ async fn trailing_slash_modes() {
         assert!(doc["paths"][canonical].is_object(), "documented as {canonical}: {doc}");
         let paths: Vec<_> = doc["paths"].as_object().unwrap().keys().collect();
         assert!(paths.iter().all(|p| p.ends_with('/') == (mode == TrailingSlash::Always)), "{paths:?}");
-        let app = App::from_api(api, common::database().await, AuditLog::default());
+        let app = App::from_api(api, t, AuditLog::default());
+        app.seed("root", "one", false, 1).await;
+        app.seed("root", "two", false, 2).await;
         assert_eq!(app.get(canonical, Some("root")).await.status, StatusCode::OK, "{canonical}");
+        let list = app.get(&format!("{canonical}?page_size=1"), Some("root")).await;
+        assert_eq!(list.body["next"], format!("{canonical}?page_size=1&page=2"));
         assert_eq!(app.get(other, Some("root")).await.status, StatusCode::NOT_FOUND, "{other}");
-        let item = if mode == TrailingSlash::Always { "/api/v1/notes/1/" } else { "/api/v1/notes/1" };
+        let item = if mode == TrailingSlash::Always { "/api/v1/notes/999/" } else { "/api/v1/notes/999" };
         assert_eq!(
             app.get(item, Some("root")).await.status,
             StatusCode::NOT_FOUND,
@@ -230,7 +234,10 @@ async fn generic_views_expose_only_their_operations() {
     .await;
     // (ids are 1-based on a fresh table)
     app.seed("alice", "t", false, 1).await;
+    app.seed("alice", "u", false, 2).await;
     assert_eq!(app.get("/api/v1/notes", Some("alice")).await.status, StatusCode::OK);
+    let first = app.get("/api/v1/notes?page_size=1", Some("alice")).await;
+    assert_eq!(first.body["next"], "/api/v1/notes?page_size=1&page=2");
     assert_eq!(app.get("/api/v1/notes/1", Some("alice")).await.status, StatusCode::OK);
     for (m, uri) in [
         (Method::POST, "/api/v1/notes"),

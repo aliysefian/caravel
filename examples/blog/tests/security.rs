@@ -5,6 +5,7 @@ mod common;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode, header};
+use caravel_admin::permissions::{self, Action};
 use caravel_admin::{AdminConfig, auth};
 use common::{PASSWORD, TestApp};
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter};
@@ -40,6 +41,62 @@ async fn unauthenticated_requests_are_rejected_everywhere() {
         let r = app.send(Method::GET, POSTS, None, None, &[("cookie", cookie)]).await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{cookie}");
     }
+}
+
+#[tokio::test]
+async fn relation_lookup_and_metadata_respect_target_view_grants() {
+    let app = common::related::app().await;
+    let admin = app.login().await;
+    let id =
+        app.post("/admin/api/models/authors/records", json!({"name": "Ada"}), Some(&admin)).await.body["id"]
+            .as_i64()
+            .unwrap();
+    let url = format!("/admin/api/models/authors/choices?ids={id}");
+    assert_eq!(app.get(&url, None).await.status, StatusCode::UNAUTHORIZED);
+    let user = app.restricted_session("reader").await;
+    permissions::grant(&app.db, "reader", "books", &[Action::View]).await.unwrap();
+    assert_eq!(app.get(&url, Some(&user)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.get("/admin/api/models/authors/choices?ids=bad", Some(&user)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let meta = app.get("/admin/api/models/books", Some(&user)).await;
+    assert_eq!(meta.status, StatusCode::OK);
+    let fk = meta.body["fields"].as_array().unwrap().iter().find(|f| f["name"] == "author_id").unwrap();
+    assert_eq!(fk["foreign_key"], serde_json::Value::Null);
+    let list = app.get("/admin/api/models", Some(&user)).await;
+    assert_eq!(list.body["models"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        list.body["models"][0]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "author_id")
+            .unwrap()["foreign_key"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        app.post("/admin/api/models/books/records", json!({"title": "No", "author_id": id}), Some(&user))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+
+    permissions::grant(&app.db, "reader", "authors", &[Action::View]).await.unwrap();
+    assert_eq!(app.get(&url, Some(&user)).await.body[0]["name"], "Ada");
+    assert_eq!(
+        app.get("/admin/api/models/books", Some(&user)).await.body["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "author_id")
+            .unwrap()["foreign_key"]["model"],
+        "authors"
+    );
+    assert_eq!(
+        app.get("/admin/api/models/nope/choices?ids=1", Some(&user)).await.status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]

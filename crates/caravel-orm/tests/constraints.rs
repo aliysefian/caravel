@@ -3,7 +3,7 @@
 use caravel_core::etag;
 use caravel_orm::{
     AdapterError, AdminModel, ModelAdapter, SeaAdapter,
-    sea_orm::{ConnectionTrait, entity::prelude::*},
+    sea_orm::{ConnectionTrait, QueryFilter, entity::prelude::*},
     serde_json::{Value, json},
     testing::TestDatabase,
 };
@@ -21,7 +21,15 @@ mod author {
         pub name: String,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-    pub enum Relation {}
+    pub enum Relation {
+        #[sea_orm(has_many = "super::book::Entity")]
+        Books,
+    }
+    impl Related<super::book::Entity> for Entity {
+        fn to() -> RelationDef {
+            Relation::Books.def()
+        }
+    }
     impl ActiveModelBehavior for ActiveModel {}
 }
 
@@ -36,10 +44,23 @@ mod book {
         pub id: i32,
         #[admin(max_length = 80)]
         pub title: String,
+        #[admin(fk = "authors")]
         pub author_id: i32,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-    pub enum Relation {}
+    pub enum Relation {
+        #[sea_orm(
+            belongs_to = "super::author::Entity",
+            from = "Column::AuthorId",
+            to = "super::author::Column::Id"
+        )]
+        Author,
+    }
+    impl Related<super::author::Entity> for Entity {
+        fn to() -> RelationDef {
+            Relation::Author.def()
+        }
+    }
     impl ActiveModelBehavior for ActiveModel {}
 }
 
@@ -92,6 +113,86 @@ async fn foreign_key_violations_in_both_directions() {
     for on_delete in ["", "ON DELETE RESTRICT"] {
         foreign_keys(on_delete).await;
     }
+}
+
+#[tokio::test]
+async fn schema_check_verifies_declared_foreign_keys() {
+    let (t, _authors, _books) = setup("ON DELETE RESTRICT").await;
+    assert!(caravel_orm::check_schema::<book::Model>(&t.db).await.unwrap().is_empty());
+    t.db.execute_unprepared("DROP TABLE books").await.unwrap();
+    t.db.execute_unprepared(
+        "CREATE TABLE books (id INTEGER PRIMARY KEY, title VARCHAR(80) NOT NULL, author_id INTEGER NOT NULL)",
+    )
+    .await
+    .unwrap();
+    let problems = caravel_orm::check_schema::<book::Model>(&t.db).await.unwrap();
+    assert!(problems.iter().any(|p| p.contains("expected foreign key to authors.id")), "{problems:?}");
+    t.db.execute_unprepared("DROP TABLE books").await.unwrap();
+    t.db.execute_unprepared("CREATE TABLE books (id INTEGER PRIMARY KEY, title VARCHAR(80) NOT NULL, author_id INTEGER NOT NULL REFERENCES books(id))").await.unwrap();
+    let problems = caravel_orm::check_schema::<book::Model>(&t.db).await.unwrap();
+    assert!(problems.iter().any(|p| p.contains("expected foreign key to authors.id")), "{problems:?}");
+}
+
+#[tokio::test]
+async fn declared_relations_load_both_directions_and_keep_fk_writable() {
+    let (t, authors, books) = setup("ON DELETE RESTRICT").await;
+    let ada = authors.create(obj(json!({"name": "Ada"}))).await.unwrap();
+    let grace = authors.create(obj(json!({"name": "Grace"}))).await.unwrap();
+    let ada_id = ada["id"].as_i64().unwrap();
+    let grace_id = grace["id"].as_i64().unwrap();
+    let first = books.create(obj(json!({"title": "First", "author_id": ada_id}))).await.unwrap();
+    books.create(obj(json!({"title": "Second", "author_id": ada_id}))).await.unwrap();
+    let book_id = first["id"].as_i64().unwrap();
+
+    let book = book::Entity::find().filter(book::Column::Id.eq(book_id)).one(&t.db).await.unwrap().unwrap();
+    let parent = book.find_related(author::Entity).one(&t.db).await.unwrap().unwrap();
+    assert_eq!(parent.name, "Ada");
+
+    let children = author::Entity::find()
+        .filter(author::Column::Id.eq(ada_id))
+        .one(&t.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .find_related(book::Entity)
+        .all(&t.db)
+        .await
+        .unwrap();
+    assert_eq!(children.len(), 2);
+
+    let joined = book::Entity::find()
+        .filter(book::Column::Id.eq(book_id))
+        .find_also_related(author::Entity)
+        .one(&t.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(joined.1.unwrap().name, "Ada");
+
+    let moved =
+        books.update(book_id, obj(json!({"author_id": grace_id})), true, Some(&etag(&first))).await.unwrap();
+    assert_eq!(moved["author_id"], grace_id);
+    assert_eq!(
+        book::Entity::find()
+            .filter(book::Column::Id.eq(book_id))
+            .one(&t.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .find_related(author::Entity)
+            .one(&t.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .name,
+        "Grace"
+    );
+
+    // Unknown relations and forged field names are still rejected by the normal allowlist.
+    assert!(matches!(
+        books.create(obj(json!({"title": "Bad", "author_id": ada_id, "author": {"id": ada_id}}))).await,
+        Err(AdapterError::Validation(_))
+    ));
 }
 
 /// `RESTRICT` makes SQLite report extended code 1811 instead of 787; both must be 422s.

@@ -203,6 +203,18 @@ where
         Ok(self.find(id).await?.to_record())
     }
 
+    async fn lookup(&self, ids: &[i64]) -> Result<Vec<Record>, AdapterError> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let rows = M::Entity::find()
+            .filter(M::pk_column().is_in(ids.iter().copied()))
+            .all(&self.db)
+            .await
+            .map_err(internal)?;
+        Ok(rows.iter().map(M::to_record).collect())
+    }
+
     async fn create(&self, payload: JsonMap) -> Result<Record, AdapterError> {
         let clean = validate_payload(&M::META, &payload, PayloadMode::Full)?;
         let mut active = <ActiveOf<M> as ActiveModelTrait>::default();

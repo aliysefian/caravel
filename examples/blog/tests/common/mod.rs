@@ -203,3 +203,82 @@ impl TestApp {
         }
     }
 }
+
+pub mod related {
+    use caravel_orm::AdminModel;
+    use sea_orm::entity::prelude::*;
+
+    pub mod author {
+        use super::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel, AdminModel)]
+        #[sea_orm(table_name = "test_authors")]
+        #[admin(name = "Author", slug = "authors")]
+        pub struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            #[admin(max_length = 50, searchable)]
+            pub name: String,
+        }
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub enum Relation {
+            #[sea_orm(has_many = "super::book::Entity")]
+            Books,
+        }
+        impl Related<super::book::Entity> for Entity {
+            fn to() -> RelationDef {
+                Relation::Books.def()
+            }
+        }
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    pub mod book {
+        use super::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel, AdminModel)]
+        #[sea_orm(table_name = "test_books")]
+        #[admin(name = "Book", slug = "books")]
+        pub struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i32,
+            #[admin(max_length = 70)]
+            pub title: String,
+            #[admin(fk = "authors", fk_table = "test_authors")]
+            pub author_id: i32,
+        }
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub enum Relation {
+            #[sea_orm(
+                belongs_to = "super::author::Entity",
+                from = "Column::AuthorId",
+                to = "super::author::Column::Id"
+            )]
+            Author,
+        }
+        impl Related<super::author::Entity> for Entity {
+            fn to() -> RelationDef {
+                Relation::Author.def()
+            }
+        }
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    pub async fn app() -> super::TestApp {
+        use caravel_orm::{SeaAdapter, sea_orm::ConnectionTrait};
+        let mut app = super::TestApp::new().await;
+        let pk = if app.t.is_postgres() { "SERIAL PRIMARY KEY" } else { "INTEGER PRIMARY KEY AUTOINCREMENT" };
+        app.db
+            .execute_unprepared(&format!("CREATE TABLE test_authors (id {pk}, name VARCHAR(50) NOT NULL)"))
+            .await
+            .unwrap();
+        app.db.execute_unprepared(&format!("CREATE TABLE test_books (id {pk}, title VARCHAR(70) NOT NULL, author_id INTEGER NOT NULL REFERENCES test_authors(id) ON DELETE RESTRICT)")).await.unwrap();
+        app.router = caravel_admin::AdminSite::new(app.db.clone(), caravel_admin::AdminConfig::default())
+            .register(SeaAdapter::<author::Model>::new(app.db.clone()))
+            .unwrap()
+            .register(SeaAdapter::<book::Model>::new(app.db.clone()))
+            .unwrap()
+            .router();
+        app
+    }
+}

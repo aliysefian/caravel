@@ -37,6 +37,16 @@ Register it explicitly and write its migration by hand (nothing is generated):
 | `filterable` | any | allow `filter.<field>=value` equality filtering |
 | `no_sort` | any | exclude from sorting (`text` fields are never sortable) |
 | `label = "…"` | any | display label (default: capitalised field name) |
+| `fk = "slug"` | integer | registered target model's admin slug; enables related-record selection when viewable |
+| `fk_table = "table"` | fk | database table name if different from the target slug (for schema checking) |
+| `fk_column = "column"` | fk | target primary-key column if it is not `id` |
+| `unique` | any non-PK | expect a database unique constraint or index (one-to-one fields) |
+
+At the model level, `unique_together = "field_a,field_b"` may be repeated for
+composite unique indexes. Migrations remain explicit: metadata never creates
+foreign keys or indexes. `check_schema` checks these declarations on SQLite and
+PostgreSQL, including their target table/column. It does not check `ON DELETE`,
+`ON UPDATE`, or partial/expression indexes.
 
 Types: `i32`, `i64`, `String`, `bool`, and `Option<_>` of those (nullable). Exactly one `#[sea_orm(primary_key)]`
 field that is an auto-incrementing integer (never client-writable). Required = editable and not `Option`.
@@ -50,3 +60,134 @@ assert!(problems.is_empty(), "{problems:#?}");
 ```
 
 It reports missing/extra columns, type mismatches, `VARCHAR(n)` ≠ `max_length`, nullability and primary-key disagreements.
+
+## Relations between models
+
+Declare relations with SeaORM's `DeriveRelation` and `Related`, alongside
+`AdminModel`. The foreign-key column is a normal integer field in the child
+model, so Caravel validates and writes it through the usual CRUD adapter.
+The relationship itself is not a JSON field and cannot be assigned by sending
+a nested object.
+
+For example, with two model modules `author` and `book`:
+
+```rust
+// author.rs
+use caravel_orm::AdminModel;
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, AdminModel)]
+#[sea_orm(table_name = "authors")]
+#[admin(name = "Author", slug = "authors")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    #[admin(max_length = 50)]
+    pub name: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(has_many = "super::book::Entity")]
+    Books,
+}
+impl Related<super::book::Entity> for Entity {
+    fn to() -> RelationDef { Relation::Books.def() }
+}
+impl ActiveModelBehavior for ActiveModel {}
+```
+
+```rust
+// book.rs
+use caravel_orm::AdminModel;
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, AdminModel)]
+#[sea_orm(table_name = "books")]
+#[admin(name = "Book", slug = "books")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    #[admin(max_length = 80)]
+    pub title: String,
+    #[admin(fk = "authors", filterable)]
+    pub author_id: i32,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::author::Entity",
+        from = "Column::AuthorId",
+        to = "super::author::Column::Id"
+    )]
+    Author,
+}
+impl Related<super::author::Entity> for Entity {
+    fn to() -> RelationDef { Relation::Author.def() }
+}
+impl ActiveModelBehavior for ActiveModel {}
+```
+
+Create both tables in an explicit migration. The `books.author_id` column must
+have a database foreign-key constraint referencing `authors.id` (and an explicit
+`ON DELETE` rule appropriate for the application); the Rust relation declaration
+does not create that constraint. Register each model independently with
+`AdminSite::register` to expose it in the admin. The child record's JSON contains
+`author_id`, not `author`.
+
+SeaORM queries can then traverse either direction:
+
+```rust
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+let book = book::Entity::find().filter(book::Column::Id.eq(1_i64))
+    .one(&db).await?.unwrap();
+let author = book.find_related(author::Entity).one(&db).await?;
+let books = author::Entity::find().filter(author::Column::Id.eq(1_i64))
+    .one(&db).await?.unwrap()
+    .find_related(book::Entity).all(&db).await?;
+```
+
+### One-to-one
+
+Give the child a `belongs_to` relation and a unique foreign key. Give the
+parent a `has_one` relation. The constraint is essential: a `has_one` Rust
+declaration alone does not prevent duplicate children.
+
+```rust
+// In profile::Model (the child):
+#[admin(fk = "people", unique)]
+pub person_id: i32,
+// In profile::Relation: belongs_to person, from PersonId to person::Column::Id.
+// In person::Relation: has_one profile.
+// Migration: person_id INTEGER NOT NULL UNIQUE REFERENCES people(id).
+```
+
+### Many-to-many
+
+Use a junction model with two `belongs_to` foreign keys and an explicit unique
+index on the pair. A junction model exposed through the admin needs its own
+auto-increment integer primary key; each link is then a normal audited record.
+
+```rust
+#[sea_orm(table_name = "article_labels")]
+#[admin(name = "ArticleLabel", slug = "article_labels", unique_together = "article_id,label_id")]
+pub struct Model {
+    #[sea_orm(primary_key)] pub id: i32,
+    #[admin(fk = "articles")] pub article_id: i32,
+    #[admin(fk = "labels")] pub label_id: i32,
+}
+// Migration: two REFERENCES constraints plus UNIQUE (article_id, label_id).
+```
+
+Define the junction's `Related` impls for each target, then implement
+`Related<OtherEntity>` on each endpoint with `to()` through the junction and
+`via()` through the reversed link. A fully tested example is in
+`crates/caravel-orm/tests/relations.rs`.
+
+The admin selects and displays foreign keys for registered targets the user may
+view, with a paginated search when the target has a searchable field. It still
+sends scalar IDs: JSON responses contain the foreign-key field, not a nested
+record. REST resources define their own DTOs, mappings, and policies; opt in to
+related-object serialization in application code.

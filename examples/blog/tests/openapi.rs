@@ -70,6 +70,7 @@ async fn the_document_is_valid_openapi_with_resolvable_references_and_unique_ope
     let ids: Vec<_> = ops.iter().map(|(_, _, o)| o["operationId"].as_str().unwrap().to_owned()).collect();
     assert_eq!(ids.len(), ids.iter().collect::<BTreeSet<_>>().len(), "duplicate operationId in {ids:?}");
     assert!(ids.contains(&"posts_create".to_owned()) && ids.contains(&"audit_list".to_owned()));
+    assert_eq!(doc["paths"]["/models/posts/choices"]["get"]["parameters"][0]["name"], "ids");
 }
 
 #[tokio::test]
@@ -160,6 +161,7 @@ async fn each_user_sees_only_what_they_may_do() {
     let doc = spec(&app, &reader).await;
     let ops: BTreeSet<String> = operations(&doc).into_iter().map(|(p, m, _)| format!("{m} {p}")).collect();
     assert!(ops.contains("GET /models/posts/records") && ops.contains("GET /models/posts/records/{id}"));
+    assert!(ops.contains("GET /models/posts/choices"));
     for hidden in [
         "POST /models/posts/records",
         "PUT /models/posts/records/{id}",
@@ -184,6 +186,7 @@ async fn each_user_sees_only_what_they_may_do() {
     let ops: BTreeSet<String> =
         operations(&spec(&app, &adder).await).into_iter().map(|(p, m, _)| format!("{m} {p}")).collect();
     assert!(ops.contains("POST /models/posts/records") && !ops.contains("GET /models/posts/records"));
+    assert!(!ops.contains("GET /models/posts/choices"));
 }
 
 #[tokio::test]

@@ -1,0 +1,5 @@
+error: unique_together needs two or more distinct model fields
+ --> tests/ui/fail_unique_together_unknown.rs:6:55
+  |
+6 | #[admin(name = "Bad", slug = "bad", unique_together = "left_id,right_id")]
+  |                                                       ^^^^^^^^^^^^^^^^^^

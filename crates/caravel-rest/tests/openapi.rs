@@ -172,6 +172,9 @@ async fn document_describes_the_contract() {
         "#/components/schemas/NoteOut"
     );
     assert_eq!(schemas["NoteOutPage"]["properties"]["page_size"]["maximum"], 100);
+    assert_eq!(schemas["NoteOutPage"]["properties"]["next"]["type"], json!(["string", "null"]));
+    assert_eq!(schemas["NoteOutPage"]["properties"]["previous"]["type"], json!(["string", "null"]));
+    assert_eq!(schemas["NoteOutPage"]["properties"]["next_page"]["type"], json!(["integer", "null"]));
 
     // Writes: If-Match is a required header, bodies reference the right DTO, statuses are accurate.
     let put = &doc["paths"]["/api/v1/notes/{id}"]["put"];

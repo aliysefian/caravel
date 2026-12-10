@@ -19,7 +19,8 @@
   the admin crate, but accounts are still admin accounts. If non-admin users arrive, auth should probably move to its own crate (a ninth
   crate needs approval).
 * **ID model.** Only one auto-increment integer primary key; the API routes parse ids as `i64`.
-* **Feature coverage of fields:** no dates/decimals/enums/relations/uniqueness/custom validators.
+* **Feature coverage of fields:** no dates/decimals/enums/custom validators. Model relations and foreign-key selectors
+  support integer IDs; nested relation writes and automatic related-object serialization are not implemented.
 * **Distribution.** Not published; generated projects use path dependencies. `frontend/dist` is not committed, so a
   crates.io package would need it included. MSRV unknown. The bare crate name `caravel` is taken on crates.io; the
   six `caravel-*` names were free on 2026-12-06.

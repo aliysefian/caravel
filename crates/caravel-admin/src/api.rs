@@ -29,6 +29,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .route("/models", get(list_models))
         .route("/models/{slug}", get(model_meta))
         .route("/models/{slug}/records", get(list_records).post(create_record))
+        .route("/models/{slug}/choices", get(related_choices))
         .route(
             "/models/{slug}/records/{id}",
             get(get_record).put(replace_record).patch(patch_record).delete(delete_record),
@@ -212,9 +213,29 @@ fn if_match(headers: &HeaderMap) -> Result<String, ApiError> {
 }
 
 async fn list_models(State(state): State<AdminState>, auth: Authed) -> Json<serde_json::Value> {
-    let visible: Vec<_> =
-        state.models.iter().map(|m| m.meta()).filter(|m| auth.perms.allows(m.slug, Action::View)).collect();
+    let visible: Vec<_> = state
+        .models
+        .iter()
+        .map(|m| m.meta())
+        .filter(|m| auth.perms.allows(m.slug, Action::View))
+        .map(|m| visible_meta(&state, &auth, m))
+        .collect();
     Json(json!({ "models": visible, "permissions": permissions_json(&state, &auth.perms) }))
+}
+
+fn visible_meta(state: &AdminState, auth: &Authed, meta: &caravel_core::ModelMeta) -> serde_json::Value {
+    let mut value = json!(meta);
+    if let Some(fields) = value["fields"].as_array_mut() {
+        for field in fields {
+            let slug = field["foreign_key"]["model"].as_str();
+            if slug.is_some_and(|s| {
+                !auth.perms.allows(s, Action::View) || !state.models.iter().any(|m| m.meta().slug == s)
+            }) {
+                field["foreign_key"] = serde_json::Value::Null;
+            }
+        }
+    }
+    value
 }
 
 async fn model_meta(
@@ -222,7 +243,7 @@ async fn model_meta(
     auth: Authed,
     Path(slug): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(json!(model(&state, &auth, &slug, Action::View)?.meta())))
+    Ok(Json(visible_meta(&state, &auth, model(&state, &auth, &slug, Action::View)?.meta())))
 }
 
 pub(crate) fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListQuery, ApiError> {
@@ -256,6 +277,33 @@ async fn list_records(
 ) -> Result<Json<caravel_core::Page>, ApiError> {
     let query = parse_list_query(pairs)?;
     Ok(Json(model(&state, &auth, &slug, Action::View)?.list(&query).await?))
+}
+
+/// A bounded batch of target records for foreign-key labels. The target model's
+/// own view grant is required even if the caller can edit a referencing model.
+async fn related_choices(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path(slug): Path<String>,
+    Query(pairs): Query<Vec<(String, String)>>,
+) -> Result<Json<Vec<JsonMap>>, ApiError> {
+    let adapter = model(&state, &auth, &slug, Action::View)?;
+    let [(key, raw)] = pairs.as_slice() else {
+        return Err(ApiError::BadRequest("Expected one ids query parameter.".into()));
+    };
+    if key != "ids" || raw.is_empty() {
+        return Err(ApiError::BadRequest("Expected one ids query parameter.".into()));
+    }
+    let values: Vec<_> = raw.split(',').collect();
+    if values.len() > 100 {
+        return Err(ApiError::BadRequest("At most 100 ids are allowed.".into()));
+    }
+    let ids = values
+        .iter()
+        .map(|s| s.parse::<i64>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| ApiError::BadRequest("ids must be integers.".into()))?;
+    Ok(Json(adapter.lookup(&ids).await?))
 }
 
 fn record_id(record: &JsonMap, adapter: &Arc<dyn ModelAdapter>) -> Option<i64> {

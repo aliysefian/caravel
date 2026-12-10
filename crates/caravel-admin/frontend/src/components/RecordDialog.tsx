@@ -15,6 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RelatedField } from '@/components/RelatedField'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -127,6 +128,7 @@ function RecordForm({
   onReload?: () => void
 }) {
   const qc = useQueryClient()
+  const models = useQuery({ queryKey: ['models'], queryFn: api.models })
   const editable = model.fields.filter((f) => f.editable)
   const pk = model.fields.find((f) => f.primary_key)!.name
   const [values, setValues] = useState<FormValues>(() => initial(editable, loaded?.record ?? null))
@@ -139,7 +141,10 @@ function RecordForm({
         : api.create(model.slug, payload).then(() => undefined)
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['records', model.slug] })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['records', model.slug] }),
+        qc.invalidateQueries({ queryKey: ['choices', model.slug] }),
+      ])
       onClose()
     },
   })
@@ -214,7 +219,18 @@ function RecordForm({
                   {f.label}
                   {!f.nullable && <span aria-hidden="true"> *</span>}
                 </Label>
-                {f.kind === 'text' ? (
+                {f.foreign_key && models.data?.models.find((m) => m.slug === f.foreign_key?.model) ? (
+                  <RelatedField
+                    target={models.data.models.find((m) => m.slug === f.foreign_key?.model)!}
+                    value={text}
+                    nullable={f.nullable}
+                    onChange={(v) => set(f.name, v)}
+                    id={id}
+                    name={f.name}
+                    invalid={invalid}
+                    errorId={errId}
+                  />
+                ) : f.kind === 'text' ? (
                   <Textarea {...common} rows={6} value={text} onChange={(e) => set(f.name, e.target.value)} />
                 ) : (
                   <Input

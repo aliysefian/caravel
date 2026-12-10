@@ -1,0 +1,5 @@
+error: fk requires an editable non-primary-key integer field
+ --> tests/ui/fail_fk_on_bool.rs:9:45
+  |
+9 |     #[admin(fk = "authors")] pub published: bool,
+  |                                             ^^^^

@@ -1,10 +1,11 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ArrowUpDown, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { api, type FieldMeta, type ModelMeta, type RecordData } from '@/api'
 import { DeleteDialog } from '@/components/DeleteDialog'
 import { RecordDialog } from '@/components/RecordDialog'
+import { recordLabel } from '@/components/RelatedField'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -17,10 +18,10 @@ import { useDebounced } from '@/hooks/useDebounced'
 const PER_PAGE = 25
 const features = tableFeatures({})
 
-function CellValue({ field, value }: { field: FieldMeta; value: unknown }) {
+function CellValue({ field, value, related }: { field: FieldMeta; value: unknown; related?: string }) {
   if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>
   if (field.kind === 'boolean') return <Badge variant={value ? 'default' : 'secondary'}>{value ? 'Yes' : 'No'}</Badge>
-  const text = String(value)
+  const text = related ? `${related} (#${String(value)})` : String(value)
   return (
     <span className={field.kind === 'text' ? 'block max-w-md truncate' : undefined} title={field.kind === 'text' ? text : undefined}>
       {text}
@@ -48,7 +49,25 @@ export function ModelPage({ model, actions }: { model: ModelMeta; actions: strin
     queryFn: () => api.list(model.slug, params),
     placeholderData: keepPreviousData,
   })
+  const models = useQuery({ queryKey: ['models'], queryFn: api.models })
   const data = query.data
+  const references = model.fields.filter((f) => f.foreign_key && models.data?.models.some((m) => m.slug === f.foreign_key?.model))
+  const relatedQueries = useQueries({
+    queries: references.map((f) => {
+      const ids = [...new Set((data?.results ?? []).map((r) => r[f.name]).filter((id) => id != null).map(String))]
+      return {
+        queryKey: ['choices', f.foreign_key!.model, ids],
+        queryFn: () => ids.length ? api.choices(f.foreign_key!.model, ids) : Promise.resolve([] as RecordData[]),
+      }
+    }),
+  })
+  const relatedLabels = new Map<string, Map<string, string>>()
+  references.forEach((f, index) => {
+    const target = models.data?.models.find((m) => m.slug === f.foreign_key?.model)
+    if (!target) return
+    const pkName = target.fields.find((field) => field.primary_key)!.name
+    relatedLabels.set(f.name, new Map((relatedQueries[index]?.data ?? []).map((r) => [String(r[pkName]), recordLabel(target, r)])))
+  })
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
   const isFiltered = search !== '' || Object.values(filters).some((v) => v !== '')
 
@@ -215,7 +234,11 @@ export function ModelPage({ model, actions }: { model: ModelMeta; actions: strin
                 <TableRow key={row.id} data-testid={`row-${row.id}`}>
                   {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id}>
-                      <CellValue field={fieldByName(cell.column.id)} value={row.original[cell.column.id]} />
+                      <CellValue
+                        field={fieldByName(cell.column.id)}
+                        value={row.original[cell.column.id]}
+                        related={relatedLabels.get(cell.column.id)?.get(String(row.original[cell.column.id]))}
+                      />
                     </TableCell>
                   ))}
                   {(can('change') || can('delete')) && (

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::Extension;
 use axum::Json;
-use axum::extract::{Path, Request, State};
+use axum::extract::{OriginalUri, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
@@ -452,10 +452,11 @@ fn is_fk(e: &DbErr) -> bool {
 async fn list_h<R: ModelResource>(
     State(h): State<Arc<Handle<R>>>,
     caller: Caller,
+    OriginalUri(uri): OriginalUri,
     QueryPairs(pairs): QueryPairs,
 ) -> Result<Response, RestError> {
     h.authorize(&caller, Operation::List)?;
-    let mut params = Params::new(pairs)?;
+    let mut params = Params::new(pairs.clone())?;
     let page = h.pagination.parse(&mut params)?;
     let query = h.query.parse(params)?;
     // Scope first, then filter, then count: the total never includes rows the caller may not see.
@@ -470,7 +471,7 @@ async fn list_h<R: ModelResource>(
         .await
         .map_err(RestError::internal)?;
     let results = rows.iter().map(|m| h.render(m)).collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(h.pagination.envelope(&page, total, results)).into_response())
+    Ok(Json(h.pagination.envelope(&page, total, results, uri.path(), &pairs)).into_response())
 }
 
 async fn retrieve_h<R: ModelResource>(
@@ -614,13 +615,13 @@ impl<R: ModelResource> ViewSet<R> {
         let id_param = path_param("id", pk_schema(meta));
         let invalid = |m: String| BuildError::Invalid(format!("resource '{slug}': {m}"));
 
-        h.query.check_against(meta).map_err(&invalid)?;
+        h.query.check_against(meta).map_err(invalid)?;
         let mut out = vec![];
         let required_if_match = h.if_match == IfMatch::Required;
 
         let sec = |op: Operation| security(h.resource.permission(op), slug, op);
         let policy_note = |op: Operation| format!("Access: {}.", h.resource.permission(op).describe());
-        let build = |d: OpDoc| d.build().map_err(&invalid);
+        let build = |d: OpDoc| d.build().map_err(invalid);
 
         if ops.contains(Operations::LIST) {
             let mut s = Schemas::new();

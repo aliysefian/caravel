@@ -16,8 +16,8 @@ pub use schema_check::check_schema;
 pub use adapter::{SeaAdapter, unchanged};
 
 pub use caravel_core::{
-    AdapterError, FieldKind, FieldMeta, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page, PayloadMode,
-    Record, ValidationErrors, etag, validate_payload,
+    AdapterError, FieldKind, FieldMeta, ForeignKeyMeta, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page,
+    PayloadMode, Record, ValidationErrors, etag, validate_payload,
 };
 /// Derive macro; same name as the trait below (different namespace), like serde.
 pub use caravel_macros::AdminModel;

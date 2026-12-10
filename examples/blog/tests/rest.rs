@@ -469,6 +469,12 @@ async fn filtering_ordering_and_pagination_over_http() {
     assert_eq!(r.body["results"].as_array().unwrap().len(), 2);
     assert_eq!(r.body["results"][0]["title"], "post 28");
     assert_eq!(r.body["total_pages"], 5);
+    let first = app.get(&format!("{POSTS}?published=true&ordering=title&page_size=3"), Some(&s)).await;
+    assert_eq!(first.body["count"], 10);
+    assert_eq!(first.body["next"], format!("{POSTS}?published=true&ordering=title&page_size=3&page=2"));
+    let second = app.get(first.body["next"].as_str().unwrap(), Some(&s)).await;
+    assert_eq!(second.body["previous"], format!("{POSTS}?published=true&ordering=title&page_size=3&page=1"));
+    assert_eq!(second.body["count"], 10);
     for bad in [
         "page_size=1000",
         "page=0",

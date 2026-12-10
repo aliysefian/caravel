@@ -3,6 +3,12 @@
 
 export type FieldKind = 'integer' | 'string' | 'text' | 'boolean'
 
+export interface ForeignKeyMeta {
+  model: string
+  table: string
+  column: string
+}
+
 export interface FieldMeta {
   name: string
   label: string
@@ -16,6 +22,8 @@ export interface FieldMeta {
   sortable: boolean
   filterable: boolean
   searchable: boolean
+  foreign_key: ForeignKeyMeta | null
+  unique: boolean
 }
 
 export interface ModelMeta {
@@ -24,6 +32,7 @@ export interface ModelMeta {
   verbose_name: string
   verbose_name_plural: string
   fields: FieldMeta[]
+  unique_together: string[][]
 }
 
 export type RecordData = Record<string, unknown>
@@ -165,6 +174,8 @@ export const api = {
     setCsrfToken('')
   },
   models: () => request<{ models: ModelMeta[]; permissions: Permissions }>('GET', '/models'),
+  choices: (slug: string, ids: string[]) =>
+    request<RecordData[]>('GET', `/models/${encodeURIComponent(slug)}/choices?ids=${ids.join(',')}`),
   list(slug: string, p: ListParams): Promise<Page> {
     const q = new URLSearchParams({ page: String(p.page), per_page: String(p.perPage) })
     if (p.sort) q.set('sort', p.sort)
