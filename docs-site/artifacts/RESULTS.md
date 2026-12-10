@@ -60,3 +60,9 @@ changes are not applied. The production deployment contains static files, not a 
 
 The GitHub Pages workflow validates both base-path configurations and publishes only after all quality gates pass.
 Deployment history is available in the repository's [Website workflow](https://github.com/aliysefian/caravel/actions/workflows/pages.yml).
+
+**Deployment blocked locally:** publishing the finished commit was attempted, but the configured SSH identity was rejected
+and HTTPS authentication through `gh auth git-credential` returned HTTP 403. The remote still points to the preceding REST
+framework commit; the redesigned website has not been published. Re-authenticate with repository contents and workflow write
+access, then push `main` to trigger the prepared Pages workflow. The earlier committed relation/pagination implementation is
+also ahead of the remote and is required to keep the published documentation consistent with the framework source.
