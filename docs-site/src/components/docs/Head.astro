@@ -18,3 +18,10 @@ if (Astro.locals.starlightRoute.entry.id === '404') {
 <meta property="og:image" content={image.href} />
 <meta property="og:image:alt" content="Caravel's model-driven admin interface" />
 <meta name="twitter:card" content="summary_large_image" />
+<script is:inline>
+  // Scrollable code blocks must be reachable by keyboard (axe: scrollable-region-focusable).
+  addEventListener('DOMContentLoaded', () => {
+    for (const pre of document.querySelectorAll('pre'))
+      if (!pre.hasAttribute('tabindex')) pre.setAttribute('tabindex', '0')
+  })
+</script>
