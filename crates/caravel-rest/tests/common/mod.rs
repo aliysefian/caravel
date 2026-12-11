@@ -235,6 +235,80 @@ impl ModelResource for NoteResource {
     }
 }
 
+/// Same resource contract with alternate pagination, used to verify pagination is pluggable end to end.
+pub struct AlternateNoteResource {
+    cursor: bool,
+}
+
+impl AlternateNoteResource {
+    pub fn limit_offset() -> Self {
+        Self { cursor: false }
+    }
+
+    pub fn cursor() -> Self {
+        Self { cursor: true }
+    }
+}
+
+#[caravel_rest::async_trait]
+impl ModelResource for AlternateNoteResource {
+    type Model = note::Model;
+    type Active = note::ActiveModel;
+    type Pk = i32;
+    type Create = NoteCreate;
+    type Update = NoteUpdate;
+    type Patch = NotePatch;
+    type Response = NoteOut;
+
+    fn to_response(&self, model: &note::Model) -> NoteOut {
+        NoteResource.to_response(model)
+    }
+
+    fn create(&self, dto: NoteCreate) -> note::ActiveModel {
+        NoteResource.create(dto)
+    }
+
+    fn update(&self, active: &mut note::ActiveModel, dto: NoteUpdate) {
+        NoteResource.update(active, dto);
+    }
+
+    fn patch(&self, active: &mut note::ActiveModel, dto: NotePatch) {
+        NoteResource.patch(active, dto);
+    }
+
+    fn permission(&self, op: caravel_rest::Operation) -> &dyn caravel_rest::Permission {
+        NoteResource.permission(op)
+    }
+
+    fn scope(&self, caller: &Caller, select: Select<note::Entity>) -> Select<note::Entity> {
+        NoteResource.scope(caller, select)
+    }
+
+    fn object_permission(&self, caller: &Caller, op: caravel_rest::Operation, model: &note::Model) -> bool {
+        NoteResource.object_permission(caller, op, model)
+    }
+
+    fn query_spec(&self) -> caravel_rest::query::QuerySpec {
+        NoteResource.query_spec()
+    }
+
+    fn pagination(&self) -> Box<dyn caravel_rest::query::Pagination> {
+        if self.cursor {
+            Box::new(caravel_rest::query::CursorPagination::new(3, 10))
+        } else {
+            Box::new(caravel_rest::query::LimitOffsetPagination::new(3, 10))
+        }
+    }
+
+    async fn before_create(
+        &self,
+        ctx: &caravel_rest::Ctx<'_>,
+        active: &mut note::ActiveModel,
+    ) -> Result<(), caravel_rest::RestError> {
+        NoteResource.before_create(ctx, active).await
+    }
+}
+
 /// `x-user: alice|bob|root|ghost`. Absent → anonymous; unknown name → 401.
 pub struct HeaderAuth;
 

@@ -33,6 +33,9 @@ async fn crud_round_trip() {
     let r = app.get(&item, Some("alice")).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.headers[header::ETAG].to_str().unwrap(), created_tag, "ETag is stable for an unchanged row");
+    let r = app.send(Method::GET, &item, Some("alice"), None, &[("if-none-match", &created_tag)]).await;
+    assert_eq!(r.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(r.headers[header::ETAG], created_tag);
 
     let r = app
         .send(

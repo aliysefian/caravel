@@ -143,7 +143,7 @@ A resource is a type implementing `ModelResource` (add `#[caravel_rest::async_tr
 | `scope(caller, select)` | no | Query scoping, applied before filter/count/pagination and to every lookup |
 | `object_permission(caller, op, model)` | no | Object-level check on one object (false → 403) |
 | `query_spec()` | no | Filter/order/search allowlists (default: the model metadata's flags, equality filters only) |
-| `pagination()` | no | Default `PageNumberPagination` (25, max 100) |
+| `pagination()` | no | Default `PageNumberPagination` (25, max 100); limit/offset and primary-key cursor strategies are also provided |
 | `before_create`, `before_update`, `before_destroy` | no | Async business-logic hooks (set the owner, enforce rules) |
 
 `ViewSet::new(resource, db)` exposes all six operations (a `ModelViewSet`); `.operations(Operations::LIST | Operations::RETRIEVE)`
@@ -219,8 +219,20 @@ fn query_spec(&self) -> QuerySpec {
         .order_by(&["id", "rank"])
 }
 ```
-Never widen an allowlist without a test (`crates/caravel-rest/tests/listing.rs` shows the patterns). The `Pagination` trait is the
-extension point for other styles.
+
+Select another built-in strategy from the resource:
+
+```rust
+fn pagination(&self) -> Box<dyn Pagination> {
+    Box::new(CursorPagination::new(25, 100))
+    // Or: Box::new(LimitOffsetPagination::new(25, 100))
+}
+```
+
+Limit/offset responses contain `count`, `limit`, `offset`, `next`, `previous`, and `results`. Cursor responses contain
+`count`, `page_size`, `next`, `previous`, and `results`; their opaque cursor is tied to stable descending primary-key
+ordering (integer or UUID), so `ordering` is rejected and omitted from OpenAPI. All links preserve allowlisted filters and
+search. Never widen an allowlist without a test (`crates/caravel-rest/tests/listing.rs` shows the patterns).
 
 ## Testing your API
 
@@ -233,6 +245,6 @@ out-of-scope row is invisible to list, count and retrieve.
 
 * **Authentication:** only the admin's session cookie. No bearer tokens/API keys/OAuth (the `Authenticator` trait is the extension point).
 * Content negotiation other than JSON.
-* **Pagination:** limit/offset and cursor styles are not provided (trait only). **Nested/related objects**, bulk operations, `HEAD`/`OPTIONS` handling beyond Axum's defaults.
+* **Nested/related objects**, bulk operations, `HEAD`/`OPTIONS` handling beyond Axum's defaults.
 * **Macros:** no `#[derive]` generating resources or DTOs ([ADR-0016](adr/0016-rest-macro-feasibility-spike.md)); DTOs and mappings are written by hand, `caravel startapp` writes the first copy.
 * Validation is hand-written (no Garde/Validator derive).

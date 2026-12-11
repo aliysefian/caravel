@@ -23,11 +23,26 @@ import { Textarea } from '@/components/ui/textarea'
 
 type FormValues = Record<string, string | boolean>
 
+function localDateTime(raw: unknown): string {
+  const parsed = new Date(String(raw))
+  if (Number.isNaN(parsed.getTime())) return String(raw)
+  const shifted = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000)
+  return shifted.toISOString().slice(0, 16)
+}
+
 function initial(fields: FieldMeta[], record: RecordData | null): FormValues {
   const v: FormValues = {}
   for (const f of fields) {
     const raw = record?.[f.name]
-    v[f.name] = f.kind === 'boolean' ? raw === true : raw === null || raw === undefined ? '' : String(raw)
+    v[f.name] = f.kind === 'boolean'
+      ? raw === true
+      : raw === null || raw === undefined
+        ? ''
+        : f.kind === 'json'
+          ? JSON.stringify(raw, null, 2)
+          : f.kind === 'datetime'
+            ? localDateTime(raw)
+            : String(raw)
   }
   return v
 }
@@ -45,6 +60,14 @@ function toPayload(fields: FieldMeta[], values: FormValues): RecordData {
       // empty non-nullable integer: omit so the server reports "required"
     } else if (f.kind === 'integer') {
       out[f.name] = Number(v)
+    } else if (f.kind === 'json') {
+      try {
+        out[f.name] = JSON.parse(String(v))
+      } catch {
+        out[f.name] = v
+      }
+    } else if (f.kind === 'datetime') {
+      out[f.name] = new Date(String(v)).toISOString()
     } else {
       out[f.name] = v
     }
@@ -276,13 +299,26 @@ function RecordForm({
                     invalid={invalid}
                     errorId={errId}
                   />
-                ) : f.kind === 'text' ? (
+                ) : f.kind === 'enum' ? (
+                  <select
+                    {...common}
+                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    value={text}
+                    onChange={(e) => set(f.name, e.target.value)}
+                  >
+                    {f.nullable && <option value="">None</option>}
+                    {f.choices.map((choice) => (
+                      <option key={choice.value} value={choice.value}>{choice.label}</option>
+                    ))}
+                  </select>
+                ) : f.kind === 'text' || f.kind === 'json' ? (
                   <Textarea {...common} rows={6} value={text} onChange={(e) => set(f.name, e.target.value)} />
                 ) : (
                   <Input
                     {...common}
-                    type={f.kind === 'integer' ? 'number' : 'text'}
-                    inputMode={f.kind === 'integer' ? 'numeric' : undefined}
+                    type={f.kind === 'integer' || f.kind === 'decimal' ? 'number' : f.kind === 'date' ? 'date' : f.kind === 'time' ? 'time' : f.kind === 'datetime' ? 'datetime-local' : 'text'}
+                    inputMode={f.kind === 'integer' ? 'numeric' : f.kind === 'decimal' ? 'decimal' : undefined}
+                    step={f.kind === 'decimal' ? 'any' : undefined}
                     value={text}
                     onChange={(e) => set(f.name, e.target.value)}
                     // Convenience only; the server enforces the limit.

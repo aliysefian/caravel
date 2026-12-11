@@ -55,6 +55,29 @@ pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<
                     ));
                 }
             }
+            FieldKind::Date if !base.contains("date") => {
+                problems.push(format!("{at}: date field but column type is '{}'", c.ty));
+            }
+            FieldKind::Time if !(base == "time" || base.contains("time without time zone")) => {
+                problems.push(format!("{at}: time field but column type is '{}'", c.ty));
+            }
+            FieldKind::DateTime if !(base.contains("timestamp") || base.contains("datetime")) => {
+                problems.push(format!("{at}: date-time field but column type is '{}'", c.ty));
+            }
+            FieldKind::Decimal if !(base.contains("decimal") || base.contains("numeric")) => {
+                problems.push(format!("{at}: decimal field but column type is '{}'", c.ty));
+            }
+            FieldKind::Enum
+                if !(base.contains("char") || base.contains("text") || base.contains("string")) =>
+            {
+                problems.push(format!("{at}: enum field but column type is '{}'", c.ty));
+            }
+            FieldKind::Uuid if !(base.contains("uuid") || base.contains("blob")) => {
+                problems.push(format!("{at}: UUID field but column type is '{}'", c.ty));
+            }
+            FieldKind::Json if !(base.contains("json") || base.contains("text")) => {
+                problems.push(format!("{at}: JSON field but column type is '{}'", c.ty));
+            }
             _ => {}
         }
         if !f.primary_key && c.not_null == f.nullable {

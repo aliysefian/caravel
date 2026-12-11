@@ -16,6 +16,13 @@ enum Kind {
     Integer,
     String,
     Boolean,
+    Date,
+    Time,
+    DateTime,
+    Decimal,
+    Enum,
+    Uuid,
+    Json,
 }
 
 struct Field {
@@ -26,6 +33,9 @@ struct Field {
     text: bool,
     nullable: bool,
     max_length: Option<usize>,
+    max_digits: Option<u32>,
+    decimal_places: Option<u32>,
+    choices: Vec<(LitStr, LitStr)>,
     primary_key: bool,
     auto: bool,
     read_only: bool,
@@ -66,10 +76,10 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
             return Err(Error::new_spanned(ident, "AdminModel does not support composite primary keys"));
         }
     };
-    if pk.kind != Kind::Integer || !pk.auto || pk.nullable {
+    if pk.nullable || !matches!((pk.kind, pk.auto), (Kind::Integer, true) | (Kind::Uuid, false)) {
         return Err(Error::new_spanned(
             &pk.ident,
-            "the primary key must be a non-optional auto-incrementing integer (i32 or i64)",
+            "the primary key must be a non-optional auto-incrementing integer or a non-auto UUID",
         ));
     }
 
@@ -130,6 +140,30 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
         }
     });
     let pk_variant = pascal(&pk.ident.to_string());
+    let parse_pk = match pk.kind {
+        Kind::Integer => quote! {
+            raw.parse::<i64>().ok().map(|value| ::caravel_orm::sea_orm::Value::BigInt(Some(value)))
+        },
+        Kind::Uuid => quote! {
+            raw.parse::<::caravel_orm::sea_orm::prelude::Uuid>()
+                .ok()
+                .map(|value| ::caravel_orm::sea_orm::Value::Uuid(Some(value)))
+        },
+        _ => unreachable!("primary-key kind checked above"),
+    };
+    let prepare_create = if pk.kind == Kind::Uuid {
+        quote! {
+            ::caravel_orm::sea_orm::ActiveModelTrait::set(
+                active,
+                Column::#pk_variant,
+                ::caravel_orm::sea_orm::Value::Uuid(::core::option::Option::Some(
+                    ::caravel_orm::sea_orm::prelude::Uuid::new_v4(),
+                )),
+            );
+        }
+    } else {
+        quote! {}
+    };
     let model_name = &name;
     let model_slug = &slug;
     let verbose_lit = LitStr::new(&verbose, Span::call_site());
@@ -165,6 +199,17 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
                 Column::#pk_variant
             }
 
+            fn parse_pk(raw: &str) -> ::core::option::Option<::caravel_orm::sea_orm::Value> {
+                #parse_pk
+            }
+
+            fn prepare_create<A>(active: &mut A)
+            where
+                A: ::caravel_orm::sea_orm::ActiveModelTrait<Entity = Self::Entity>,
+            {
+                #prepare_create
+            }
+
             fn apply(
                 active: &mut ActiveModel,
                 values: &::caravel_orm::JsonMap,
@@ -197,15 +242,33 @@ fn field_meta(f: &Field) -> TokenStream {
         (Kind::Boolean, _) => quote!(Boolean),
         (Kind::String, true) => quote!(Text),
         (Kind::String, false) => quote!(String),
+        (Kind::Date, _) => quote!(Date),
+        (Kind::Time, _) => quote!(Time),
+        (Kind::DateTime, _) => quote!(DateTime),
+        (Kind::Decimal, _) => quote!(Decimal),
+        (Kind::Enum, _) => quote!(Enum),
+        (Kind::Uuid, _) => quote!(Uuid),
+        (Kind::Json, _) => quote!(Json),
     };
     let max = match f.max_length {
         Some(n) => quote!(::core::option::Option::Some(#n)),
         None => quote!(::core::option::Option::None),
     };
-    let (nullable, pk, auto) = (f.nullable, f.primary_key, f.auto);
+    let (nullable, pk) = (f.nullable, f.primary_key);
+    let auto = f.auto || (f.primary_key && f.kind == Kind::Uuid);
+    let max_digits = f
+        .max_digits
+        .map_or_else(|| quote!(::core::option::Option::None), |n| quote!(::core::option::Option::Some(#n)));
+    let decimal_places = f
+        .decimal_places
+        .map_or_else(|| quote!(::core::option::Option::None), |n| quote!(::core::option::Option::Some(#n)));
+    let choices = f
+        .choices
+        .iter()
+        .map(|(value, label)| quote!(::caravel_orm::ChoiceMeta { value: #value, label: #label }));
     let editable = !f.primary_key && !f.read_only;
     let blank = f.blank;
-    let sortable = !f.no_sort && !(f.kind == Kind::String && f.text);
+    let sortable = !f.no_sort && !(f.kind == Kind::String && f.text) && f.kind != Kind::Json;
     let (filterable, searchable) = (f.filterable, f.searchable);
     let fk = if let Some(model) = &f.fk {
         let table = f.fk_table.as_ref().unwrap_or(model);
@@ -219,7 +282,8 @@ fn field_meta(f: &Field) -> TokenStream {
         ::caravel_orm::FieldMeta {
             name: #name, label: #label,
             kind: ::caravel_orm::FieldKind::#kind,
-            max_length: #max, nullable: #nullable, primary_key: #pk, auto: #auto,
+            max_length: #max, max_digits: #max_digits, decimal_places: #decimal_places,
+            choices: &[#(#choices),*], nullable: #nullable, primary_key: #pk, auto: #auto,
             editable: #editable, blank: #blank, sortable: #sortable,
             filterable: #filterable, searchable: #searchable,
             foreign_key: #fk, unique: #unique,
@@ -265,6 +329,9 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
         text: false,
         nullable,
         max_length: None,
+        max_digits: None,
+        decimal_places: None,
+        choices: vec![],
         primary_key: false,
         auto: false,
         read_only: false,
@@ -308,6 +375,19 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
                     return Err(Error::new_spanned(n, "max_length must be greater than 0"));
                 }
                 out.max_length = Some(v);
+            } else if p.is_ident("max_digits") {
+                let n: LitInt = m.value()?.parse()?;
+                let v: u32 = n.base10_parse()?;
+                if v == 0 {
+                    return Err(Error::new_spanned(n, "max_digits must be greater than 0"));
+                }
+                out.max_digits = Some(v);
+            } else if p.is_ident("decimal_places") {
+                let n: LitInt = m.value()?.parse()?;
+                out.decimal_places = Some(n.base10_parse()?);
+            } else if p.is_ident("choices") {
+                let spec: LitStr = m.value()?.parse()?;
+                out.choices = parse_choices(&spec)?;
             } else if p.is_ident("label") {
                 out.label = m.value()?.parse::<LitStr>()?.value();
             } else if p.is_ident("text") {
@@ -332,7 +412,7 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
                 out.unique = true;
             } else {
                 return Err(m.error(
-                    "unknown admin attribute; expected max_length, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique",
+                    "unknown admin attribute; expected max_length, max_digits, decimal_places, choices, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique",
                 ));
             }
             Ok(())
@@ -358,9 +438,44 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
             "`text`, `max_length`, `blank` and `searchable` only apply to String fields",
         ));
     }
+    if out.kind == Kind::Decimal {
+        match (out.max_digits, out.decimal_places) {
+            (Some(max), Some(places)) if places <= max => {}
+            (Some(_), Some(_)) => {
+                return Err(Error::new_spanned(&f.ty, "decimal_places must not exceed max_digits"));
+            }
+            _ => {
+                return Err(Error::new_spanned(
+                    &f.ty,
+                    "Decimal fields require `max_digits` and `decimal_places`",
+                ));
+            }
+        }
+    } else if out.max_digits.is_some() || out.decimal_places.is_some() {
+        return Err(Error::new_spanned(&f.ty, "max_digits and decimal_places only apply to Decimal fields"));
+    }
+    if out.kind == Kind::Enum {
+        if out.choices.is_empty() {
+            return Err(Error::new_spanned(
+                &f.ty,
+                "enum fields require `#[admin(choices = \"value:Label,...\")]`",
+            ));
+        }
+    } else if !out.choices.is_empty() {
+        return Err(Error::new_spanned(&f.ty, "choices only apply to enum fields"));
+    }
+    if out.kind == Kind::Json && out.filterable {
+        return Err(Error::new_spanned(
+            &f.ty,
+            "JSON fields cannot be filterable; define an explicit REST QuerySpec if the backend supports it",
+        ));
+    }
     if out.fk.is_some() {
-        if out.kind != Kind::Integer || out.primary_key || out.read_only {
-            return Err(Error::new_spanned(&f.ty, "fk requires an editable non-primary-key integer field"));
+        if !matches!(out.kind, Kind::Integer | Kind::Uuid) || out.primary_key || out.read_only {
+            return Err(Error::new_spanned(
+                &f.ty,
+                "fk requires an editable non-primary-key integer or UUID field",
+            ));
         }
         for value in [&out.fk, &out.fk_table, &out.fk_column].into_iter().flatten() {
             if value.value().is_empty()
@@ -389,14 +504,28 @@ fn label_from(name: &str) -> String {
     s
 }
 
+fn parse_choices(spec: &LitStr) -> Result<Vec<(LitStr, LitStr)>> {
+    let mut choices: Vec<(LitStr, LitStr)> = Vec::new();
+    for item in spec.value().split(',') {
+        let (value, label) = item.split_once(':').map_or_else(
+            || (item.trim(), label_from(item.trim())),
+            |(value, label)| (value.trim(), label.trim().to_owned()),
+        );
+        if value.is_empty() || label.is_empty() || choices.iter().any(|(v, _)| v.value() == value) {
+            return Err(Error::new_spanned(
+                spec,
+                "choices must contain unique non-empty `value:Label` entries",
+            ));
+        }
+        choices.push((LitStr::new(value, spec.span()), LitStr::new(&label, spec.span())));
+    }
+    Ok(choices)
+}
+
 /// Map a Rust type to a field kind, unwrapping a single `Option`.
 fn classify(ty: &Type) -> Result<(Kind, bool)> {
-    let unsupported = || {
-        Error::new_spanned(
-            ty,
-            "unsupported field type; AdminModel supports i32, i64, String, bool and Option<_> of those",
-        )
-    };
+    let unsupported =
+        || Error::new_spanned(ty, "unsupported field type; see the AdminModel field type documentation");
     let Type::Path(p) = ty else { return Err(unsupported()) };
     let seg = p.path.segments.last().ok_or_else(unsupported)?;
     if seg.ident == "Option" {
@@ -408,13 +537,25 @@ fn classify(ty: &Type) -> Result<(Kind, bool)> {
         }
         return Ok((kind, true));
     }
+    let name = seg.ident.to_string();
+    if name == "DateTime" && matches!(seg.arguments, PathArguments::AngleBracketed(_)) {
+        return Ok((Kind::DateTime, false));
+    }
     if !matches!(seg.arguments, PathArguments::None) {
         return Err(unsupported());
     }
-    match seg.ident.to_string().as_str() {
+    match name.as_str() {
         "i32" | "i64" => Ok((Kind::Integer, false)),
         "String" => Ok((Kind::String, false)),
         "bool" => Ok((Kind::Boolean, false)),
-        _ => Err(unsupported()),
+        "Date" | "NaiveDate" | "ChronoDate" => Ok((Kind::Date, false)),
+        "Time" | "NaiveTime" | "ChronoTime" => Ok((Kind::Time, false)),
+        "DateTimeUtc" | "ChronoDateTimeUtc" => Ok((Kind::DateTime, false)),
+        "Decimal" => Ok((Kind::Decimal, false)),
+        "Uuid" => Ok((Kind::Uuid, false)),
+        "Json" | "Value" => Ok((Kind::Json, false)),
+        "f32" | "f64" | "u8" | "u16" | "u32" | "u64" | "u128" | "i8" | "i16" | "i128" | "usize" | "isize"
+        | "char" => Err(unsupported()),
+        _ => Ok((Kind::Enum, false)),
     }
 }

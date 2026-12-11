@@ -1,4 +1,4 @@
-error: the primary key must be a non-optional auto-incrementing integer (i32 or i64)
+error: the primary key must be a non-optional auto-incrementing integer or a non-auto UUID
  --> tests/ui/fail_non_auto_pk.rs:7:57
   |
 7 |     #[sea_orm(primary_key, auto_increment = false)] pub id: i32,

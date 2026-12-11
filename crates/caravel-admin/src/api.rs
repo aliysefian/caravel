@@ -185,10 +185,6 @@ fn model<'a>(
     }
 }
 
-fn parse_id(raw: &str) -> Result<i64, ApiError> {
-    raw.parse::<i64>().map_err(|_| ApiError::NotFound)
-}
-
 fn quoted_etag(record: &JsonMap) -> String {
     format!("\"{}\"", caravel_core::etag(record))
 }
@@ -300,11 +296,7 @@ async fn related_choices(
     if values.len() > 100 {
         return Err(ApiError::BadRequest("At most 100 ids are allowed.".into()));
     }
-    let ids = values
-        .iter()
-        .map(|s| s.parse::<i64>())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| ApiError::BadRequest("ids must be integers.".into()))?;
+    let ids = values.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
     Ok(Json(adapter.lookup(&ids).await?))
 }
 
@@ -334,8 +326,15 @@ async fn get_record(
     State(state): State<AdminState>,
     auth: Authed,
     Path((slug, id)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let record = model(&state, &auth, &slug, Action::View)?.get(parse_id(&id)?).await?;
+    let record = model(&state, &auth, &slug, Action::View)?.get(&id).await?;
+    let tag = quoted_etag(&record);
+    if caravel_http::if_none_match(&headers, &tag) {
+        let mut response = StatusCode::NOT_MODIFIED.into_response();
+        set_header(&mut response, header::ETAG, &tag);
+        return Ok(response);
+    }
     Ok(record_response(StatusCode::OK, record))
 }
 
@@ -368,22 +367,21 @@ async fn update_record(
     partial: bool,
 ) -> Result<Response, ApiError> {
     let adapter = model(&state, &auth, &slug, Action::Change)?;
-    let id = parse_id(&id)?;
     let expected = if_match(&headers)?;
     // Read the "before" image for the audit diff. The write below is conditional on
     // `expected`, so if this read differs from it we stop here rather than log a
     // diff that would not describe the actual change.
-    let before = adapter.get(id).await?;
+    let before = adapter.get(&id).await?;
     if caravel_core::etag(&before) != expected {
         return Err(ApiError::PreconditionFailed);
     }
     let txn = state.db.begin().await.map_err(account_db_error)?;
-    let after = adapter.update_in(&txn, id, payload, partial, Some(&expected)).await?;
+    let after = adapter.update_in(&txn, &id, payload, partial, Some(&expected)).await?;
     if after == before {
         return Ok(record_response(StatusCode::OK, after));
     }
     let detail = json!({ "changes": audit::diff(&before, &after) });
-    audit::try_record(&txn, actor(&auth.user), "update", Some(&slug), Some(id), Some(detail))
+    audit::try_record(&txn, actor(&auth.user), "update", Some(&slug), id.parse().ok(), Some(detail))
         .await
         .map_err(account_db_error)?;
     txn.commit().await.map_err(account_db_error)?;
@@ -397,16 +395,15 @@ async fn delete_record(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let adapter = model(&state, &auth, &slug, Action::Delete)?;
-    let id = parse_id(&id)?;
     let expected = if_match(&headers)?;
-    let before = adapter.get(id).await?;
+    let before = adapter.get(&id).await?;
     if caravel_core::etag(&before) != expected {
         return Err(ApiError::PreconditionFailed);
     }
     let txn = state.db.begin().await.map_err(account_db_error)?;
-    adapter.delete_in(&txn, id, Some(&expected)).await?;
+    adapter.delete_in(&txn, &id, Some(&expected)).await?;
     let detail = json!({ "before": audit::clip_record(&before) });
-    audit::try_record(&txn, actor(&auth.user), "delete", Some(&slug), Some(id), Some(detail))
+    audit::try_record(&txn, actor(&auth.user), "delete", Some(&slug), id.parse().ok(), Some(detail))
         .await
         .map_err(account_db_error)?;
     txn.commit().await.map_err(account_db_error)?;

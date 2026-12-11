@@ -1,0 +1,5 @@
+error: enum fields require `#[admin(choices = "value:Label,...")]`
+  --> tests/ui/fail_enum_without_choices.rs:16:12
+   |
+16 |     state: State,
+   |            ^^^^^

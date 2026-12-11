@@ -21,7 +21,7 @@ use caravel_core::{FieldKind, JsonMap, ModelMeta, etag};
 use caravel_orm::{AdminModel, unchanged};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
-    FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, Select, SqlErr,
+    FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, SqlErr,
     TransactionTrait, Value as SeaValue,
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -36,9 +36,9 @@ use crate::actions::ActionRoute;
 use crate::context::{
     Caller, RestServices, audit_in_transaction, if_match, parse_dto_with, quote_etag, read_json,
 };
-use crate::doc::{OpDoc, etag_header, if_match_param, path_param, security};
+use crate::doc::{OpDoc, etag_header, if_match_param, if_none_match_param, path_param, security};
 use crate::permission::{ModelPermissions, Operation, Permission};
-use crate::query::{PageNumberPagination, Pagination, Params, QueryPairs, QuerySpec};
+use crate::query::{PageData, PageNumberPagination, Pagination, Params, QueryPairs, QuerySpec};
 use crate::router::BuildError;
 use crate::schema::{Schemas, writable_fields};
 use crate::validate::Validate;
@@ -358,11 +358,12 @@ impl<R: ModelResource> Handle<R> {
     }
 
     async fn exists(&self, pk: &Value) -> Result<bool, RestError> {
-        let v = match pk {
-            Value::Number(n) => SeaValue::BigInt(n.as_i64()),
-            Value::String(s) => SeaValue::String(Some(s.clone())),
+        let raw = match pk {
+            Value::Number(n) => n.to_string(),
+            Value::String(s) => s.clone(),
             _ => return Ok(false),
         };
+        let Some(v) = R::Model::parse_pk(&raw) else { return Ok(false) };
         let n = <EntityOf<R>>::find()
             .filter(<R::Model as AdminModel>::pk_column().eq(v))
             .count(&self.db)
@@ -469,24 +470,63 @@ async fn list_h<R: ModelResource>(
     let select = h.resource.scope(&caller, <EntityOf<R>>::find());
     let select = query.filter::<R::Model>(&h.query, select);
     let total = select.clone().count(&h.db).await.map_err(RestError::internal)?;
-    let rows = query
-        .order::<R::Model>(select)
-        .limit(page.page_size)
-        .offset(page.offset)
-        .all(&h.db)
-        .await
-        .map_err(RestError::internal)?;
+    let (rows, has_more) = if let Some(cursor) = &page.cursor {
+        let mut select = select;
+        if let Some(raw) = &cursor.value {
+            let value = R::Model::parse_pk(raw).ok_or_else(|| RestError::invalid("cursor is invalid."))?;
+            let column = <R::Model as AdminModel>::pk_column();
+            select = if cursor.reverse {
+                select.filter(column.gt(value))
+            } else {
+                select.filter(column.lt(value))
+            };
+        }
+        let column = <R::Model as AdminModel>::pk_column();
+        let select = if cursor.reverse { select.order_by_asc(column) } else { select.order_by_desc(column) };
+        let mut rows = select.limit(page.page_size + 1).all(&h.db).await.map_err(RestError::internal)?;
+        let has_more = rows.len() as u64 > page.page_size;
+        rows.truncate(page.page_size as usize);
+        if cursor.reverse {
+            rows.reverse();
+        }
+        (rows, has_more)
+    } else {
+        let rows = query
+            .order::<R::Model>(select)
+            .limit(page.page_size)
+            .offset(page.offset)
+            .all(&h.db)
+            .await
+            .map_err(RestError::internal)?;
+        (rows, false)
+    };
+    let primary_key = h.meta.primary_key().name;
+    let first = rows.first().and_then(|model| model.to_record().get(primary_key).map(cursor_value));
+    let last = rows.last().and_then(|model| model.to_record().get(primary_key).map(cursor_value));
     let results = rows.iter().map(|m| h.render(m)).collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(h.pagination.envelope(&page, total, results, uri.path(), &pairs)).into_response())
+    let data = PageData { results, first, last, has_more };
+    Ok(Json(h.pagination.envelope(&page, total, data, uri.path(), &pairs)).into_response())
+}
+
+fn cursor_value(value: &Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), ToOwned::to_owned)
 }
 
 async fn retrieve_h<R: ModelResource>(
     State(h): State<Arc<Handle<R>>>,
     caller: Caller,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Response, RestError> {
     h.authorize(&caller, Operation::Retrieve)?;
     let model = h.load(&caller, Operation::Retrieve, &id).await?;
+    let record = model.to_record();
+    let quoted = quote_etag(&etag(&record));
+    if caravel_http::if_none_match(&headers, &quoted) {
+        let mut response = StatusCode::NOT_MODIFIED.into_response();
+        set_etag(&mut response, &record);
+        return Ok(response);
+    }
     h.respond(StatusCode::OK, &model)
 }
 
@@ -500,6 +540,7 @@ async fn create_h<R: ModelResource>(
     let collection = req.uri().path().to_owned();
     let dto: R::Create = parse_dto_with(read_json(req).await?, h.writable[0].as_ref())?;
     let mut active = h.resource.create(dto);
+    R::Model::prepare_create(&mut active);
     h.resource.before_create(&h.ctx(&caller), &mut active).await?;
     let txn = h.db.begin().await.map_err(RestError::internal)?;
     let model = active.insert(&txn).await.map_err(write_error)?;
@@ -613,6 +654,7 @@ pub(crate) fn endpoint(
 fn pk_schema(meta: &ModelMeta) -> Value {
     match meta.primary_key().kind {
         FieldKind::Integer => json!({ "type": "integer", "format": "int64" }),
+        FieldKind::Uuid => json!({ "type": "string", "format": "uuid" }),
         _ => json!({ "type": "string" }),
     }
 }
@@ -642,7 +684,11 @@ impl<R: ModelResource> ViewSet<R> {
             let page_name = format!("{}Page", <R::Response as ToSchema>::name());
             let page = s.add_json(&page_name, h.pagination.envelope_schema(item));
             let mut params = h.pagination.openapi_parameters();
-            params.extend(h.query.openapi_parameters());
+            let mut query_params = h.query.openapi_parameters();
+            if !h.pagination.supports_ordering() {
+                query_params.retain(|parameter| parameter["name"] != "ordering");
+            }
+            params.extend(query_params);
             let op = build(OpDoc {
                 tag: slug.into(),
                 id: format!("{slug}_list"),
@@ -657,6 +703,7 @@ impl<R: ModelResource> ViewSet<R> {
                 ok_description: "A page of results.".into(),
                 ok_schema: Some(page),
                 ok_headers: None,
+                not_modified: false,
                 problems: vec![400, 401, 403],
                 security: sec(Operation::List),
             })?;
@@ -677,6 +724,7 @@ impl<R: ModelResource> ViewSet<R> {
                 ok_description: "Created. `Location` and `ETag` headers are set.".into(),
                 ok_schema: Some(ok),
                 ok_headers: Some(etag_header()),
+                not_modified: false,
                 problems: vec![400, 401, 403, 409, 413, 415, 422],
                 security: sec(Operation::Create),
             })?;
@@ -696,12 +744,13 @@ impl<R: ModelResource> ViewSet<R> {
                 id: format!("{slug}_retrieve"),
                 summary: format!("Retrieve a {}", meta.verbose_name),
                 description: policy_note(Operation::Retrieve),
-                params: vec![id_param.clone()],
+                params: vec![id_param.clone(), if_none_match_param()],
                 body: None,
                 ok_status: 200,
                 ok_description: "The object. The `ETag` header is its validator.".into(),
                 ok_schema: Some(ok),
                 ok_headers: Some(etag_header()),
+                not_modified: true,
                 problems: vec![401, 403, 404],
                 security: sec(Operation::Retrieve),
             })?;
@@ -725,6 +774,7 @@ impl<R: ModelResource> ViewSet<R> {
                 ok_description: "The updated object.".into(),
                 ok_schema: Some(ok),
                 ok_headers: Some(etag_header()),
+                not_modified: false,
                 problems: vec![400, 401, 403, 404, 409, 412, 413, 415, 422, 428],
                 security: sec(Operation::Update),
             })?;
@@ -748,6 +798,7 @@ impl<R: ModelResource> ViewSet<R> {
                 ok_description: "The updated object.".into(),
                 ok_schema: Some(ok),
                 ok_headers: Some(etag_header()),
+                not_modified: false,
                 problems: vec![400, 401, 403, 404, 409, 412, 413, 415, 422, 428],
                 security: sec(Operation::PartialUpdate),
             })?;
@@ -765,6 +816,7 @@ impl<R: ModelResource> ViewSet<R> {
                 ok_description: "Deleted.".into(),
                 ok_schema: None,
                 ok_headers: None,
+                not_modified: false,
                 problems: vec![401, 403, 404, 409, 412, 428],
                 security: sec(Operation::Destroy),
             })?;

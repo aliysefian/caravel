@@ -24,12 +24,12 @@ pub struct Page {
 pub trait ModelAdapter: Send + Sync {
     fn meta(&self) -> &'static ModelMeta;
     async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError>;
-    async fn get(&self, id: i64) -> Result<Record, AdapterError>;
+    async fn get(&self, id: &str) -> Result<Record, AdapterError>;
     /// Fetch a bounded set of records by primary key for permission-checked admin relation display.
-    async fn lookup(&self, ids: &[i64]) -> Result<Vec<Record>, AdapterError> {
+    async fn lookup(&self, ids: &[String]) -> Result<Vec<Record>, AdapterError> {
         let mut records = Vec::new();
         for id in ids {
-            match self.get(*id).await {
+            match self.get(id).await {
                 Ok(record) => records.push(record),
                 Err(AdapterError::NotFound) => {}
                 Err(error) => return Err(error),
@@ -49,7 +49,7 @@ pub trait ModelAdapter: Send + Sync {
     /// requires a precondition).
     async fn update(
         &self,
-        id: i64,
+        id: &str,
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
@@ -57,17 +57,17 @@ pub trait ModelAdapter: Send + Sync {
     async fn update_in(
         &self,
         txn: &DatabaseTransaction,
-        id: i64,
+        id: &str,
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
     ) -> Result<Record, AdapterError>;
     /// Conditional on `expected_etag` exactly like [`ModelAdapter::update`].
-    async fn delete(&self, id: i64, expected_etag: Option<&str>) -> Result<(), AdapterError>;
+    async fn delete(&self, id: &str, expected_etag: Option<&str>) -> Result<(), AdapterError>;
     async fn delete_in(
         &self,
         txn: &DatabaseTransaction,
-        id: i64,
+        id: &str,
         expected_etag: Option<&str>,
     ) -> Result<(), AdapterError>;
 }

@@ -39,17 +39,20 @@ Goal: a team can run it on an internal network without reading the source first.
   pagination; related-object serializers and bulk operations; generating a client (official OpenAPI schema validation and opt-in CORS / per-operation rate limits are now implemented);
   cross-framework authenticated/write benchmarks (short Caravel-only samples now exist); the SQLite pool default is retained by ADR-0017
 
-## M3 — Richer models ⬜
+## M3 — Richer models 🔧
 
 Goal: most "CRUD over a few tables" applications need no custom code.
 
-* ⬜ Field types: dates/times (chrono), decimals, enums (select), UUID primary keys, JSON
+* 🔧 Field types: dates/times/UTC date-times (chrono), decimals, enums (select), UUID primary keys, JSON are implemented;
+  SQLite and compile-time suites pass, with the new PostgreSQL fixture still pending
 * ✅ Integer foreign keys: `#[admin(fk = "slug")]`, paginated select/search and related-record display for viewable targets
 * ✅ One-to-one and many-to-many through explicit SeaORM relations, unique constraints and junction models; schema checks for declared keys
 * ⬜ Validators: unique (DB-backed), ranges, regex, custom `fn` hooks; model-level `clean()`
 * ⬜ List features: range and multi-value filters, full-text search (SQLite FTS5), column chooser, CSV/JSON export,
   bulk delete/update with confirmation (permission-checked, audited)
-* ⬜ Read caching: `If-None-Match` → 304
+* ✅ Read caching: `If-None-Match` → 304 on admin and REST retrieve endpoints
+* ✅ REST limit/offset and primary-key cursor pagination, with boundary and OpenAPI coverage
+* ⬜ REST related-object serializers (nested read, id write)
 * ⬜ `makemigrations`: generate a migration *file* from the difference between models and the current schema for the
   developer to review and commit. Never applied automatically; never destructive without an explicit flag in the file
 * ⬜ Groups/roles; row-level permission hook

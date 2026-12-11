@@ -8,8 +8,8 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Feature | Status | Notes / evidence |
 |---|---|---|
 | `#[derive(AdminModel)]` on a SeaORM entity | Done | ADR-0003; `orm/tests/crud.rs`, `orm/tests/ui/` |
-| Field types `i32`, `i64`, `String`, `bool`, `Option<_>` | Done | compile error for anything else |
-| Dates, decimals, enums, UUIDs, JSON | Planned | roadmap M3 |
+| Field types `i32`, `i64`, `String`, `bool`, `Option<_>` | Done | compile-pass and compile-fail coverage |
+| Dates, times, UTC date-times, decimals, enums, UUIDs, JSON | Partial | implemented across derive, validation, admin UI and query/OpenAPI metadata; SQLite passes; new PostgreSQL coverage pending |
 | Integer foreign keys in the admin | Implemented | model metadata, permission-checked selector and labels; explicit migrations |
 | Nested relation writes | Planned | junction records can be edited directly; related-object serializers remain application-owned |
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
@@ -35,7 +35,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Safe error bodies (no SQL / internals) | Done | `errors_do_not_leak_internals` |
 | Bulk actions, export (CSV/JSON) | Planned | roadmap M3 |
 | Full-text search, range filters | Planned | roadmap M3 |
-| Read caching (`If-None-Match` / 304) | Planned | — |
+| Read caching (`If-None-Match` / 304) | Done | admin and REST retrieve tests; weak/list/wildcard matching |
 | OpenAPI 3.0 document, generated from model metadata, per user | Done | ADR-0014; `blog/tests/openapi.rs` (valid, refs resolve, every operation exists on the live router) |
 | Swagger UI (embedded, `/admin/api/docs/`) | Done | Playwright: loads with no CSP violations; *Try it out* returns 200. Application routes you add are not described |
 
@@ -69,7 +69,8 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
 | Bearer / API-key / OAuth authentication | Planned | `Authenticator` trait is the extension point |
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
-| Limit/offset and cursor pagination, related-object serializers, bulk operations | Planned | `Pagination` trait only |
+| Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
+| Related-object serializers and bulk operations | Planned | explicit FK ids work; nested read expansion and bulk endpoints remain planned |
 | DTO/ViewSet derive macros | Rejected for now | ADR-0016 |
 | Garde / Validator integration | Not adopted | ADR-0015 (one validation vocabulary: `ValidationErrors`) |
 | Authenticated / write / PostgreSQL benchmarks | Planned | only the anonymous list endpoint is measured (`bench/README.md`) |

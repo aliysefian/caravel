@@ -3,7 +3,8 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::App;
+use caravel_rest::{RestConfig, ViewSet};
+use common::{AlternateNoteResource, App};
 
 const NOTES: &str = "/api/v1/notes";
 
@@ -96,6 +97,109 @@ async fn pagination_links_preserve_query_and_can_be_followed() {
     let literal = app.get(&format!("{NOTES}?search=%25&page_size=1"), Some("alice")).await;
     assert_eq!(literal.body["count"], 1);
     assert!(literal.body["next"].is_null());
+}
+
+#[tokio::test]
+async fn limit_offset_pagination_is_followable_and_documented() {
+    let app = App::with(
+        RestConfig {
+            docs: caravel_rest::DocsConfig { access: caravel_rest::DocsAccess::Public, ..Default::default() },
+            ..Default::default()
+        },
+        |router, db| router.viewset(ViewSet::new(AlternateNoteResource::limit_offset(), db)),
+    )
+    .await;
+    for i in 1..=7 {
+        app.seed("alice", &format!("limit note {i}"), false, i).await;
+    }
+
+    let first = app.get(&format!("{NOTES}?limit=3"), Some("alice")).await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!((first.body["count"].as_u64(), first.body["limit"].as_u64()), (Some(7), Some(3)));
+    assert_eq!(first.body["offset"], 0);
+    assert!(first.body["previous"].is_null());
+    assert_eq!(first.body["next"], format!("{NOTES}?limit=3&offset=3"));
+
+    let second = app.get(first.body["next"].as_str().unwrap(), Some("alice")).await;
+    assert_eq!(second.body["offset"], 3);
+    assert_eq!(second.body["previous"], format!("{NOTES}?limit=3&offset=0"));
+    let last = app.get(second.body["next"].as_str().unwrap(), Some("alice")).await;
+    assert_eq!(last.body["results"].as_array().unwrap().len(), 1);
+    assert!(last.body["next"].is_null());
+
+    for bad in ["limit=0", "limit=11", "offset=-1", "offset=18446744073709551615"] {
+        assert_eq!(app.get(&format!("{NOTES}?{bad}"), Some("alice")).await.status, StatusCode::BAD_REQUEST);
+    }
+
+    let document = app.get("/openapi.json", None).await;
+    assert_eq!(document.status, StatusCode::OK);
+    let names: Vec<_> = document.body["paths"][NOTES]["get"]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|parameter| parameter["name"].as_str())
+        .collect();
+    assert!(names.contains(&"limit"));
+    assert!(names.contains(&"offset"));
+    assert!(!names.contains(&"page"));
+}
+
+#[tokio::test]
+async fn cursor_pagination_is_stable_reversible_and_documented() {
+    let app = App::with(
+        RestConfig {
+            docs: caravel_rest::DocsConfig { access: caravel_rest::DocsAccess::Public, ..Default::default() },
+            ..Default::default()
+        },
+        |router, db| router.viewset(ViewSet::new(AlternateNoteResource::cursor(), db)),
+    )
+    .await;
+    for i in 1..=7 {
+        app.seed("alice", &format!("cursor note {i}"), false, i).await;
+    }
+
+    let first = app.get(&format!("{NOTES}?page_size=3"), Some("alice")).await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.body);
+    assert_eq!(first.body["count"], 7);
+    assert_eq!(titles(&first), ["cursor note 7", "cursor note 6", "cursor note 5"]);
+    assert!(first.body["previous"].is_null());
+
+    let second = app.get(first.body["next"].as_str().unwrap(), Some("alice")).await;
+    assert_eq!(titles(&second), ["cursor note 4", "cursor note 3", "cursor note 2"]);
+    assert!(second.body["next"].is_string());
+    assert!(second.body["previous"].is_string());
+    let back = app.get(second.body["previous"].as_str().unwrap(), Some("alice")).await;
+    assert_eq!(titles(&back), titles(&first));
+
+    let last = app.get(second.body["next"].as_str().unwrap(), Some("alice")).await;
+    assert_eq!(titles(&last), ["cursor note 1"]);
+    assert!(last.body["next"].is_null());
+    let previous = app.get(last.body["previous"].as_str().unwrap(), Some("alice")).await;
+    assert_eq!(titles(&previous), titles(&second));
+
+    for bad in ["cursor=garbage", "cursor=00", "page_size=0", "page_size=11", "ordering=rank"] {
+        assert_eq!(
+            app.get(&format!("{NOTES}?{bad}"), Some("alice")).await.status,
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+    let oversized_pk = format!("cursor=663a{}", "39".repeat(30));
+    assert_eq!(
+        app.get(&format!("{NOTES}?{oversized_pk}"), Some("alice")).await.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    let document = app.get("/openapi.json", None).await;
+    let names: Vec<_> = document.body["paths"][NOTES]["get"]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|parameter| parameter["name"].as_str())
+        .collect();
+    assert!(names.contains(&"cursor"));
+    assert!(names.contains(&"page_size"));
+    assert!(!names.contains(&"ordering"));
 }
 
 #[tokio::test]

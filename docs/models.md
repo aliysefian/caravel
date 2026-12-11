@@ -30,14 +30,16 @@ Register it explicitly and write its migration by hand (nothing is generated):
 | Attribute | Applies to | Meaning |
 |---|---|---|
 | `max_length = N` | String | single-line string, limit counted in characters, enforced server-side |
+| `max_digits = N`, `decimal_places = N` | Decimal | required precision and scale; decimals use JSON strings to preserve precision |
+| `choices = "value:Label,..."` | SeaORM active enum | accepted wire values and select labels; values must be unique |
 | `text` | String | multi-line text, no limit (mutually exclusive with `max_length`; exactly one is required) |
 | `blank` | String | allow the empty string (default: required strings must be non-blank) |
 | `read_only` | any | shown but never writable by clients |
 | `searchable` | String | included in `q=` search (case-insensitive for ASCII on SQLite) |
-| `filterable` | any | allow `filter.<field>=value` equality filtering |
+| `filterable` | non-JSON fields | allow `filter.<field>=value` equality filtering |
 | `no_sort` | any | exclude from sorting (`text` fields are never sortable) |
 | `label = "…"` | any | display label (default: capitalised field name) |
-| `fk = "slug"` | integer | registered target model's admin slug; enables related-record selection when viewable |
+| `fk = "slug"` | integer or UUID | registered target model's admin slug; enables related-record selection when viewable |
 | `fk_table = "table"` | fk | database table name if different from the target slug (for schema checking) |
 | `fk_column = "column"` | fk | target primary-key column if it is not `id` |
 | `unique` | any non-PK | expect a database unique constraint or index (one-to-one fields) |
@@ -48,9 +50,40 @@ foreign keys or indexes. `check_schema` checks these declarations on SQLite and
 PostgreSQL, including their target table/column. It does not check `ON DELETE`,
 `ON UPDATE`, or partial/expression indexes.
 
-Types: `i32`, `i64`, `String`, `bool`, and `Option<_>` of those (nullable). Exactly one `#[sea_orm(primary_key)]`
-field that is an auto-incrementing integer (never client-writable). Required = editable and not `Option`.
-Invalid combinations are compile errors with spans (see `crates/caravel-orm/tests/ui/`).
+Types: `i32`, `i64`, `String`, `bool`, SeaORM/chrono `Date`, `ChronoTime`/`NaiveTime`, UTC `DateTime`, `Decimal`, SeaORM active enums,
+`Uuid`, `Json`, and `Option<_>` of those (nullable). Dates, times and date-times use ISO 8601 strings; decimals use strings;
+UUIDs use canonical hyphenated strings; JSON stays native JSON. Date-times require an RFC 3339 timezone.
+
+Exactly one `#[sea_orm(primary_key)]` is required. It may be an auto-incrementing integer or a UUID declared with
+`auto_increment = false`; Caravel generates UUID v4 values before insert. Primary keys are never client-writable.
+Required = editable and not `Option`. Invalid combinations are compile errors with spans (see
+`crates/caravel-orm/tests/ui/`).
+
+Example extended fields:
+
+```rust
+#[derive(Clone, Debug, PartialEq, Eq, EnumIter, DeriveActiveEnum, serde::Serialize, serde::Deserialize)]
+#[sea_orm(rs_type = "String", db_type = "String(StringLen::N(16))")]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[sea_orm(string_value = "draft")]
+    Draft,
+    #[sea_orm(string_value = "published")]
+    Published,
+}
+
+#[sea_orm(primary_key, auto_increment = false)]
+pub id: Uuid,
+pub event_date: Date,
+pub event_time: ChronoTime,
+pub occurred_at: DateTimeUtc,
+#[sea_orm(column_type = "Decimal(Some((10, 2)))")]
+#[admin(max_digits = 10, decimal_places = 2)]
+pub amount: Decimal,
+#[admin(choices = "draft:Draft,published:Published")]
+pub status: Status,
+pub metadata: Json,
+```
 
 Keep `max_length` and the migration's `string_len` equal, and **check it in your tests**:
 

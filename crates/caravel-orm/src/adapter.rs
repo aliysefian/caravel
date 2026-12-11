@@ -5,6 +5,7 @@ use caravel_core::{
     AdapterError, FieldKind, Filter, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page, PayloadMode, Record,
     SortDirection, etag, validate_payload,
 };
+use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -80,18 +81,39 @@ fn to_value(filter: &Filter, kind: FieldKind) -> Result<Value, AdapterError> {
     match filter.parse_value(kind).map_err(AdapterError::BadRequest)? {
         J::Number(n) => Ok(Value::BigInt(n.as_i64())),
         J::Bool(b) => Ok(Value::Bool(Some(b))),
-        J::String(s) => Ok(Value::String(Some(s))),
-        _ => Err(AdapterError::BadRequest("unsupported filter value".into())),
+        J::String(s) => string_to_value(kind, &s)
+            .ok_or_else(|| AdapterError::BadRequest(format!("invalid value for filter '{}'", filter.field))),
+        J::Object(_) | J::Array(_) | J::Null => {
+            Err(AdapterError::BadRequest("unsupported filter value".into()))
+        }
     }
 }
 
-fn json_to_value(v: &serde_json::Value) -> Value {
+fn string_to_value(kind: FieldKind, raw: &str) -> Option<Value> {
+    match kind {
+        FieldKind::Date => raw.parse::<Date>().ok().map(|value| Value::ChronoDate(Some(value))),
+        FieldKind::Time => raw.parse::<ChronoTime>().ok().map(|value| Value::ChronoTime(Some(value))),
+        FieldKind::DateTime => {
+            raw.parse::<DateTimeUtc>().ok().map(|value| Value::ChronoDateTimeUtc(Some(value)))
+        }
+        FieldKind::Decimal => raw.parse::<Decimal>().ok().map(|value| Value::Decimal(Some(value))),
+        FieldKind::Uuid => raw.parse::<Uuid>().ok().map(|value| Value::Uuid(Some(value))),
+        FieldKind::String | FieldKind::Text | FieldKind::Enum => Some(Value::String(Some(raw.to_owned()))),
+        _ => None,
+    }
+}
+
+fn json_to_value(v: &serde_json::Value, kind: FieldKind) -> Value {
     use serde_json::Value as J;
+    if kind == FieldKind::Json {
+        return Value::Json(Some(Box::new(v.clone())));
+    }
     match v {
         J::Number(n) => Value::BigInt(n.as_i64()),
         J::Bool(b) => Value::Bool(Some(*b)),
-        J::String(s) => Value::String(Some(s.clone())),
-        _ => Value::String(None),
+        J::String(s) => string_to_value(kind, s).expect("model serialization matches field metadata"),
+        J::Array(_) | J::Object(_) => unreachable!("only JSON fields serialize arrays or objects"),
+        J::Null => unreachable!("null handled by caller"),
     }
 }
 
@@ -104,7 +126,7 @@ pub fn unchanged<M: AdminModel>(record: &JsonMap) -> Condition {
         let col = M::column_by_name(f.name).expect("derive keeps these in sync");
         all = match record.get(f.name) {
             None | Some(serde_json::Value::Null) => all.add(col.is_null()),
-            Some(v) => all.add(col.eq(json_to_value(v))),
+            Some(v) => all.add(col.eq(json_to_value(v, f.kind))),
         };
     }
     all
@@ -127,13 +149,37 @@ where
     ActiveOf<M>: ActiveModelTrait<Entity = M::Entity> + ActiveModelBehavior + Send,
     M: IntoActiveModel<ActiveOf<M>>,
 {
-    async fn exists_on(&self, db: &impl ConnectionTrait, id: i64) -> Result<bool, AdapterError> {
-        Ok(M::Entity::find().filter(M::pk_column().eq(id)).count(db).await.map_err(internal)? > 0)
+    /// Typed adapters accept any displayable id for ergonomic direct use. The
+    /// type-erased admin interface uses the string form from the URL.
+    pub async fn get(&self, id: impl ToString) -> Result<Record, AdapterError> {
+        self.find_on(&self.db, &id.to_string()).await.map(|model| model.to_record())
     }
 
-    async fn find_on(&self, db: &impl ConnectionTrait, id: i64) -> Result<M, AdapterError> {
+    pub async fn update(
+        &self,
+        id: impl ToString,
+        payload: JsonMap,
+        partial: bool,
+        expected_etag: Option<&str>,
+    ) -> Result<Record, AdapterError> {
+        self.update_on(&self.db, &id.to_string(), payload, partial, expected_etag).await
+    }
+
+    pub async fn delete(&self, id: impl ToString, expected_etag: Option<&str>) -> Result<(), AdapterError> {
+        self.delete_on(&self.db, &id.to_string(), expected_etag).await
+    }
+
+    fn pk(raw: &str) -> Result<Value, AdapterError> {
+        M::parse_pk(raw).ok_or(AdapterError::NotFound)
+    }
+
+    async fn exists_on(&self, db: &impl ConnectionTrait, id: &str) -> Result<bool, AdapterError> {
+        Ok(M::Entity::find().filter(M::pk_column().eq(Self::pk(id)?)).count(db).await.map_err(internal)? > 0)
+    }
+
+    async fn find_on(&self, db: &impl ConnectionTrait, id: &str) -> Result<M, AdapterError> {
         M::Entity::find()
-            .filter(M::pk_column().eq(id))
+            .filter(M::pk_column().eq(Self::pk(id)?))
             .one(db)
             .await
             .map_err(internal)?
@@ -143,6 +189,7 @@ where
     async fn create_on(&self, db: &impl ConnectionTrait, payload: JsonMap) -> Result<Record, AdapterError> {
         let clean = validate_payload(&M::META, &payload, PayloadMode::Full)?;
         let mut active = <ActiveOf<M> as ActiveModelTrait>::default();
+        M::prepare_create(&mut active);
         M::apply(&mut active, &clean)?;
         let model = active.insert(db).await.map_err(write_error)?;
         Ok(model.to_record())
@@ -151,7 +198,7 @@ where
     async fn update_on(
         &self,
         db: &impl ConnectionTrait,
-        id: i64,
+        id: &str,
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
@@ -188,10 +235,10 @@ where
     async fn delete_on(
         &self,
         db: &impl ConnectionTrait,
-        id: i64,
+        id: &str,
         expected_etag: Option<&str>,
     ) -> Result<(), AdapterError> {
-        let mut del = M::Entity::delete_many().filter(M::pk_column().eq(id));
+        let mut del = M::Entity::delete_many().filter(M::pk_column().eq(Self::pk(id)?));
         if let Some(expected) = expected_etag {
             let existing = self.find_on(db, id).await?;
             let before = existing.to_record();
@@ -269,19 +316,25 @@ where
         })
     }
 
-    async fn get(&self, id: i64) -> Result<Record, AdapterError> {
+    async fn get(&self, id: &str) -> Result<Record, AdapterError> {
         Ok(self.find_on(&self.db, id).await?.to_record())
     }
 
-    async fn lookup(&self, ids: &[i64]) -> Result<Vec<Record>, AdapterError> {
+    async fn lookup(&self, ids: &[String]) -> Result<Vec<Record>, AdapterError> {
         if ids.is_empty() {
             return Ok(vec![]);
         }
-        let rows = M::Entity::find()
-            .filter(M::pk_column().is_in(ids.iter().copied()))
-            .all(&self.db)
-            .await
-            .map_err(internal)?;
+        let values = ids
+            .iter()
+            .map(|id| {
+                Self::pk(id).map_err(|error| match error {
+                    AdapterError::NotFound => AdapterError::BadRequest("invalid record id".into()),
+                    other => other,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let rows =
+            M::Entity::find().filter(M::pk_column().is_in(values)).all(&self.db).await.map_err(internal)?;
         Ok(rows.iter().map(M::to_record).collect())
     }
 
@@ -295,7 +348,7 @@ where
 
     async fn update(
         &self,
-        id: i64,
+        id: &str,
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
@@ -306,7 +359,7 @@ where
     async fn update_in(
         &self,
         txn: &DatabaseTransaction,
-        id: i64,
+        id: &str,
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
@@ -314,14 +367,14 @@ where
         self.update_on(txn, id, payload, partial, expected_etag).await
     }
 
-    async fn delete(&self, id: i64, expected_etag: Option<&str>) -> Result<(), AdapterError> {
+    async fn delete(&self, id: &str, expected_etag: Option<&str>) -> Result<(), AdapterError> {
         self.delete_on(&self.db, id, expected_etag).await
     }
 
     async fn delete_in(
         &self,
         txn: &DatabaseTransaction,
-        id: i64,
+        id: &str,
         expected_etag: Option<&str>,
     ) -> Result<(), AdapterError> {
         self.delete_on(txn, id, expected_etag).await

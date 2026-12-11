@@ -289,6 +289,7 @@ where
             "id",
             match h.meta.primary_key().kind {
                 caravel_core::FieldKind::Integer => serde_json::json!({"type": "integer", "format": "int64"}),
+                caravel_core::FieldKind::Uuid => serde_json::json!({"type": "string", "format": "uuid"}),
                 _ => serde_json::json!({"type": "string"}),
             },
         ));
@@ -324,6 +325,7 @@ where
         ok_description: "Success.".into(),
         ok_schema,
         ok_headers: None,
+        not_modified: false,
         problems,
         security: security(policy, slug, op),
     };

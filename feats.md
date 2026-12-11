@@ -98,11 +98,12 @@ completed successfully on the corresponding GitHub-hosted runners; local Rust 1.
 | P0 | Foreign keys: `#[admin(fk)]`, related-record display, select/autocomplete widget | admin + REST (id in DTO, expand optional); FK-violation tests on both DBs |
 | P0 | `makemigrations`: generate a reviewable migration *file* from model vs. schema diff | never auto-applies; destructive ops need an explicit flag in the file; tests on both DBs (ADR) |
 | P1 | Validators: unique (DB-backed), ranges, regex, custom `fn` hooks, model-level `clean()` | shared by admin and REST; field-level 422s |
-| P1 | REST: related-object serializers (nested read, id write), limit/offset and cursor pagination | `Pagination` trait impls; boundary tests; OpenAPI params |
+| P1 | [x] REST: limit/offset and cursor pagination | `Pagination` trait impls; boundary tests; OpenAPI params |
+| P1 | REST: related-object serializers (nested read, id write) | explicit read expansion and allowlisted id writes; hostile cases |
 | P1 | Admin list features: range and multi-value filters, full-text search (SQLite FTS5 / PG tsvector), column chooser | allowlisted, parameterised; injection regressions |
 | P1 | Bulk delete/update with confirmation (admin + REST bulk endpoints) | permission-checked per row, audited, `If-Match` semantics defined |
 | P2 | CSV/JSON export | streaming; permission-checked; size cap |
-| P2 | Read caching: `If-None-Match` → 304 | admin and REST |
+| P2 | [x] Read caching: `If-None-Match` → 304 | admin and REST |
 | P2 | Groups/roles and a row-level permission hook | ADR; migrations with stable names |
 
 ### M4 — Beyond one box (auth, apps, operations)

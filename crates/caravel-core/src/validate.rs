@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::str::FromStr;
 
 use crate::{FieldKind, FieldMeta, JsonMap, ModelMeta, ValidationErrors};
 
@@ -58,6 +59,41 @@ fn validate_value(field: &FieldMeta, value: &Value) -> Result<Value, String> {
     match field.kind {
         FieldKind::Boolean => value.as_bool().map(Value::Bool).ok_or_else(|| "Must be true or false.".into()),
         FieldKind::Integer => value.as_i64().map(Value::from).ok_or_else(|| "Must be an integer.".into()),
+        FieldKind::Date => {
+            let raw = string_value(value, "Must be an ISO 8601 date (YYYY-MM-DD).")?;
+            chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+                .map(|_| Value::String(raw.to_owned()))
+                .map_err(|_| "Must be an ISO 8601 date (YYYY-MM-DD).".into())
+        }
+        FieldKind::Time => {
+            let raw = string_value(value, "Must be an ISO 8601 time (HH:MM:SS).")?;
+            chrono::NaiveTime::parse_from_str(raw, "%H:%M:%S%.f")
+                .map(|time| Value::String(time.to_string()))
+                .map_err(|_| "Must be an ISO 8601 time (HH:MM:SS).".into())
+        }
+        FieldKind::DateTime => {
+            let raw = string_value(value, "Must be an ISO 8601 date-time.")?;
+            chrono::DateTime::parse_from_rfc3339(raw)
+                .map(|_| Value::String(raw.to_owned()))
+                .map_err(|_| "Must be an ISO 8601 date-time with a timezone.".into())
+        }
+        FieldKind::Decimal => validate_decimal(field, value),
+        FieldKind::Enum => {
+            let raw = string_value(value, "Must be one of the available choices.")?;
+            field
+                .choices
+                .iter()
+                .any(|choice| choice.value == raw)
+                .then(|| Value::String(raw.to_owned()))
+                .ok_or_else(|| "Must be one of the available choices.".into())
+        }
+        FieldKind::Uuid => {
+            let raw = string_value(value, "Must be a valid UUID.")?;
+            uuid::Uuid::parse_str(raw)
+                .map(|uuid| Value::String(uuid.hyphenated().to_string()))
+                .map_err(|_| "Must be a valid UUID.".into())
+        }
+        FieldKind::Json => Ok(value.clone()),
         FieldKind::String | FieldKind::Text => {
             let s = value.as_str().ok_or("Must be a string.")?;
             if s.contains('\0') {
@@ -79,6 +115,29 @@ fn validate_value(field: &FieldMeta, value: &Value) -> Result<Value, String> {
     }
 }
 
+fn string_value<'a>(value: &'a Value, message: &str) -> Result<&'a str, String> {
+    value.as_str().ok_or_else(|| message.to_owned())
+}
+
+fn validate_decimal(field: &FieldMeta, value: &Value) -> Result<Value, String> {
+    let raw = string_value(value, "Must be a decimal encoded as a string.")?;
+    let decimal = rust_decimal::Decimal::from_str(raw).map_err(|_| "Must be a valid decimal.".to_owned())?;
+    let normalized = decimal.to_string();
+    let unsigned = normalized.strip_prefix('-').unwrap_or(&normalized);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let whole_digits = whole.trim_start_matches('0').len() as u32;
+    let fraction_digits = fraction.len() as u32;
+    let max_digits = field.max_digits.expect("decimal metadata includes max_digits");
+    let decimal_places = field.decimal_places.expect("decimal metadata includes decimal_places");
+    let total_digits = (whole_digits + fraction_digits).max(1);
+    if fraction_digits > decimal_places || total_digits > max_digits {
+        return Err(format!(
+            "Ensure this value has at most {max_digits} digits in total and {decimal_places} decimal places."
+        ));
+    }
+    Ok(Value::String(normalized))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -91,6 +150,9 @@ mod tests {
             label: "Id",
             kind: FieldKind::Integer,
             max_length: None,
+            max_digits: None,
+            decimal_places: None,
+            choices: &[],
             nullable: false,
             primary_key: true,
             auto: true,
@@ -107,6 +169,9 @@ mod tests {
             label: "Title",
             kind: FieldKind::String,
             max_length: Some(5),
+            max_digits: None,
+            decimal_places: None,
+            choices: &[],
             nullable: false,
             primary_key: false,
             auto: false,
@@ -123,6 +188,9 @@ mod tests {
             label: "Note",
             kind: FieldKind::Text,
             max_length: None,
+            max_digits: None,
+            decimal_places: None,
+            choices: &[],
             nullable: true,
             primary_key: false,
             auto: false,
@@ -139,6 +207,9 @@ mod tests {
             label: "Live",
             kind: FieldKind::Boolean,
             max_length: None,
+            max_digits: None,
+            decimal_places: None,
+            choices: &[],
             nullable: false,
             primary_key: false,
             auto: false,
@@ -222,6 +293,65 @@ mod tests {
             validate_payload(&META, &obj(json!({"title":"a","live":true,"note":""})), PayloadMode::Full)
                 .is_ok()
         );
+    }
+
+    fn extended_field(kind: FieldKind) -> FieldMeta {
+        FieldMeta {
+            name: "value",
+            label: "Value",
+            kind,
+            max_length: None,
+            max_digits: (kind == FieldKind::Decimal).then_some(5),
+            decimal_places: (kind == FieldKind::Decimal).then_some(2),
+            choices: if kind == FieldKind::Enum {
+                &[crate::ChoiceMeta { value: "open", label: "Open" }]
+            } else {
+                &[]
+            },
+            nullable: false,
+            primary_key: false,
+            auto: false,
+            editable: true,
+            blank: false,
+            sortable: true,
+            filterable: false,
+            searchable: false,
+            foreign_key: None,
+            unique: false,
+        }
+    }
+
+    #[test]
+    fn validates_and_normalizes_extended_field_values() {
+        for (kind, input, expected) in [
+            (FieldKind::Date, json!("2026-12-11"), json!("2026-12-11")),
+            (FieldKind::Time, json!("08:30:00.500"), json!("08:30:00.500")),
+            (FieldKind::DateTime, json!("2026-12-11T08:30:00+03:30"), json!("2026-12-11T08:30:00+03:30")),
+            (FieldKind::Decimal, json!("001.20"), json!("1.20")),
+            (FieldKind::Enum, json!("open"), json!("open")),
+            (
+                FieldKind::Uuid,
+                json!("550E8400-E29B-41D4-A716-446655440000"),
+                json!("550e8400-e29b-41d4-a716-446655440000"),
+            ),
+        ] {
+            assert_eq!(validate_value(&extended_field(kind), &input).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_hostile_extended_field_values() {
+        for (kind, input) in [
+            (FieldKind::Date, json!("2026-02-31")),
+            (FieldKind::Time, json!("25:00:00")),
+            (FieldKind::DateTime, json!("2026-12-11 08:30:00")),
+            (FieldKind::Decimal, json!("9999.99")),
+            (FieldKind::Decimal, json!(1.25)),
+            (FieldKind::Enum, json!("' OR 1=1 --")),
+            (FieldKind::Uuid, json!("not-a-uuid")),
+        ] {
+            assert!(validate_value(&extended_field(kind), &input).is_err(), "{kind:?}: {input}");
+        }
     }
 
     #[test]

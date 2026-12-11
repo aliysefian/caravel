@@ -19,9 +19,12 @@
 * **Admin owns the auth tables.** REST reaches them through the `Authenticator`/`AuditSink` traits (ADR-0015), so it never depends on
   the admin crate, but accounts are still admin accounts. If non-admin users arrive, auth should probably move to its own crate (a ninth
   crate needs approval).
-* **ID model.** Only one auto-increment integer primary key; the API routes parse ids as `i64`.
-* **Feature coverage of fields:** no dates/decimals/enums/custom validators. Model relations and foreign-key selectors
-  support integer IDs; nested relation writes and automatic related-object serialization are not implemented.
+* **ID model.** Admin models support one auto-increment integer or framework-generated UUID primary key. Composite and
+  application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
+  integer `record_id` column is null.
+* **Feature coverage of fields:** dates, times, UTC date-times, precision-bounded decimals, explicit enums, UUIDs and JSON are
+  implemented and pass SQLite tests; the new field-type fixture has not yet run on PostgreSQL in this worktree. Custom
+  model validators remain unimplemented. Nested relation writes and automatic related-object serialization are not implemented.
 * **Distribution.** Not published; generated projects use path dependencies. `frontend/dist` is not committed, so a
   crates.io package would need it included. Rust 1.98 is the declared MSRV. The bare crate name `caravel` is taken on crates.io; the
   six `caravel-*` names were free on 2026-12-06.
@@ -65,7 +68,7 @@
   CLI grants and custom actions performing SQL directly remain best-effort. A no-op update (empty PATCH) writes and audits nothing.
 * **Fail-closed DTOs:** a request/patch/update DTO whose schema is not a plain object (`#[serde(flatten)]`, enums) cannot be used with a ViewSet or `Body`
   (500 at request time, logged); use a plain struct.
-* **Only the admin's id model has been exercised:** one auto-increment integer primary key (`Pk = i32`/`i64`); string or composite keys are untested.
+* **REST primary keys:** typed `Pk` values include integer and UUID-compatible SeaORM values; composite keys are unsupported.
 * **PostgreSQL prepared-statement hazard (fixed, but worth knowing):** sqlx caches statements per connection by SQL text; binding the same
   query with different integer widths (`int4` vs `int8`) fails on PostgreSQL. Admin and REST both bind ids as `i64`; SeaORM's no-op
   `update()` re-select binds `i32`, which is why empty PATCHes no longer call it. Any new code path that binds ids must use the same width.

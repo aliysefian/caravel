@@ -1,7 +1,12 @@
 // Thin client for the Caravel admin API. Everything the UI renders is driven by
 // the metadata returned from /models; nothing here knows about a specific model.
 
-export type FieldKind = 'integer' | 'string' | 'text' | 'boolean'
+export type FieldKind = 'integer' | 'string' | 'text' | 'boolean' | 'date' | 'time' | 'datetime' | 'decimal' | 'enum' | 'uuid' | 'json'
+
+export interface ChoiceMeta {
+  value: string
+  label: string
+}
 
 export interface ForeignKeyMeta {
   model: string
@@ -14,6 +19,9 @@ export interface FieldMeta {
   label: string
   kind: FieldKind
   max_length: number | null
+  max_digits: number | null
+  decimal_places: number | null
+  choices: ChoiceMeta[]
   nullable: boolean
   primary_key: boolean
   auto: boolean

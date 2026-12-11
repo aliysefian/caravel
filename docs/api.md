@@ -46,8 +46,8 @@ entries share a transaction; login/logout and CLI changes are still logged best-
 | `GET /models/{slug}` | `ModelMeta` |
 
 `ModelMeta`: `name, slug, verbose_name, verbose_name_plural, fields[]`.
-`FieldMeta`: `name, label, kind (integer|string|text|boolean), max_length, nullable, primary_key, auto, editable,
-blank, sortable, filterable, searchable`.
+`FieldMeta`: `name, label, kind (integer|string|text|boolean|date|time|datetime|decimal|enum|uuid|json), max_length,
+max_digits, decimal_places, choices, nullable, primary_key, auto, editable, blank, sortable, filterable, searchable`.
 
 ## Records
 
@@ -55,7 +55,7 @@ blank, sortable, filterable, searchable`.
 |---|---|---|---|
 | `GET /models/{slug}/records` | view | — | `200 {"results":[…],"total","page","per_page"}` |
 | `POST /models/{slug}/records` | add | | `201` record + `ETag` |
-| `GET /models/{slug}/records/{id}` | view | | `200` record + `ETag` |
+| `GET /models/{slug}/records/{id}` | view | `If-None-Match` optional | `200` record + `ETag`, or empty `304` when unchanged |
 | `PUT /models/{slug}/records/{id}` | change | `If-Match` **required** | `200` record + new `ETag`; full replacement, all required fields |
 | `PATCH /models/{slug}/records/{id}` | change | `If-Match` **required** | `200` record + new `ETag`; only supplied fields |
 | `DELETE /models/{slug}/records/{id}` | delete | `If-Match` **required** | `204` |
@@ -81,6 +81,8 @@ Any other parameter, or a field outside the allowlist, is **400**.
 ### Concurrency
 
 * Reads return `ETag: "<32 hex>"` — a hash of the record's current field values.
+* A retrieve may send `If-None-Match`; a current strong or weak validator, a matching list item, or `*` returns an empty
+  **304** with the current `ETag`.
 * `PUT`/`PATCH`/`DELETE` must send `If-Match: "<etag>"`. Missing → **428**. `*`, lists, unquoted or non-hex → **400**.
   Stale → **412** and nothing is written. The write itself is a single conditional SQL statement, so two clients
   holding the same ETag cannot both succeed.

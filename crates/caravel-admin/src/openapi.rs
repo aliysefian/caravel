@@ -23,9 +23,25 @@ fn field_schema(f: &FieldMeta) -> Value {
         FieldKind::Boolean => json!({ "type": "boolean" }),
         FieldKind::String => json!({ "type": "string" }),
         FieldKind::Text => json!({ "type": "string" }),
+        FieldKind::Date => json!({ "type": "string", "format": "date" }),
+        FieldKind::Time => json!({ "type": "string", "format": "time" }),
+        FieldKind::DateTime => json!({ "type": "string", "format": "date-time" }),
+        FieldKind::Decimal => json!({ "type": "string", "format": "decimal" }),
+        FieldKind::Enum => json!({
+            "type": "string",
+            "enum": f.choices.iter().map(|choice| choice.value).collect::<Vec<_>>(),
+        }),
+        FieldKind::Uuid => json!({ "type": "string", "format": "uuid" }),
+        FieldKind::Json => json!({}),
     };
     if let Some(max) = f.max_length {
         s["maxLength"] = json!(max);
+    }
+    if let Some(max_digits) = f.max_digits {
+        s["x-max-digits"] = json!(max_digits);
+    }
+    if let Some(decimal_places) = f.decimal_places {
+        s["x-decimal-places"] = json!(decimal_places);
     }
     if matches!(f.kind, FieldKind::String | FieldKind::Text) && !f.blank && !f.nullable {
         s["minLength"] = json!(1);
@@ -74,6 +90,15 @@ fn r(name: &str) -> Value {
 
 fn param_ref(name: &str) -> Value {
     json!({ "$ref": format!("#/components/parameters/{name}") })
+}
+
+fn id_parameter(meta: &ModelMeta) -> Value {
+    let schema = match meta.primary_key().kind {
+        FieldKind::Integer => json!({ "type": "integer", "format": "int64" }),
+        FieldKind::Uuid => json!({ "type": "string", "format": "uuid" }),
+        _ => json!({ "type": "string" }),
+    };
+    json!({ "name": "id", "in": "path", "required": true, "schema": schema })
 }
 
 fn security() -> Value {
@@ -155,7 +180,7 @@ fn model_paths(
         paths.insert(format!("/models/{slug}/choices"), json!({ "get": {
             "tags": [tag], "operationId": format!("{slug}_choices"), "summary": format!("Find {} by id", meta.verbose_name_plural),
             "security": security(), "parameters": [{ "name": "ids", "in": "query", "required": true,
-                "description": "One to 100 comma-separated integer ids.", "schema": { "type": "string" } }],
+                "description": "One to 100 comma-separated record ids.", "schema": { "type": "string" } }],
             "responses": { "200": { "description": "Matching records", "content": { "application/json": { "schema": {
                 "type": "array", "items": { "$ref": format!("#/components/schemas/{name}") }
             } } } }, "400": r("BadRequest"), "401": r("Unauthorized"), "404": r("NotFound") },
@@ -215,8 +240,10 @@ fn model_paths(
             json!({
                 "tags": [tag], "operationId": format!("{slug}_get"), "summary": format!("Retrieve a {}", meta.verbose_name),
                 "description": "The `ETag` response header is the version you must send back as `If-Match` when updating or deleting.",
-                "security": security(), "parameters": [param_ref("Id")],
-                "responses": { "200": record_response("The record"), "401": r("Unauthorized"), "404": r("NotFound") },
+                "security": security(), "parameters": [id_parameter(meta), param_ref("IfNoneMatch")],
+                "responses": { "200": record_response("The record"),
+                    "304": { "description": "Not modified", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } } },
+                    "401": r("Unauthorized"), "404": r("NotFound") },
             }),
         );
     }
@@ -229,7 +256,7 @@ fn model_paths(
                     "summary": format!("{summary} a {}", meta.verbose_name),
                     "description": if partial { "Only the supplied fields change." } else { "Every required field must be supplied." },
                     "security": security(),
-                    "parameters": [param_ref("Id"), param_ref("CsrfToken"), param_ref("IfMatch")],
+                    "parameters": [id_parameter(meta), param_ref("CsrfToken"), param_ref("IfMatch")],
                     "requestBody": json_body(&format!("{name}{}", if partial { "Patch" } else { "Input" })),
                     "responses": { "200": record_response("The updated record"), "400": r("BadRequest"), "401": r("Unauthorized"),
                                    "403": r("Forbidden"), "404": r("NotFound"), "412": r("PreconditionFailed"),
@@ -244,7 +271,7 @@ fn model_paths(
             json!({
                 "tags": [tag], "operationId": format!("{slug}_delete"), "summary": format!("Delete a {}", meta.verbose_name),
                 "security": security(),
-                "parameters": [param_ref("Id"), param_ref("CsrfToken"), param_ref("IfMatch")],
+                "parameters": [id_parameter(meta), param_ref("CsrfToken"), param_ref("IfMatch")],
                 "responses": { "204": { "description": "Deleted" }, "400": r("BadRequest"), "401": r("Unauthorized"),
                                "403": r("Forbidden"), "404": r("NotFound"), "412": r("PreconditionFailed"),
                                "422": r("ValidationFailed"), "428": r("PreconditionRequired") },
@@ -362,8 +389,10 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "name": { "type": "string" }, "slug": { "type": "string" }, "verbose_name": { "type": "string" }, "verbose_name_plural": { "type": "string" },
             "unique_together": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
             "fields": { "type": "array", "items": { "type": "object", "properties": {
-                "name": { "type": "string" }, "label": { "type": "string" }, "kind": { "type": "string", "enum": ["integer", "string", "text", "boolean"] },
-                "max_length": { "type": "integer", "nullable": true }, "nullable": { "type": "boolean" }, "primary_key": { "type": "boolean" },
+                "name": { "type": "string" }, "label": { "type": "string" }, "kind": { "type": "string", "enum": ["integer", "string", "text", "boolean", "date", "datetime", "decimal", "enum", "uuid", "json"] },
+                "max_length": { "type": "integer", "nullable": true }, "max_digits": { "type": "integer", "nullable": true },
+                "decimal_places": { "type": "integer", "nullable": true }, "choices": { "type": "array", "items": { "type": "object", "properties": { "value": { "type": "string" }, "label": { "type": "string" } } } },
+                "nullable": { "type": "boolean" }, "primary_key": { "type": "boolean" },
                 "auto": { "type": "boolean" }, "editable": { "type": "boolean" }, "blank": { "type": "boolean" },
                 "sortable": { "type": "boolean" }, "filterable": { "type": "boolean" }, "searchable": { "type": "boolean" },
                 "unique": { "type": "boolean" }, "foreign_key": { "type": "object", "nullable": true, "properties": {
@@ -399,6 +428,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
                 "PerPage": { "name": "per_page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": MAX_PER_PAGE, "default": 25 } },
                 "CsrfToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "description": "From `GET /session` or the login response.", "schema": { "type": "string" } },
                 "IfMatch": { "name": "If-Match", "in": "header", "required": true, "description": "The quoted `ETag` of the version you are changing, e.g. `\"69d5…\"`.", "schema": { "type": "string" } },
+                "IfNoneMatch": { "name": "If-None-Match", "in": "header", "required": false, "description": "Return 304 without a body when this validator still matches.", "schema": { "type": "string" } },
             },
             "responses": {
                 "BadRequest": err_resp("Malformed request, unknown parameter, or a field outside the sort/filter allowlist", error.clone()),

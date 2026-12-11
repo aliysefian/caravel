@@ -1,0 +1,5 @@
+error: Decimal fields require `max_digits` and `decimal_places`
+ --> tests/ui/fail_decimal_without_precision.rs:9:13
+  |
+9 |     amount: Decimal,
+  |             ^^^^^^^

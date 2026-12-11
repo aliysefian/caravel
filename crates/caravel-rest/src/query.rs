@@ -9,6 +9,7 @@ use axum::extract::{FromRequestParts, Query};
 use axum::http::request::Parts;
 use caravel_core::{FieldKind, ModelMeta, SortDirection};
 use caravel_orm::AdminModel;
+use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
 use sea_orm::{ColumnTrait, Order, QueryFilter, QueryOrder, Select, Value};
 use serde_json::{Value as Json, json};
@@ -36,16 +37,28 @@ impl<S: Send + Sync> FromRequestParts<S> for QueryPairs {
 // ----- pagination ---------------------------------------------------------
 
 /// A resolved window: what the database is asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageRequest {
     pub page: u64,
     pub page_size: u64,
     pub offset: u64,
+    pub cursor: Option<CursorRequest>,
 }
 
-/// Pagination strategy. [`PageNumberPagination`] is the only implementation shipped; limit/offset or
-/// cursor styles plug in here (a cursor style also needs keyset ordering, which this offset-shaped
-/// contract does not model; see `docs/rest-framework.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CursorRequest {
+    pub value: Option<String>,
+    pub reverse: bool,
+}
+
+pub struct PageData {
+    pub results: Vec<Json>,
+    pub first: Option<String>,
+    pub last: Option<String>,
+    pub has_more: bool,
+}
+
+/// Pagination strategy used by page-number, limit/offset and primary-key cursor implementations.
 pub trait Pagination: Send + Sync {
     fn parse(&self, params: &mut Params) -> Result<PageRequest, RestError>;
     /// Wrap a page of already-rendered items. `path` is the request path and `query` contains
@@ -54,7 +67,7 @@ pub trait Pagination: Send + Sync {
         &self,
         req: &PageRequest,
         total: u64,
-        results: Vec<Json>,
+        page: PageData,
         path: &str,
         query: &[(String, String)],
     ) -> Json;
@@ -62,6 +75,10 @@ pub trait Pagination: Send + Sync {
     fn openapi_parameters(&self) -> Vec<Json>;
     /// JSON Schema of the envelope, given a `$ref` to the item schema.
     fn envelope_schema(&self, item: Json) -> Json;
+    /// Whether the resource's client-controlled `ordering` parameter is compatible with this strategy.
+    fn supports_ordering(&self) -> bool {
+        true
+    }
 }
 
 /// `?page=2&page_size=25`. Both are bounded; `page_size` can never exceed `max_page_size`.
@@ -104,14 +121,14 @@ impl Pagination for PageNumberPagination {
             .checked_mul(page_size)
             .filter(|o| *o <= i64::MAX as u64)
             .ok_or_else(|| RestError::invalid("page is out of range."))?;
-        Ok(PageRequest { page, page_size, offset })
+        Ok(PageRequest { page, page_size, offset, cursor: None })
     }
 
     fn envelope(
         &self,
         req: &PageRequest,
         total: u64,
-        results: Vec<Json>,
+        page: PageData,
         path: &str,
         query: &[(String, String)],
     ) -> Json {
@@ -138,7 +155,7 @@ impl Pagination for PageNumberPagination {
             "previous": previous_page.map(link),
             "next_page": next_page,
             "previous_page": previous_page,
-            "results": results,
+            "results": page.results,
         })
     }
 
@@ -176,6 +193,244 @@ impl Pagination for PageNumberPagination {
     }
 }
 
+/// `?limit=25&offset=0`, compatible with clients that address list windows directly.
+#[derive(Debug, Clone)]
+pub struct LimitOffsetPagination {
+    pub default_limit: u64,
+    pub max_limit: u64,
+}
+
+impl Default for LimitOffsetPagination {
+    fn default() -> Self {
+        Self { default_limit: 25, max_limit: 100 }
+    }
+}
+
+impl LimitOffsetPagination {
+    pub fn new(default_limit: u64, max_limit: u64) -> Self {
+        assert!(default_limit >= 1 && default_limit <= max_limit, "default limit must be within 1..=max");
+        Self { default_limit, max_limit }
+    }
+}
+
+impl Pagination for LimitOffsetPagination {
+    fn parse(&self, params: &mut Params) -> Result<PageRequest, RestError> {
+        let limit = params.take_u64("limit")?.unwrap_or(self.default_limit);
+        let offset = params.take_u64("offset")?.unwrap_or(0);
+        if limit == 0 || limit > self.max_limit {
+            return Err(RestError::invalid(format!("limit must be between 1 and {}.", self.max_limit)));
+        }
+        if offset > i64::MAX as u64 {
+            return Err(RestError::invalid("offset is out of range."));
+        }
+        Ok(PageRequest { page: offset / limit + 1, page_size: limit, offset, cursor: None })
+    }
+
+    fn envelope(
+        &self,
+        req: &PageRequest,
+        total: u64,
+        page: PageData,
+        path: &str,
+        query: &[(String, String)],
+    ) -> Json {
+        let next_offset = req.offset.checked_add(req.page_size).filter(|offset| *offset < total);
+        let previous_offset = (req.offset > 0).then(|| req.offset.saturating_sub(req.page_size));
+        let link = |offset: u64| {
+            let mut serializer = form_urlencoded::Serializer::new(String::new());
+            serializer.extend_pairs(
+                query
+                    .iter()
+                    .filter(|(key, _)| key != "offset")
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            );
+            serializer.append_pair("offset", &offset.to_string());
+            format!("{path}?{}", serializer.finish())
+        };
+        json!({
+            "count": total,
+            "limit": req.page_size,
+            "offset": req.offset,
+            "next": next_offset.map(link),
+            "previous": previous_offset.map(link),
+            "results": page.results,
+        })
+    }
+
+    fn openapi_parameters(&self) -> Vec<Json> {
+        vec![
+            query_param(
+                "limit",
+                "Maximum number of items to return.",
+                json!({"type": "integer", "minimum": 1, "maximum": self.max_limit, "default": self.default_limit}),
+            ),
+            query_param(
+                "offset",
+                "Zero-based number of matching items to skip.",
+                json!({"type": "integer", "minimum": 0, "default": 0}),
+            ),
+        ]
+    }
+
+    fn envelope_schema(&self, item: Json) -> Json {
+        json!({
+            "type": "object",
+            "required": ["count", "limit", "offset", "next", "previous", "results"],
+            "properties": {
+                "count": {"type": "integer", "format": "int64", "minimum": 0, "description": "Total items matching the query, after authorization scoping."},
+                "limit": {"type": "integer", "format": "int64", "minimum": 1, "maximum": self.max_limit},
+                "offset": {"type": "integer", "format": "int64", "minimum": 0},
+                "next": {"type": ["string", "null"], "description": "Root-relative URL of the next window, or null."},
+                "previous": {"type": ["string", "null"], "description": "Root-relative URL of the previous window, or null."},
+                "results": {"type": "array", "items": item},
+            }
+        })
+    }
+}
+
+/// Opaque primary-key cursor pagination. Results are ordered by primary key descending; custom
+/// `ordering` is rejected because a keyset cursor must match the database ordering it represents.
+#[derive(Debug, Clone)]
+pub struct CursorPagination {
+    pub default_page_size: u64,
+    pub max_page_size: u64,
+}
+
+impl Default for CursorPagination {
+    fn default() -> Self {
+        Self { default_page_size: 25, max_page_size: 100 }
+    }
+}
+
+impl CursorPagination {
+    pub fn new(default_page_size: u64, max_page_size: u64) -> Self {
+        assert!(
+            default_page_size >= 1 && default_page_size <= max_page_size,
+            "default page size must be within 1..=max"
+        );
+        Self { default_page_size, max_page_size }
+    }
+}
+
+impl Pagination for CursorPagination {
+    fn parse(&self, params: &mut Params) -> Result<PageRequest, RestError> {
+        if params.contains("ordering") {
+            return Err(RestError::invalid("Cursor pagination does not support custom ordering."));
+        }
+        let page_size = params.take_u64("page_size")?.unwrap_or(self.default_page_size);
+        if page_size == 0 || page_size > self.max_page_size || page_size >= i64::MAX as u64 {
+            return Err(RestError::invalid(format!(
+                "page_size must be between 1 and {}.",
+                self.max_page_size
+            )));
+        }
+        let cursor = params.take("cursor").map(|raw| decode_cursor(&raw)).transpose()?;
+        Ok(PageRequest {
+            page: 1,
+            page_size,
+            offset: 0,
+            cursor: Some(cursor.unwrap_or(CursorRequest { value: None, reverse: false })),
+        })
+    }
+
+    fn envelope(
+        &self,
+        req: &PageRequest,
+        total: u64,
+        page: PageData,
+        path: &str,
+        query: &[(String, String)],
+    ) -> Json {
+        let cursor = req.cursor.as_ref().expect("cursor pagination creates cursor requests");
+        let next_cursor = if cursor.reverse {
+            cursor.value.as_ref().and(page.last.as_deref()).map(|value| encode_cursor(value, false))
+        } else if page.has_more {
+            page.last.as_deref().map(|value| encode_cursor(value, false))
+        } else {
+            None
+        };
+        let previous_cursor = if cursor.reverse {
+            page.has_more.then_some(page.first.as_deref()).flatten().map(|value| encode_cursor(value, true))
+        } else {
+            cursor.value.as_ref().and(page.first.as_deref()).map(|value| encode_cursor(value, true))
+        };
+        let link = |token: String| {
+            let mut serializer = form_urlencoded::Serializer::new(String::new());
+            serializer.extend_pairs(
+                query
+                    .iter()
+                    .filter(|(key, _)| key != "cursor")
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            );
+            serializer.append_pair("cursor", &token);
+            format!("{path}?{}", serializer.finish())
+        };
+        json!({
+            "count": total,
+            "page_size": req.page_size,
+            "next": next_cursor.map(link),
+            "previous": previous_cursor.map(link),
+            "results": page.results,
+        })
+    }
+
+    fn openapi_parameters(&self) -> Vec<Json> {
+        vec![
+            query_param(
+                "cursor",
+                "Opaque cursor returned by a previous response.",
+                json!({"type": "string", "maxLength": 512}),
+            ),
+            query_param(
+                "page_size",
+                "Items per page.",
+                json!({"type": "integer", "minimum": 1, "maximum": self.max_page_size, "default": self.default_page_size}),
+            ),
+        ]
+    }
+
+    fn envelope_schema(&self, item: Json) -> Json {
+        json!({
+            "type": "object",
+            "required": ["count", "page_size", "next", "previous", "results"],
+            "properties": {
+                "count": {"type": "integer", "format": "int64", "minimum": 0},
+                "page_size": {"type": "integer", "format": "int64", "minimum": 1, "maximum": self.max_page_size},
+                "next": {"type": ["string", "null"]},
+                "previous": {"type": ["string", "null"]},
+                "results": {"type": "array", "items": item},
+            }
+        })
+    }
+
+    fn supports_ordering(&self) -> bool {
+        false
+    }
+}
+
+fn encode_cursor(value: &str, reverse: bool) -> String {
+    let raw = format!("{}:{value}", if reverse { 'r' } else { 'f' });
+    raw.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn decode_cursor(raw: &str) -> Result<CursorRequest, RestError> {
+    if raw.is_empty() || raw.len() > 512 || !raw.len().is_multiple_of(2) {
+        return Err(RestError::invalid("cursor is invalid."));
+    }
+    let bytes = (0..raw.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&raw[i..i + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| RestError::invalid("cursor is invalid."))?;
+    let decoded = String::from_utf8(bytes).map_err(|_| RestError::invalid("cursor is invalid."))?;
+    let (direction, value) =
+        decoded.split_once(':').ok_or_else(|| RestError::invalid("cursor is invalid."))?;
+    if value.is_empty() || !matches!(direction, "f" | "r") {
+        return Err(RestError::invalid("cursor is invalid."));
+    }
+    Ok(CursorRequest { value: Some(value.to_owned()), reverse: direction == "r" })
+}
+
 pub(crate) fn query_param(name: &str, description: &str, schema: Json) -> Json {
     json!({"name": name, "in": "query", "required": false, "description": description, "schema": schema})
 }
@@ -199,6 +454,10 @@ impl Params {
     pub fn take(&mut self, name: &str) -> Option<String> {
         let i = self.0.iter().position(|(k, _)| k == name)?;
         Some(self.0.remove(i).1)
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.0.iter().any(|(key, _)| key == name)
     }
 
     pub fn take_u64(&mut self, name: &str) -> Result<Option<u64>, RestError> {
@@ -256,7 +515,14 @@ impl FilterOp {
     fn valid_for(self, kind: FieldKind) -> bool {
         match self {
             FilterOp::Exact => true,
-            FilterOp::Gt | FilterOp::Gte | FilterOp::Lt | FilterOp::Lte => kind == FieldKind::Integer,
+            FilterOp::Gt | FilterOp::Gte | FilterOp::Lt | FilterOp::Lte => matches!(
+                kind,
+                FieldKind::Integer
+                    | FieldKind::Date
+                    | FieldKind::Time
+                    | FieldKind::DateTime
+                    | FieldKind::Decimal
+            ),
             FilterOp::Contains | FilterOp::StartsWith => matches!(kind, FieldKind::String | FieldKind::Text),
         }
     }
@@ -446,6 +712,13 @@ impl QuerySpec {
                 FieldKind::String | FieldKind::Text => {
                     json!({"type": "string", "maxLength": MAX_FILTER_VALUE_CHARS})
                 }
+                FieldKind::Date => json!({"type": "string", "format": "date"}),
+                FieldKind::Time => json!({"type": "string", "format": "time"}),
+                FieldKind::DateTime => json!({"type": "string", "format": "date-time"}),
+                FieldKind::Decimal => json!({"type": "string", "format": "decimal"}),
+                FieldKind::Enum => json!({"type": "string", "maxLength": MAX_FILTER_VALUE_CHARS}),
+                FieldKind::Uuid => json!({"type": "string", "format": "uuid"}),
+                FieldKind::Json => json!({"type": "string", "description": "A JSON-encoded value."}),
             };
             for op in &f.ops {
                 let name = if *op == FilterOp::Exact {
@@ -494,6 +767,30 @@ fn parse_value(spec: &FilterField, raw: &str) -> Result<Value, RestError> {
             _ => Err(RestError::invalid(format!("Filter '{}' expects true or false.", spec.name))),
         },
         FieldKind::String | FieldKind::Text => Ok(Value::String(Some(raw.to_owned()))),
+        FieldKind::Date => raw
+            .parse::<Date>()
+            .map(|value| Value::ChronoDate(Some(value)))
+            .map_err(|_| RestError::invalid(format!("Filter '{}' expects an ISO date.", spec.name))),
+        FieldKind::Time => raw
+            .parse::<ChronoTime>()
+            .map(|value| Value::ChronoTime(Some(value)))
+            .map_err(|_| RestError::invalid(format!("Filter '{}' expects an ISO time.", spec.name))),
+        FieldKind::DateTime => raw
+            .parse::<DateTimeUtc>()
+            .map(|value| Value::ChronoDateTimeUtc(Some(value)))
+            .map_err(|_| RestError::invalid(format!("Filter '{}' expects an ISO date-time.", spec.name))),
+        FieldKind::Decimal => raw
+            .parse::<Decimal>()
+            .map(|value| Value::Decimal(Some(value)))
+            .map_err(|_| RestError::invalid(format!("Filter '{}' expects a decimal.", spec.name))),
+        FieldKind::Enum => Ok(Value::String(Some(raw.to_owned()))),
+        FieldKind::Uuid => raw
+            .parse::<Uuid>()
+            .map(|value| Value::Uuid(Some(value)))
+            .map_err(|_| RestError::invalid(format!("Filter '{}' expects a UUID.", spec.name))),
+        FieldKind::Json => serde_json::from_str(raw)
+            .map(|value| Value::Json(Some(Box::new(value))))
+            .map_err(|_| RestError::invalid(format!("Filter '{}' expects JSON.", spec.name))),
     }
 }
 
@@ -586,10 +883,17 @@ mod tests {
         Params::new(q.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect()).unwrap()
     }
 
+    fn empty_page() -> PageData {
+        PageData { results: vec![], first: None, last: None, has_more: false }
+    }
+
     #[test]
     fn page_number_bounds() {
         let p = PageNumberPagination::default();
-        assert_eq!(p.parse(&mut params(&[])).unwrap(), PageRequest { page: 1, page_size: 25, offset: 0 });
+        assert_eq!(
+            p.parse(&mut params(&[])).unwrap(),
+            PageRequest { page: 1, page_size: 25, offset: 0, cursor: None }
+        );
         assert_eq!(p.parse(&mut params(&[("page", "3"), ("page_size", "10")])).unwrap().offset, 20);
         for bad in [
             ("page", "0"),
@@ -614,9 +918,9 @@ mod tests {
     #[test]
     fn envelope_links() {
         let p = PageNumberPagination::default();
-        let req = PageRequest { page: 2, page_size: 10, offset: 10 };
+        let req = PageRequest { page: 2, page_size: 10, offset: 10, cursor: None };
         let query = [("page".into(), "2".into()), ("page_size".into(), "10".into())];
-        let e = p.envelope(&req, 25, vec![], "/api/v1/notes", &query);
+        let e = p.envelope(&req, 25, empty_page(), "/api/v1/notes", &query);
         assert_eq!(
             (
                 e["count"].as_u64(),
@@ -628,21 +932,72 @@ mod tests {
         );
         assert_eq!(e["next"], "/api/v1/notes?page_size=10&page=3");
         let e = p.envelope(
-            &PageRequest { page: 3, page_size: 10, offset: 20 },
+            &PageRequest { page: 3, page_size: 10, offset: 20, cursor: None },
             25,
-            vec![],
+            empty_page(),
             "/api/v1/notes",
             &query,
         );
         assert_eq!(e["next"], Json::Null);
         // Past the end: previous never points beyond the last page.
         let e = p.envelope(
-            &PageRequest { page: 9, page_size: 10, offset: 80 },
+            &PageRequest { page: 9, page_size: 10, offset: 80, cursor: None },
             25,
-            vec![],
+            empty_page(),
             "/api/v1/notes",
             &query,
         );
         assert_eq!(e["previous"], "/api/v1/notes?page_size=10&page=3");
+    }
+
+    #[test]
+    fn limit_offset_bounds_and_links() {
+        let p = LimitOffsetPagination::new(20, 50);
+        assert_eq!(
+            p.parse(&mut params(&[])).unwrap(),
+            PageRequest { page: 1, page_size: 20, offset: 0, cursor: None }
+        );
+        assert_eq!(
+            p.parse(&mut params(&[("limit", "10"), ("offset", "20")])).unwrap(),
+            PageRequest { page: 3, page_size: 10, offset: 20, cursor: None }
+        );
+        for bad in [
+            ("limit", "0"),
+            ("limit", "51"),
+            ("limit", "-1"),
+            ("offset", "-1"),
+            ("offset", "x"),
+            ("offset", "18446744073709551615"),
+        ] {
+            assert!(p.parse(&mut params(&[bad])).is_err(), "{bad:?}");
+        }
+
+        let query = [("limit".into(), "10".into()), ("offset".into(), "20".into())];
+        let envelope = p.envelope(
+            &PageRequest { page: 3, page_size: 10, offset: 20, cursor: None },
+            35,
+            empty_page(),
+            "/api/v1/notes",
+            &query,
+        );
+        assert_eq!(envelope["next"], "/api/v1/notes?limit=10&offset=30");
+        assert_eq!(envelope["previous"], "/api/v1/notes?limit=10&offset=10");
+    }
+
+    #[test]
+    fn cursor_tokens_round_trip_and_reject_malformed_input() {
+        for (value, reverse) in [("42", false), ("550e8400-e29b-41d4-a716-446655440000", true)] {
+            let token = encode_cursor(value, reverse);
+            assert_eq!(
+                decode_cursor(&token).unwrap(),
+                CursorRequest { value: Some(value.to_owned()), reverse }
+            );
+        }
+        for bad in ["", "0", "zz", "00", &"aa".repeat(257)] {
+            assert!(decode_cursor(bad).is_err());
+        }
+        let pagination = CursorPagination::new(3, 10);
+        assert!(pagination.parse(&mut params(&[("ordering", "id")])).is_err());
+        assert!(pagination.parse(&mut params(&[("page_size", "0")])).is_err());
     }
 }

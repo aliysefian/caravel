@@ -1,4 +1,4 @@
-error: unknown admin attribute; expected max_length, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique
+error: unknown admin attribute; expected max_length, max_digits, decimal_places, choices, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique
  --> tests/ui/fail_unknown_attr.rs:8:13
   |
 8 |     #[admin(max_lenght = 3)] pub name: String,

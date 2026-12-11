@@ -84,7 +84,15 @@ impl Filter {
                 "false" | "0" => Ok(Value::Bool(false)),
                 _ => Err(format!("filter '{}' expects true or false", self.field)),
             },
-            FieldKind::String | FieldKind::Text => Ok(Value::String(self.value.clone())),
+            FieldKind::String
+            | FieldKind::Text
+            | FieldKind::Date
+            | FieldKind::Time
+            | FieldKind::DateTime
+            | FieldKind::Decimal
+            | FieldKind::Enum
+            | FieldKind::Uuid => Ok(Value::String(self.value.clone())),
+            FieldKind::Json => Err(format!("filter '{}' does not support JSON values", self.field)),
         }
     }
 }

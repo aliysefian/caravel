@@ -26,6 +26,9 @@ async fn reads_and_writes_carry_etags_that_track_changes() {
     );
     assert_eq!(app.etag(&uri, &s).await, created_tag, "GET agrees with the create response");
     assert_eq!(app.etag(&uri, &s).await, created_tag, "stable while unchanged");
+    let cached = app.send(Method::GET, &uri, None, Some(&s), &[("if-none-match", &created_tag)]).await;
+    assert_eq!(cached.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(cached.headers[header::ETAG], created_tag);
 
     let r = app
         .send(Method::PATCH, &uri, Some(json!({"title": "two"})), Some(&s), &[("if-match", &created_tag)])

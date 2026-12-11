@@ -21,6 +21,7 @@ pub(crate) struct OpDoc {
     /// `$ref` of the success body schema; `None` = no content.
     pub ok_schema: Option<Value>,
     pub ok_headers: Option<Value>,
+    pub not_modified: bool,
     pub problems: Vec<u16>,
     pub security: Value,
 }
@@ -68,6 +69,15 @@ impl OpDoc {
             ok.insert("headers".into(), h);
         }
         responses.insert(self.ok_status.to_string(), Value::Object(ok));
+        if self.not_modified {
+            responses.insert(
+                "304".into(),
+                json!({
+                    "description": "The representation has not changed; the response has no body.",
+                    "headers": etag_header(),
+                }),
+            );
+        }
         for status in self.problems {
             responses.insert(
                 status.to_string(),
@@ -102,6 +112,14 @@ pub(crate) fn if_match_param(required: bool) -> Value {
     json!({
         "name": "If-Match", "in": "header", "required": required,
         "description": "The ETag of the object as last read (from the `ETag` header of GET, POST, PUT or PATCH). The write is refused with 412 if the object changed since.",
+        "schema": { "type": "string" }
+    })
+}
+
+pub(crate) fn if_none_match_param() -> Value {
+    json!({
+        "name": "If-None-Match", "in": "header", "required": false,
+        "description": "Return 304 without a body when this validator still matches the object.",
         "schema": { "type": "string" }
     })
 }

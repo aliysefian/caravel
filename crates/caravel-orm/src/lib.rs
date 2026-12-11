@@ -16,15 +16,15 @@ pub use schema_check::check_schema;
 pub use adapter::{SeaAdapter, unchanged};
 
 pub use caravel_core::{
-    AdapterError, FieldKind, FieldMeta, ForeignKeyMeta, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page,
-    PayloadMode, Record, ValidationErrors, etag, validate_payload,
+    AdapterError, ChoiceMeta, FieldKind, FieldMeta, ForeignKeyMeta, JsonMap, ListQuery, ModelAdapter,
+    ModelMeta, Page, PayloadMode, Record, ValidationErrors, etag, validate_payload,
 };
 /// Derive macro; same name as the trait below (different namespace), like serde.
 pub use caravel_macros::AdminModel;
 pub use sea_orm;
 pub use serde_json;
 
-use sea_orm::EntityTrait;
+use sea_orm::{ActiveModelTrait, EntityTrait};
 
 /// Implemented by `#[derive(AdminModel)]`. Do not implement by hand: the derive
 /// is what keeps `META`, the column lookup and the JSON conversion consistent.
@@ -40,6 +40,14 @@ pub trait AdminModel: Sized + Send + Sync + 'static {
     fn column_by_name(name: &str) -> Option<<Self::Entity as EntityTrait>::Column>;
 
     fn pk_column() -> <Self::Entity as EntityTrait>::Column;
+
+    /// Parse an admin URL identifier into the model's concrete SeaORM value.
+    fn parse_pk(raw: &str) -> Option<sea_orm::Value>;
+
+    /// Populate framework-managed values before an insert.
+    fn prepare_create<A>(active: &mut A)
+    where
+        A: ActiveModelTrait<Entity = Self::Entity>;
 
     /// Copy already-validated JSON values into `active` with type checking.
     fn apply(
