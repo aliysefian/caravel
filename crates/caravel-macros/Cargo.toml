@@ -1,4 +1,5 @@
 [package]
+rust-version.workspace = true
 name = "caravel-macros"
 description = "Procedural macros for Caravel (independent of every runtime crate)"
 version.workspace = true

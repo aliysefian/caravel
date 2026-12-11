@@ -1,4 +1,5 @@
 [package]
+rust-version.workspace = true
 name = "caravel-cli"
 description = "The `caravel` command-line tool and the project-side command runner"
 version.workspace = true

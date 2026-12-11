@@ -21,23 +21,23 @@ One model, one database, one admin, end to end. Details in [features.md](feature
 
 Goal: a team can run it on an internal network without reading the source first.
 
-* ✅ CI runs on GitHub on both databases; ⬜ add `cargo audit` and `npm audit`
-* ⬜ Explain the benchmark anomaly (Rust targets slower than Django in a throwaway run); profile the sqlx/SQLite path;
-  publish a first measured result set with its environment file
-* ⬜ User and permission management in the UI (list users, create, deactivate, grant/revoke) with audit entries
-* ⬜ Password change (self-service) and admin-initiated reset; optional TOTP second factor
-* ⬜ Audit log: write in the same transaction as the change; CSV export (retention is done: `worker --audit-retention-days`)
-* ⬜ UI: deep links to records (`#/posts/42`), dirty-form warning, keyboard shortcuts, dark-mode toggle
-* ⬜ Pin an MSRV and test it in CI; test on x86_64 Linux and macOS
+* ✅ CI runs on GitHub on both databases; ✅ `cargo audit` and `npm audit` gates added (GitHub run pending)
+* ✅ Explained the benchmark anomaly as SQLite's one-connection default, retained that default in ADR-0017, and published
+  measured reruns with environment details
+* ✅ User and permission management in the UI (list users, create, deactivate, grant/revoke) with audit entries
+* ✅ Password change (self-service) and admin-initiated reset; optional TOTP second factor is not implemented
+* ✅ Model and account writes share a transaction with their audit row; CSV export is not implemented (retention is done: `worker --audit-retention-days`)
+* ✅ UI: deep links to records (`#/posts/42`), dirty-form warning, keyboard shortcuts, dark-mode toggle
+* 🔧 Rust 1.98 pinned and added to the x86_64 Linux CI matrix; macOS CI pending
 * ✅ Vite scaffold leftovers removed; `LICENSE-*` and `SECURITY.md` in place
 
 ## REST framework ✅ (initial release, ADR-0015) — implemented on `main`
 
 * ✅ `caravel-rest`: DTOs, function-based views, generic views, ViewSet, custom actions, `RestRouter`, Problem Details, pagination/filter/order/search,
   OpenAPI 3.1 + embedded Swagger UI, `startapp`, `openapi export`
-* ⬜ Not done, proposed: bearer/API-key authentication behind the existing `Authenticator` trait; per-endpoint rate limiting; limit/offset and cursor
-  pagination; related-object serializers and bulk operations; CORS; validating the document against the official schema and generating a client;
-  authenticated/write benchmarks; a decision on the SQLite pool-size default
+* ⬜ Not done, proposed: bearer/API-key authentication behind the existing `Authenticator` trait; limit/offset and cursor
+  pagination; related-object serializers and bulk operations; generating a client (official OpenAPI schema validation and opt-in CORS / per-operation rate limits are now implemented);
+  cross-framework authenticated/write benchmarks (short Caravel-only samples now exist); the SQLite pool default is retained by ADR-0017
 
 ## M3 — Richer models ⬜
 

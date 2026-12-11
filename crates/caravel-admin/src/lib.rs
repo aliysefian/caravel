@@ -4,6 +4,7 @@
 //! Nothing is exposed automatically: only models passed to
 //! [`AdminSite::register`] appear.
 
+mod accounts;
 mod api;
 mod assets;
 pub mod audit;

@@ -54,11 +54,13 @@ Write your own by implementing `Permission { allows(&Access) -> bool; describe()
 * Updates, patches, deletes and state-changing detail actions need `If-Match: "<etag>"` (428 if absent, 412 if stale; `*` and lists
   are refused). The ETag is the admin's (`etag(model.to_record())`), so tags are interchangeable between the two APIs. The write is
   `UPDATE … WHERE id = ? AND <every column still equals what was read>`: a concurrent change is a 412, never a lost update.
-* Every create/update/delete/action writes an audit entry through `AuditSink` (the admin's `admin_audit_log`; `detail` carries
-  `{"via": "rest", …}` and a field diff; long strings are clipped; no tokens or passwords are ever logged). As in the admin, the
-  entry is written **after** the change commits and a failure to write it is logged, not propagated.
+* ViewSet create/update/delete and actions that call `ActionCall::save` write through `AuditSink::record_in_transaction`
+  (the admin's `admin_audit_log`). The row and audit entry commit together; audit failure rolls back the mutation.
+  `detail` carries `{"via": "rest", …}` and a field diff; long strings are clipped; no tokens or passwords are logged.
+  Custom actions writing SQL directly must explicitly manage their own transaction and audit row.
 
 ## What is not protected
 
-No rate limiting on REST endpoints (the admin login has one); no CORS (cross-origin browsers cannot call the API with credentials,
-by design); request size/time limits come from the framework's base layers (1 MiB body is refused with 413; see `caravel_http::BODY_LIMIT_BYTES`).
+Per-endpoint rate limits and explicit-origin CORS are opt-in. The session cookie stays `SameSite=Strict`, so CORS alone
+does not enable cross-site browser credentials. Request size/time limits come from the base layers (1 MiB body is refused
+with 413; see `caravel_http::BODY_LIMIT_BYTES`).

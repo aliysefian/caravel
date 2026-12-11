@@ -30,8 +30,8 @@ Observations worth recording:
   generated shadcn output before trusting it.
 * `sea-orm-migration`'s `cli` feature (pulls clap and sea-orm-cli) is **not** enabled; the framework calls
   `MigratorTrait` directly.
-* MSRV is **not verified**. The workspace uses edition 2024 (needs ≥ 1.85) and is only tested on the Rust
-  version above.
+* The workspace uses edition 2024 (needs ≥ 1.85). M2 pins an MSRV of **1.98** in the package metadata;
+  `cargo +1.98 check --workspace --locked` passes, and CI runs tests on that toolchain.
 
 ## Consequences
 Everything is exact-locked by `Cargo.lock` and `package-lock.json`; CI uses `--locked` and `npm ci`.

@@ -2,7 +2,8 @@
 
 ## Toolchains
 
-* Rust stable via rustup (`rust-toolchain.toml` requests rustfmt + clippy). Verified on 1.100.1; MSRV unverified.
+* Rust 1.98 or newer via rustup (`rust-toolchain.toml` requests rustfmt + clippy). The workspace checks on 1.98;
+  CI runs the SQLite suite on that version and both database suites on stable.
 * Node.js ≥ 22 (`.nvmrc` says 26) — **build and test time only**.
 * `sqlite3` CLI (seed script), `curl` (smoke test). Benchmarks additionally need `oha`, `taskset`, Python 3.
 

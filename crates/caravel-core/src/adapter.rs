@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 
 use crate::{AdapterError, JsonMap, ListQuery, ModelMeta};
@@ -37,6 +38,8 @@ pub trait ModelAdapter: Send + Sync {
         Ok(records)
     }
     async fn create(&self, payload: JsonMap) -> Result<Record, AdapterError>;
+    /// Execute on a caller-owned transaction so the mutation and audit insert commit together.
+    async fn create_in(&self, txn: &DatabaseTransaction, payload: JsonMap) -> Result<Record, AdapterError>;
     /// `partial == false` is a full replacement (all required fields needed).
     ///
     /// `expected_etag` is the [`crate::etag`] of the record as the caller last
@@ -51,6 +54,20 @@ pub trait ModelAdapter: Send + Sync {
         partial: bool,
         expected_etag: Option<&str>,
     ) -> Result<Record, AdapterError>;
+    async fn update_in(
+        &self,
+        txn: &DatabaseTransaction,
+        id: i64,
+        payload: JsonMap,
+        partial: bool,
+        expected_etag: Option<&str>,
+    ) -> Result<Record, AdapterError>;
     /// Conditional on `expected_etag` exactly like [`ModelAdapter::update`].
     async fn delete(&self, id: i64, expected_etag: Option<&str>) -> Result<(), AdapterError>;
+    async fn delete_in(
+        &self,
+        txn: &DatabaseTransaction,
+        id: i64,
+        expected_etag: Option<&str>,
+    ) -> Result<(), AdapterError>;
 }

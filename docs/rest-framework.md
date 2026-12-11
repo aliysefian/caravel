@@ -38,9 +38,43 @@ cannot be documented; the application should treat that as a startup failure.
 
 `RestConfig`: `title`, `description`, `prefix` (default `/api`; required), `version` (URL segment, default `v1`; `None` for
 none), `api_version` (`info.version`), `trailing_slash` (`Never` default / `Always`; the other form is a 404 Problem),
-`docs` (see [rest-openapi.md](rest-openapi.md)), `session_cookie_name` and `csrf_header` (documentation only).
+`docs` (see [rest-openapi.md](rest-openapi.md)), `cors_origins`, `rate_limits`, `session_cookie_name` and
+`csrf_header` (documentation only).
 `RestRouter::nest("/x", other)` re-roots another router's endpoints; `merge(other)` combines routers at the same level.
 Routers outside the API prefix (the admin, your own routes) keep their own 404 behaviour: the Problem fallbacks live inside the prefix.
+
+### Browser origins and request budgets
+
+Both controls are opt-in. Supply full origins (scheme, host, optional port), not a wildcard, in
+`RestConfig::cors_origins`. Only those origins receive CORS response headers; preflights allow the
+registered HTTP methods plus `Content-Type`, `If-Match` and `X-CSRF-Token`. Credentials remain
+subject to the authenticator's CSRF/Origin checks. The admin session cookie uses `SameSite=Strict`,
+so cross-site cookie authentication is not enabled by this CORS setting.
+
+```rust
+use std::{sync::Arc, time::Duration};
+use axum::http::Method;
+use caravel_http::RateLimiter;
+use caravel_rest::{RestConfig, RouteLimit};
+
+let config = RestConfig {
+    cors_origins: vec!["https://client.example".into()],
+    rate_limits: vec![RouteLimit {
+        method: Method::GET,
+        path: "/posts".into(), // relative to /api/v1
+        limiter: Arc::new(RateLimiter::new(120, Duration::from_secs(60))),
+    }],
+    ..Default::default()
+};
+```
+
+For multiple servers, provide `caravel_http::RedisRateLimiter::new(redis_url, prefix, 120,
+Duration::from_secs(60))` instead; it shares the budget through Redis and falls back to a
+per-process budget during outages. Keys use the registered method, path and direct peer IP, never
+client-supplied forwarding headers. Behind a reverse proxy the peer is the proxy and the limit
+becomes shared across its clients; apply a client-IP budget at the trusted proxy if needed. A
+rejected request returns `429` Problem Details and `Retry-After` seconds. Limits must name a
+registered operation or the router fails to build.
 
 ## DTOs and validation
 
@@ -198,7 +232,7 @@ out-of-scope row is invisible to list, count and retrieve.
 ## Not implemented / proposed
 
 * **Authentication:** only the admin's session cookie. No bearer tokens/API keys/OAuth (the `Authenticator` trait is the extension point).
-* **CORS** (same-origin use only), per-endpoint **rate limiting** (`RestError::RateLimited` exists for your own handlers), content negotiation other than JSON.
+* Content negotiation other than JSON.
 * **Pagination:** limit/offset and cursor styles are not provided (trait only). **Nested/related objects**, bulk operations, `HEAD`/`OPTIONS` handling beyond Axum's defaults.
 * **Macros:** no `#[derive]` generating resources or DTOs ([ADR-0016](adr/0016-rest-macro-feasibility-spike.md)); DTOs and mappings are written by hand, `caravel startapp` writes the first copy.
 * Validation is hand-written (no Garde/Validator derive).

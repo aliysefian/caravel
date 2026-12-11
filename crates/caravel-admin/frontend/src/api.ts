@@ -73,6 +73,15 @@ export interface AuditPage {
   per_page: number
 }
 
+export interface AdminUser {
+  id: number
+  username: string
+  is_active: boolean
+  is_superuser: boolean
+  created_at: number
+  grants: { model: string; action: string }[]
+}
+
 /** A record together with the ETag that must accompany any update or delete of it. */
 export interface Versioned {
   record: RecordData
@@ -197,6 +206,21 @@ export const api = {
   remove: (slug: string, id: unknown, etag: string) =>
     request<void>('DELETE', recordPath(slug, id), undefined, etag),
   audit: (page: number) => request<AuditPage>('GET', `/audit?page=${page}&per_page=25`),
+  users: () => request<{ results: AdminUser[] }>('GET', '/users'),
+  createUser: (username: string, password: string) => request<AdminUser>('POST', '/users', { username, password }),
+  async user(id: number): Promise<{ user: AdminUser; etag: string }> {
+    const r = await requestRaw<AdminUser>('GET', `/users/${id}`)
+    return { user: r.data, etag: r.etag }
+  },
+  updateUser: (id: number, user: Pick<AdminUser, 'is_active' | 'grants'>, etag: string) =>
+    request<AdminUser>('PUT', `/users/${id}`, user, etag),
+  resetPassword: (id: number, new_password: string, etag: string) =>
+    request<void>('PUT', `/users/${id}/password`, { new_password }, etag),
+  async account(): Promise<string> {
+    return (await requestRaw<AdminUser>('GET', '/account')).etag
+  },
+  changePassword: (current_password: string, new_password: string, etag: string) =>
+    request<void>('PUT', '/account/password', { current_password, new_password }, etag),
 }
 
 const recordPath = (slug: string, id: unknown) =>

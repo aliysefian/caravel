@@ -1,4 +1,5 @@
 [package]
+rust-version.workspace = true
 name = "caravel-admin"
 description = "Metadata-driven admin: explicit registry, JSON API, auth, embedded UI"
 version.workspace = true

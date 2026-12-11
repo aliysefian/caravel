@@ -9,7 +9,8 @@ test('a view-only user sees the data but no write controls and no audit log', as
   await expect(page.getByRole('button', { name: /^New post/i })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Edit Post/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Delete Post/ })).toHaveCount(0)
-  await expect(page.getByRole('columnheader', { name: 'Actions' })).toHaveCount(0)
+  await expect(page.getByRole('columnheader', { name: 'Actions' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^View Post/ }).first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Audit log' })).toHaveCount(0)
 
   // Hiding buttons is cosmetic: the server refuses regardless.

@@ -11,7 +11,7 @@
 * Enforced in the API by the `model()` guard: unknown model **or** neither `view` nor the requested action → 404
   (existence not revealed); can view but lacks the action → 403. `GET /models` lists only viewable models and returns the
   caller's actions, which the UI uses to hide controls. Hiding is cosmetic; the server decides (e2e verifies a direct 403).
-* Management is CLI-only for now: `createuser`, `grant`, `revoke`, `permissions` (`--actions view,add,change,delete|all`).
+* Management is available to superusers in the admin UI and through `createuser`, `grant`, `revoke`, `permissions` (`--actions view,add,change,delete|all`).
   `grant` validates the model slug against the project's registered models (`Project::admin_site`), so typos fail loudly.
 * Migration `m20260102_000000_caravel_admin_permissions_audit` adds the column with default **false** and then sets it
   **true for every account that already exists** — they were fully privileged before, and a deployment must not lock itself out
@@ -32,8 +32,8 @@ Old entries can be pruned (`prune_audit_log`, or `caravel worker --audit-retenti
 transaction. Pruning is opt-in; nothing deletes audit entries by default.
 
 ## Limitations (also in `docs/security.md`)
-* **Not transactional with the change.** The entry is written after the change commits; if that insert fails the error is
-  logged and the change stands. A crash in between loses the entry.
+* Admin and REST model CRUD and account changes insert audit in the same transaction; an insert failure rolls back the change.
+  Login/logout, CLI grants and custom actions writing their own SQL still log best-effort.
 * **Not tamper-proof:** anyone with database write access can edit or delete rows; there is no hash chain or external sink.
 * Retention is opt-in (see above); there is no rotation or export, no log of denied (403/404) attempts, and no per-record history view.
 * A user holding `change` can read the record they edit only if they can also `view` it — by design, not prevented.

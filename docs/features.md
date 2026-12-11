@@ -68,7 +68,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |
 | CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
 | Bearer / API-key / OAuth authentication | Planned | `Authenticator` trait is the extension point |
-| CORS, per-endpoint rate limiting | Planned | not implemented |
+| CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | Limit/offset and cursor pagination, related-object serializers, bulk operations | Planned | `Pagination` trait only |
 | DTO/ViewSet derive macros | Rejected for now | ADR-0016 |
 | Garde / Validator integration | Not adopted | ADR-0015 (one validation vocabulary: `ValidationErrors`) |
@@ -88,9 +88,9 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Conflict banner with "Load latest version" | Done | e2e `x-conflicts.spec.ts` (two real sessions) |
 | Permission-aware controls | Done | cosmetic; the server decides. e2e `x-permissions.spec.ts` |
 | Audit log page (superusers) | Done | e2e |
-| Deep links to a record, dirty-form warning | Planned | roadmap M2 |
-| User / permission management screens | Planned | roadmap M2 |
-| Dark mode | Partial | CSS variables defined; no toggle |
+| Deep links to a record, dirty-form warning | Done | `m2-admin-ui.spec.ts` |
+| User / permission management screens | Done | `m2-accounts.spec.ts`; superusers only |
+| Dark mode | Done | persisted theme toggle; `m2-admin-ui.spec.ts` |
 | Internationalisation | Planned | — |
 | Embedded in the binary, no Node at runtime | Done | ADR-0007; `admin/tests/assets.rs`, `scripts/smoke.sh` |
 
@@ -105,15 +105,16 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Login rate limiting (per user, per IP) | Done | per process by default; **shared across instances with Redis** (ADR-0012; atomic, tested with two instances and 60 concurrent attempts). Redis connections are plaintext |
 | No default credentials | Done | `account_creation_rules` |
 | Per-model permissions, superusers | Done | ADR-0010; `blog/tests/permissions.rs` |
-| Audit log | Partial | best-effort, not tamper-proof; ADR-0010. **Retention** via `worker --audit-retention-days` (ADR-0013) |
+| Audit log | Partial | model CRUD and account writes atomic; login/logout and CLI best-effort, not tamper-proof. **Retention** via `worker --audit-retention-days` (ADR-0013) |
 | Background jobs (Redis-backed, retried, at-least-once) | Done | ADR-0013: apalis + `caravel worker`; built-in session purge and audit pruning; your own jobs through `Project::run_workers`. No cron scheduler for app jobs, no dashboard |
 | Security headers (CSP, nosniff, frame-ancestors none…) | Done | `security_headers_on_every_response` |
 | Body size limit, request timeout | Done | `oversized_bodies_are_refused` |
 | Localhost-only default, `--behind-tls-proxy` gate | Done | `cli.rs`, smoke test |
 | TLS in-process | Planned (maybe never) | a reverse proxy is the intended design |
-| Password change / reset, MFA | Planned | roadmap M2 |
+| Password change / reset | Done | current-password self change and superuser reset; old sessions revoked |
+| MFA | Planned | roadmap M2 |
 | Groups / roles, row- or field-level permissions | Planned | roadmap M3 |
-| `cargo audit` / `npm audit` in CI | Planned | roadmap M2 |
+| `cargo audit` / `npm audit` in CI | Implemented | CI audits the Rust lockfile and both npm lockfiles; documented build-time exceptions for the docs site |
 
 ## Tooling
 
@@ -125,4 +126,4 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Published crates (crates.io) | Planned | roadmap M4 |
 | CI workflow | Done | SQLite and PostgreSQL legs (Redis service for both), release smoke on both databases, browser tests, docs site; green on GitHub. Fails if a service-backed test is skipped |
 | Benchmark harness | Partial | runs; no published results; an anomaly is open (known-issues.md) |
-| Release process, MSRV policy | Planned | roadmap M4 |
+| Release process, MSRV policy | Partial | Rust 1.98 declared and checked in CI; release process remains M4 |

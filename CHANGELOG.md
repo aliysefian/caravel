@@ -8,6 +8,21 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Changed — M2 hardening (2026-12-11)
+
+* Superuser account administration (create, deactivate, grant/revoke, password reset) and authenticated self-service password change;
+  account changes use conditional ETags, audit in the same transaction and revoke other sessions after password changes.
+* Admin and REST model CRUD now insert their audit row in the same transaction as the model write; a failed insert rolls back both.
+* Admin UI record deep links, unsaved-form confirmation, theme persistence and keyboard shortcuts.
+
+* Declared Rust 1.98 as the MSRV and added a 1.98 SQLite CI leg alongside the existing stable database legs.
+* Added Rust and npm dependency audit gates; the docs site keeps an explicit allowlist for three moderate,
+  build-time `css-what` advisories. Updated locked Serde packages to address reported Rust advisories.
+* Kept SQLite's one-connection default (ADR-0017) and reran the read-only REST benchmark with its normal warm-up and repetitions.
+* Added validation of exported REST OpenAPI documents against the pinned official OpenAPI 3.1 schema in CI.
+* Added opt-in CORS with explicit origins and per-operation REST rate limits using the existing process-local or
+  Redis-backed `RateLimit` implementations; both databases and a shared Redis budget are covered by tests.
+
 ### Added — vertical slice (2026-12-05 / 2026-12-06)
 
 * Workspace with six framework crates: `caravel-core`, `caravel-http`, `caravel-orm`, `caravel-macros`,

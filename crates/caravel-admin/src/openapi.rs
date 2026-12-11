@@ -287,6 +287,16 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "security": security(),
             "responses": { "200": { "description": "The session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } }, "401": r("Unauthorized") } } }),
     );
+    paths.insert("/account".into(), json!({ "get": {
+        "tags": ["Authentication"], "operationId": "account", "summary": "Current account and its ETag",
+        "security": security(), "responses": { "200": { "description": "Account", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Account"}}}}, "401": r("Unauthorized") }
+    }}));
+    paths.insert("/account/password".into(), json!({ "put": {
+        "tags": ["Authentication"], "operationId": "change_password", "summary": "Change your password",
+        "security": security(), "parameters": [param_ref("CsrfToken"),param_ref("IfMatch")],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["current_password","new_password"],"properties":{"current_password":{"type":"string","format":"password"},"new_password":{"type":"string","format":"password"}}}}}},
+        "responses": {"204":{"description":"Password changed; other sessions revoked"},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}
+    }}));
     paths.insert(
         "/models".into(),
         json!({ "get": { "tags": ["Authentication"], "operationId": "models_list", "summary": "Discover models",
@@ -301,6 +311,23 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
     }
 
     if perms.is_superuser() {
+        paths.insert("/users".into(), json!({
+            "get": {"tags":["Accounts"],"operationId":"users_list","summary":"List accounts","security":security(),
+                "responses":{"200":{"description":"Accounts","content":{"application/json":{"schema":{"type":"object","properties":{"results":{"type":"array","items":{"$ref":"#/components/schemas/Account"}}}}}}},"401":r("Unauthorized"),"403":r("Forbidden")}},
+            "post": {"tags":["Accounts"],"operationId":"users_create","summary":"Create a restricted account","security":security(),"parameters":[param_ref("CsrfToken")],
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["username","password"],"properties":{"username":{"type":"string"},"password":{"type":"string","format":"password"}}}}}},
+                "responses":{"201":{"description":"Created account","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Account"}}}},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden")}}
+        }));
+        paths.insert("/users/{id}".into(), json!({
+            "get":{"tags":["Accounts"],"operationId":"users_get","summary":"Get account and ETag","security":security(),"parameters":[param_ref("Id")],
+                "responses":{"200":{"description":"Account","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Account"}}}},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound")}},
+            "put":{"tags":["Accounts"],"operationId":"users_update","summary":"Set active status and model grants","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["is_active","grants"],"properties":{"is_active":{"type":"boolean"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}}}},
+                "responses":{"200":{"description":"Updated account","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Account"}}}},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}
+        }));
+        paths.insert("/users/{id}/password".into(),json!({"put":{"tags":["Accounts"],"operationId":"users_reset_password","summary":"Reset account password","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["new_password"],"properties":{"new_password":{"type":"string","format":"password"}}}}}},
+            "responses":{"204":{"description":"Password reset; target sessions revoked"},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}}));
         paths.insert(
             "/audit".into(),
             json!({ "get": { "tags": ["Audit"], "operationId": "audit_list", "summary": "Audit log (superusers)",
@@ -328,6 +355,8 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "csrf_token": { "type": "string", "description": "Send as `X-CSRF-Token` on every non-GET request." },
             "permissions": { "type": "object", "properties": { "is_superuser": { "type": "boolean" },
                 "models": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string", "enum": ["view", "add", "change", "delete"] } } } } } } }));
+    all_schemas.insert("Grant".into(),json!({"type":"object","required":["model","action"],"properties":{"model":{"type":"string"},"action":{"type":"string","enum":["view","add","change","delete"]}}}));
+    all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
     all_schemas.insert("ModelMeta".into(), json!({
         "type": "object", "properties": {
             "name": { "type": "string" }, "slug": { "type": "string" }, "verbose_name": { "type": "string" }, "verbose_name_plural": { "type": "string" },

@@ -1,7 +1,7 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
-import { ArrowDown, ArrowUp, ArrowUpDown, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type FieldMeta, type ModelMeta, type RecordData } from '@/api'
 import { DeleteDialog } from '@/components/DeleteDialog'
 import { RecordDialog } from '@/components/RecordDialog'
@@ -29,7 +29,12 @@ function CellValue({ field, value, related }: { field: FieldMeta; value: unknown
   )
 }
 
-export function ModelPage({ model, actions }: { model: ModelMeta; actions: string[] }) {
+export function ModelPage({ model, actions, recordId, navigateRecord }: {
+  model: ModelMeta
+  actions: string[]
+  recordId: string | null
+  navigateRecord: (id: string | null) => void
+}) {
   const can = (a: string) => actions.includes(a)
   const pk = model.fields.find((f) => f.primary_key)!
   const [page, setPage] = useState(1)
@@ -37,11 +42,29 @@ export function ModelPage({ model, actions }: { model: ModelMeta; actions: strin
   const [searchInput, setSearchInput] = useState('')
   const search = useDebounced(searchInput.trim())
   const [filters, setFilters] = useState<Record<string, string>>({})
-  const [editing, setEditing] = useState<RecordData | 'new' | null>(null)
+  const [editing, setEditing] = useState<'new' | null>(null)
   const [deleting, setDeleting] = useState<RecordData | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
 
   const searchable = model.fields.some((f) => f.searchable)
   const filterable = model.fields.filter((f) => f.filterable)
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      const target = event.target
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || editing || deleting || recordId !== null ||
+          (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="dialog"]')))) return
+      if (event.key === 'n' && actions.includes('add')) {
+        event.preventDefault()
+        setEditing('new')
+      } else if (event.key === '/' && searchable) {
+        event.preventDefault()
+        searchRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [actions, editing, deleting, recordId, searchable])
 
   const params = { page, perPage: PER_PAGE, sort, search, filters }
   const query = useQuery({
@@ -120,6 +143,7 @@ export function ModelPage({ model, actions }: { model: ModelMeta; actions: strin
             <div className="grid gap-1">
               <Label htmlFor="search">Search</Label>
               <Input
+                ref={searchRef}
                 id="search"
                 type="search"
                 className="w-64"
@@ -200,7 +224,7 @@ export function ModelPage({ model, actions }: { model: ModelMeta; actions: strin
                   </TableHead>
                 )
               })}
-              {(can('change') || can('delete')) && <TableHead className="text-right">Actions</TableHead>}
+              <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -241,10 +265,13 @@ export function ModelPage({ model, actions }: { model: ModelMeta; actions: strin
                       />
                     </TableCell>
                   ))}
-                  {(can('change') || can('delete')) && (
-                    <TableCell className="text-right whitespace-nowrap">
+                  <TableCell className="text-right whitespace-nowrap">
+                      {!can('change') && (
+                        <Button variant="ghost" size="icon" aria-label={`View ${model.verbose_name} ${row.id}`}
+                          onClick={() => navigateRecord(row.id)}><Eye /></Button>
+                      )}
                       {can('change') && (
-                        <Button variant="ghost" size="icon" aria-label={`Edit ${model.verbose_name} ${row.id}`} onClick={() => setEditing(row.original)}>
+                        <Button variant="ghost" size="icon" aria-label={`Edit ${model.verbose_name} ${row.id}`} onClick={() => navigateRecord(row.id)}>
                           <Pencil />
                         </Button>
                       )}
@@ -253,8 +280,7 @@ export function ModelPage({ model, actions }: { model: ModelMeta; actions: strin
                           <Trash2 />
                         </Button>
                       )}
-                    </TableCell>
-                  )}
+                  </TableCell>
                 </TableRow>
               ))
             )}
@@ -279,8 +305,10 @@ export function ModelPage({ model, actions }: { model: ModelMeta; actions: strin
         </nav>
       </div>
 
-      {editing !== null && (
-        <RecordDialog model={model} record={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+      {(editing === 'new' || recordId !== null) && (
+        <RecordDialog key={recordId ?? 'new'} model={model} record={recordId === null ? null : { [pk.name]: recordId }}
+          readOnly={recordId !== null && !can('change')}
+          onClose={() => recordId === null ? setEditing(null) : navigateRecord(null)} />
       )}
       {deleting !== null && (
         <DeleteDialog

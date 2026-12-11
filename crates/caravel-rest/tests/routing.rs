@@ -4,8 +4,10 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode, header};
+use caravel_http::{RateLimiter, RedisRateLimiter};
 use caravel_orm::sea_orm::{
     ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
 };
@@ -13,7 +15,8 @@ use caravel_rest::ModelResource;
 use caravel_rest::actions::{ActionCall, ActionRoute, ActionSpec, Input, NoInput, Reply};
 use caravel_rest::views::{ListApiView, RetrieveApiView};
 use caravel_rest::{
-    BuildError, Caller, DocsConfig, Grant, RestConfig, RestError, RestRouter, TrailingSlash, ViewSet,
+    BuildError, Caller, DocsConfig, Grant, RestConfig, RestError, RestRouter, RouteLimit, TrailingSlash,
+    ViewSet,
 };
 use common::{App, AuditLog, HeaderAuth, NoteResource, note};
 use serde::{Deserialize, Serialize};
@@ -135,6 +138,138 @@ async fn invalid_configuration_is_rejected() {
         &RestConfig::default(),
     );
     assert!(r.is_err(), "nest prefix needs a leading slash");
+}
+
+#[tokio::test]
+async fn cors_is_opt_in_and_only_allows_configured_origins() {
+    let app = App::with(RestConfig { docs: DocsConfig::disabled(), ..Default::default() }, |r, db| {
+        r.viewset(ViewSet::new(NoteResource, db))
+    })
+    .await;
+    let preflight = app
+        .send(
+            Method::OPTIONS,
+            "/api/v1/notes",
+            None,
+            None,
+            &[("origin", "https://app.example"), ("access-control-request-method", "GET")],
+        )
+        .await;
+    assert!(preflight.headers.get("access-control-allow-origin").is_none());
+
+    let app = App::with(
+        RestConfig {
+            cors_origins: vec!["https://app.example".into()],
+            docs: DocsConfig::disabled(),
+            ..Default::default()
+        },
+        |r, db| r.viewset(ViewSet::new(NoteResource, db)),
+    )
+    .await;
+    let allowed = app
+        .send(
+            Method::OPTIONS,
+            "/api/v1/notes",
+            None,
+            None,
+            &[
+                ("origin", "https://app.example"),
+                ("access-control-request-method", "GET"),
+                ("access-control-request-headers", "x-csrf-token"),
+            ],
+        )
+        .await;
+    assert!(allowed.status.is_success(), "{} {:?}", allowed.status, allowed.body);
+    assert_eq!(allowed.headers["access-control-allow-origin"], "https://app.example");
+    assert_eq!(allowed.headers["access-control-allow-credentials"], "true");
+    let denied = app
+        .send(
+            Method::OPTIONS,
+            "/api/v1/notes",
+            None,
+            None,
+            &[("origin", "https://evil.example"), ("access-control-request-method", "GET")],
+        )
+        .await;
+    assert!(denied.headers.get("access-control-allow-origin").is_none());
+    let actual = app
+        .send(Method::GET, "/api/v1/notes", Some("root"), None, &[("origin", "https://app.example")])
+        .await;
+    assert_eq!(actual.headers["access-control-allow-origin"], "https://app.example");
+
+    for bad in ["*", "https://app.example/", "https://user@app.example", "http://app.example?q=1"] {
+        let errors = build(
+            RestRouter::new().routes(routes!(ping_a)),
+            &RestConfig { cors_origins: vec![bad.into()], ..Default::default() },
+        )
+        .err()
+        .unwrap();
+        assert!(errors.iter().any(|e| e.to_string().contains("invalid CORS origin")), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn rate_limits_only_the_registered_method_and_route() {
+    let limited = RouteLimit {
+        method: Method::GET,
+        path: "/notes".into(),
+        limiter: Arc::new(RateLimiter::new(1, Duration::from_secs(60))),
+    };
+    let app = App::with(
+        RestConfig { docs: DocsConfig::disabled(), rate_limits: vec![limited], ..Default::default() },
+        |r, db| r.viewset(ViewSet::new(NoteResource, db)),
+    )
+    .await;
+    assert_eq!(app.get("/api/v1/notes", Some("root")).await.status, StatusCode::OK);
+    let denied = app.get("/api/v1/notes", Some("root")).await;
+    assert_eq!(denied.status, StatusCode::TOO_MANY_REQUESTS, "{:?}", denied.body);
+    let retry: u64 = denied.headers[header::RETRY_AFTER].to_str().unwrap().parse().unwrap();
+    assert!((1..=60).contains(&retry));
+    assert_eq!(denied.body["status"], 429);
+    assert_eq!(app.get("/api/v1/notes/999", Some("root")).await.status, StatusCode::NOT_FOUND);
+
+    let errors = build(
+        RestRouter::new().routes(routes!(ping_a)),
+        &RestConfig {
+            rate_limits: vec![RouteLimit {
+                method: Method::POST,
+                path: "/ping".into(),
+                limiter: Arc::new(RateLimiter::new(1, Duration::from_secs(60))),
+            }],
+            ..Default::default()
+        },
+    )
+    .err()
+    .unwrap();
+    assert!(errors.iter().any(|e| e.to_string().contains("unknown route")));
+}
+
+#[tokio::test]
+async fn redis_route_limit_is_shared_between_routers() {
+    let Ok(url) = std::env::var("CARAVEL_TEST_REDIS_URL") else {
+        eprintln!("SKIPPED redis_route_limit_is_shared_between_routers: CARAVEL_TEST_REDIS_URL not set");
+        return;
+    };
+    let prefix = format!(
+        "rest:limit:test:{}:{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    );
+    let config = || RestConfig {
+        docs: DocsConfig::disabled(),
+        rate_limits: vec![RouteLimit {
+            method: Method::GET,
+            path: "/notes".into(),
+            limiter: Arc::new(RedisRateLimiter::new(&url, &prefix, 1, Duration::from_secs(60)).unwrap()),
+        }],
+        ..Default::default()
+    };
+    let first = App::with(config(), |r, db| r.viewset(ViewSet::new(NoteResource, db))).await;
+    let second = App::with(config(), |r, db| r.viewset(ViewSet::new(NoteResource, db))).await;
+    assert_eq!(first.get("/api/v1/notes", Some("root")).await.status, StatusCode::OK);
+    let denied = second.get("/api/v1/notes", Some("root")).await;
+    assert_eq!(denied.status, StatusCode::TOO_MANY_REQUESTS, "{:?}", denied.body);
+    assert!(denied.headers.get(header::RETRY_AFTER).is_some());
 }
 
 #[tokio::test]

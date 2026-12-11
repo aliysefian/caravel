@@ -17,6 +17,27 @@ Every other endpoint requires the session cookie (**401** otherwise). Every non-
 `X-CSRF-Token: <csrf_token>` (**403** otherwise) and, if the browser sends `Origin`, it must match `Host` or be listed
 in `trusted_origins` (**403**).
 
+## Accounts
+
+`GET /account` returns the signed-in account (without the password hash) and an `ETag`.
+`PUT /account/password` accepts `{ "current_password": "...", "new_password": "..." }` with `If-Match`
+and `X-CSRF-Token`. The old password is checked server-side; the new one follows the same policy as
+`createsuperuser`. A successful change returns **204** and revokes other sessions on that account.
+
+Only superusers may manage other accounts:
+
+| Method & path | Body / headers | Response |
+|---|---|---|
+| `GET /users` | session | `{"results":[{id,username,is_active,is_superuser,created_at,grants: [{model,action}]}]}` |
+| `POST /users` | `{username,password}` + CSRF | **201**, restricted account with no grants |
+| `GET /users/{id}` | session | account + current `ETag`; **404** when missing |
+| `PUT /users/{id}` | `{is_active,grants:[{model,action}]}` + CSRF + `If-Match` | **200** + new `ETag`; replaces grants atomically, rejects unknown model/action |
+| `PUT /users/{id}/password` | `{new_password}` + CSRF + `If-Match` | **204**, revokes the target's sessions |
+
+Account changes require a single strong `If-Match` (**428** if absent, **412** if stale). You cannot deactivate
+your own account. Passwords never appear in account responses or audit details. Account mutations and their audit
+entries share a transaction; login/logout and CLI changes are still logged best-effort.
+
 ## Models
 
 | Method & path | Response |

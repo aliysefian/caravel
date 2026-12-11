@@ -75,17 +75,20 @@ in AGENTS.md: tests on SQLite *and* PostgreSQL, hostile-input cases for every ne
 
 | P | Task | Done when |
 |---|---|---|
-| P0 | `cargo audit` + `npm audit` in CI | CI fails on a known vulnerability; allowlist file for accepted ones |
-| P0 | Decide the SQLite pool default (keep 1 or raise) | ADR; `docs/known-issues.md` updated; bench rerun with the chosen default |
+| P0 | [x] `cargo audit` + `npm audit` in CI | CI fails on a known vulnerability; allowlist file for accepted ones |
+| P0 | [x] Decide the SQLite pool default (keep 1 or raise) | ADR; `docs/known-issues.md` updated; bench rerun with the chosen default |
 | P0 | Pin an MSRV and test it in CI; add x86_64 Linux leg | `rust-version` in Cargo.toml; CI matrix green |
-| P1 | User and permission management in the admin UI (list, create, deactivate, grant/revoke) | API + UI + audit entries; 401/403/404 matrix tested; Playwright |
-| P1 | Password change (self-service) and admin-initiated reset | server-side rules reused from `auth`; audited; e2e |
-| P1 | Audit log written in the same transaction as the change | `admin` and `rest` writes atomic with their audit row; test that a failed audit insert rolls back |
-| P1 | REST: CORS layer (opt-in, explicit origins) and per-endpoint rate limiting (reuse `RateLimit`, Redis-shared) | tests incl. preflight, denied origin, 429 + `Retry-After` |
-| P1 | REST: validate the OpenAPI document against the official 3.1 JSON Schema in CI | CI step; fails on an invalid document |
-| P2 | Admin UI: deep links (`#/posts/42`), dirty-form warning, dark-mode toggle, keyboard shortcuts | Playwright |
-| P2 | Benchmarks: authenticated list, retrieve, create; publish results with `environment.txt` | `bench/README.md` table, `bench/run.sh --path` variants |
+| P1 | [x] User and permission management in the admin UI (list, create, deactivate, grant/revoke) | API + UI + audit entries; 401/403/404 matrix tested; Playwright |
+| P1 | [x] Password change (self-service) and admin-initiated reset | server-side rules reused from `auth`; audited; e2e |
+| P1 | [x] Audit log written in the same transaction as the change | `admin` and `rest` writes atomic with their audit row; test that a failed audit insert rolls back |
+| P1 | [x] REST: CORS layer (opt-in, explicit origins) and per-endpoint rate limiting (reuse `RateLimit`, Redis-shared) | tests incl. preflight, denied origin, 429 + `Retry-After` |
+| P1 | [x] REST: validate the OpenAPI document against the official 3.1 JSON Schema in CI | CI step; fails on an invalid document |
+| P2 | [x] Admin UI: deep links (`#/posts/42`), dirty-form warning, dark-mode toggle, keyboard shortcuts | Playwright |
+| P2 | [x] Benchmarks: authenticated list, retrieve, create; publish results with `environment.txt` | `bench/README.md` table, `bench/run.sh --path` variants |
 | P2 | macOS CI leg | green |
+
+The Rust 1.98/x86_64 and macOS jobs are implemented in `.github/workflows/ci.yml`. They remain unchecked until this commit has
+completed successfully on the corresponding GitHub-hosted runners; local Rust 1.98, x86_64 Linux, SQLite and PostgreSQL checks pass.
 
 ### M3 — Richer models (the biggest unblocker for real apps)
 

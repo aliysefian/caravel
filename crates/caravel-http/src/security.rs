@@ -60,10 +60,17 @@ pub struct AuditEvent {
     pub detail: Option<serde_json::Value>,
 }
 
-/// Where audit entries go. Failures are the sink's to log; they never fail the request.
+/// Where audit entries go. Transactional writes fail closed if the sink cannot join the write.
 #[async_trait]
 pub trait AuditSink: Send + Sync {
     async fn record(&self, event: AuditEvent);
+    async fn record_in_transaction(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: AuditEvent,
+    ) -> Result<(), String> {
+        Err("audit sink does not support transactional writes".into())
+    }
 }
 
 #[cfg(test)]

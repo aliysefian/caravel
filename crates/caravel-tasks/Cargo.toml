@@ -1,4 +1,5 @@
 [package]
+rust-version.workspace = true
 name = "caravel-tasks"
 description = "Background jobs for Caravel: thin glue over apalis (Redis-backed), plus built-in admin maintenance jobs"
 version.workspace = true

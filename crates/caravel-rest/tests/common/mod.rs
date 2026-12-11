@@ -265,6 +265,14 @@ impl AuditSink for AuditLog {
     async fn record(&self, e: AuditEvent) {
         self.0.lock().unwrap().push(e);
     }
+    async fn record_in_transaction(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        e: AuditEvent,
+    ) -> Result<(), String> {
+        self.record(e).await;
+        Ok(())
+    }
 }
 
 pub struct Resp {

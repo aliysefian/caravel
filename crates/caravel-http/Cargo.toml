@@ -1,4 +1,5 @@
 [package]
+rust-version.workspace = true
 name = "caravel-http"
 description = "Axum building blocks for Caravel: API errors, security headers, rate limiting, serving policy"
 version.workspace = true
@@ -19,6 +20,7 @@ tracing = { workspace = true }
 getrandom = "0.4"
 subtle = "2"
 async-trait = { workspace = true }
+sea-orm = { workspace = true }
 redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 
 [dev-dependencies]

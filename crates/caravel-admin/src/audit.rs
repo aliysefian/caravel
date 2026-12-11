@@ -4,9 +4,8 @@
 //! (with field values), user creation and permission changes (from the CLI).
 //! Never recorded: passwords, session tokens, CSRF tokens.
 //!
-//! Limitation (documented in `docs/security.md`): the audit row is written *after*
-//! the change commits, in a separate statement. If that insert fails the failure is
-//! logged but the change stands, so the log is best-effort rather than transactional.
+//! Admin and REST model CRUD and account changes write the row in the same transaction.
+//! Login/logout and CLI changes are still best-effort; see `docs/security.md`.
 
 use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveValue::Set, ConnectionTrait, DatabaseConnection, PaginatorTrait, QueryOrder};

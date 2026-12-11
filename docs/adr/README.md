@@ -21,3 +21,5 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 | [0014](0014-openapi-and-swagger-ui.md) | OpenAPI document and Swagger UI | Accepted |
 | [0015](0015-native-rest-framework.md) | Native REST framework (`caravel-rest`) | Accepted |
 | [0016](0016-rest-macro-feasibility-spike.md) | REST macro feasibility spike: no new macros | Accepted |
+| [0017](0017-sqlite-pool-default.md) | Keep one SQLite connection by default | Accepted |
+| [0018](0018-transactional-audit.md) | Transactional audit for managed writes | Accepted |

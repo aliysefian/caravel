@@ -6,18 +6,21 @@
 //! them (route conflicts, duplicate operation ids), mounts them under `prefix[/version]`, and derives the
 //! OpenAPI document from the very same values.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Extension;
 use axum::Router;
-use axum::extract::Request;
-use axum::http::{HeaderValue, header};
+use axum::extract::{ConnectInfo, MatchedPath, Request};
+use axum::http::{HeaderName, HeaderValue, Method, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use caravel_http::{AuditSink, Authenticator, apply_base_layers};
+use caravel_http::{AuditSink, Authenticator, RateLimit, apply_base_layers};
 use serde_json::{Value, json};
+use tower_http::cors::CorsLayer;
 use utoipa::openapi::OpenApi;
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 use utoipa_swagger_ui::{Config, SwaggerUi};
@@ -101,6 +104,25 @@ pub struct RestConfig {
     pub session_cookie_name: String,
     /// Documentation only: the header the CSRF token goes in.
     pub csrf_header: String,
+    /// Opt-in browser access from exactly these origins (no wildcard or reflected Origin).
+    pub cors_origins: Vec<String>,
+    /// Limits are matched against registered methods and paths, relative to `prefix[/version]`.
+    pub rate_limits: Vec<RouteLimit>,
+}
+
+/// A separate request budget for one REST operation. Share a `RedisRateLimiter` across processes
+/// or use `RateLimiter` for a process-local budget; the route and peer IP are included in the key.
+#[derive(Clone)]
+pub struct RouteLimit {
+    pub method: Method,
+    pub path: String,
+    pub limiter: Arc<dyn RateLimit>,
+}
+
+impl std::fmt::Debug for RouteLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RouteLimit").field("method", &self.method).field("path", &self.path).finish()
+    }
 }
 
 impl Default for RestConfig {
@@ -115,6 +137,8 @@ impl Default for RestConfig {
             docs: DocsConfig::default(),
             session_cookie_name: "caravel_admin_session".into(),
             csrf_header: "X-CSRF-Token".into(),
+            cors_origins: Vec::new(),
+            rate_limits: Vec::new(),
         }
     }
 }
@@ -249,6 +273,22 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
                 ));
             }
         }
+        let mut origins = Vec::new();
+        for origin in &config.cors_origins {
+            let parsed = origin.parse::<Uri>();
+            let valid = parsed.as_ref().is_ok_and(|uri| {
+                matches!(uri.scheme_str(), Some("http" | "https"))
+                    && uri.host().is_some()
+                    && uri.path() == "/"
+                    && !origin.ends_with('/')
+                    && !origin.contains('@')
+                    && uri.query().is_none()
+            });
+            match (valid, HeaderValue::from_str(origin)) {
+                (true, Ok(value)) => origins.push(value),
+                _ => errors.push(BuildError::Invalid(format!("invalid CORS origin '{origin}'"))),
+            }
+        }
         let services = RestServices { authenticator, audit };
 
         let mut seen_routes = BTreeSet::new();
@@ -284,6 +324,22 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
                 inner = inner.routes((schemas, paths, mr));
             }
         }
+        let mut limits = HashMap::new();
+        for rule in &config.rate_limits {
+            let path = normalize(&apply_slash(&rule.path, config.trailing_slash));
+            let method = rule.method.as_str().to_lowercase();
+            if !seen_routes.contains(&(method.clone(), path.clone())) {
+                errors.push(BuildError::Invalid(format!(
+                    "rate limit targets unknown route: {} {path}",
+                    rule.method
+                )));
+            } else if limits.insert((method, path), rule.limiter.clone()).is_some() {
+                errors.push(BuildError::Invalid(format!(
+                    "duplicate rate limit: {} {}",
+                    rule.method, rule.path
+                )));
+            }
+        }
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -294,6 +350,53 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
         let (mut inner_router, inner_doc) = inner.split_for_parts();
         inner_router = inner_router
             .method_not_allowed_fallback(|| async { RestError::MethodNotAllowed.into_response() });
+
+        if !limits.is_empty() {
+            let limits = Arc::new(limits);
+            let prefix = base.clone();
+            inner_router = inner_router.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
+                let limits = limits.clone();
+                let prefix = prefix.clone();
+                async move {
+                    if let Some(matched) = req.extensions().get::<MatchedPath>() {
+                        let relative = matched.as_str().strip_prefix(&prefix).unwrap_or(matched.as_str());
+                        let path = normalize(relative);
+                        if let Some(limiter) =
+                            limits.get(&(req.method().as_str().to_lowercase(), path.clone()))
+                        {
+                            // Never trust forwarded addresses: proxies must budget their own clients upstream.
+                            let peer = req
+                                .extensions()
+                                .get::<ConnectInfo<SocketAddr>>()
+                                .map_or_else(|| "unknown".to_owned(), |addr| addr.0.ip().to_string());
+                            if let Err(retry) =
+                                limiter.check(&format!("{}:{path}:{peer}", req.method())).await
+                            {
+                                return RestError::RateLimited { retry_after_secs: retry.as_secs().max(1) }
+                                    .into_response();
+                            }
+                        }
+                    }
+                    next.run(req).await
+                }
+            }));
+        }
+        if !origins.is_empty() {
+            inner_router = inner_router.layer(
+                CorsLayer::new()
+                    .allow_origin(origins)
+                    .allow_credentials(true)
+                    .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
+                    .allow_headers([
+                        header::ACCEPT,
+                        header::CONTENT_TYPE,
+                        header::IF_MATCH,
+                        HeaderName::from_static("x-csrf-token"),
+                    ])
+                    .expose_headers([header::ETAG, header::RETRY_AFTER])
+                    .max_age(Duration::from_secs(600)),
+            );
+        }
 
         let doc = document(config, &base, inner_doc);
         let doc = Arc::new(doc);

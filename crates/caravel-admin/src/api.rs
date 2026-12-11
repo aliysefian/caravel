@@ -9,10 +9,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use caravel_core::{Filter, JsonMap, ListQuery, ModelAdapter, SortDirection};
 use caravel_http::{ApiError, ApiJson};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::accounts;
 use crate::audit;
 use crate::auth::{self, user};
 use crate::permissions::{Action, Permissions};
@@ -24,6 +25,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/session", get(current_session))
+        .merge(accounts::router())
         .route("/audit", get(audit_log))
         .route("/openapi.json", get(openapi_json))
         .route("/models", get(list_models))
@@ -201,7 +203,7 @@ fn record_response(status: StatusCode, record: JsonMap) -> Response {
 
 /// The ETag the client says it holds. Mandatory for every update and delete.
 /// Only a single strong validator is accepted (`*` and lists are not).
-fn if_match(headers: &HeaderMap) -> Result<String, ApiError> {
+pub(crate) fn if_match(headers: &HeaderMap) -> Result<String, ApiError> {
     let raw = headers.get(header::IF_MATCH).ok_or(ApiError::PreconditionRequired)?;
     let raw = raw.to_str().map_err(|_| ApiError::BadRequest("Malformed If-Match header.".into()))?.trim();
     let tag = raw.strip_prefix("W/").unwrap_or(raw);
@@ -317,10 +319,14 @@ async fn create_record(
     ApiJson(payload): ApiJson<JsonMap>,
 ) -> Result<Response, ApiError> {
     let adapter = model(&state, &auth, &slug, Action::Add)?;
-    let created = adapter.create(payload).await?;
+    let txn = state.db.begin().await.map_err(account_db_error)?;
+    let created = adapter.create_in(&txn, payload).await?;
     let id = record_id(&created, adapter);
     let detail = json!({ "after": audit::clip_record(&created) });
-    audit::record(&state.db, actor(&auth.user), "create", Some(&slug), id, Some(detail)).await;
+    audit::try_record(&txn, actor(&auth.user), "create", Some(&slug), id, Some(detail))
+        .await
+        .map_err(account_db_error)?;
+    txn.commit().await.map_err(account_db_error)?;
     Ok(record_response(StatusCode::CREATED, created))
 }
 
@@ -371,9 +377,16 @@ async fn update_record(
     if caravel_core::etag(&before) != expected {
         return Err(ApiError::PreconditionFailed);
     }
-    let after = adapter.update(id, payload, partial, Some(&expected)).await?;
+    let txn = state.db.begin().await.map_err(account_db_error)?;
+    let after = adapter.update_in(&txn, id, payload, partial, Some(&expected)).await?;
+    if after == before {
+        return Ok(record_response(StatusCode::OK, after));
+    }
     let detail = json!({ "changes": audit::diff(&before, &after) });
-    audit::record(&state.db, actor(&auth.user), "update", Some(&slug), Some(id), Some(detail)).await;
+    audit::try_record(&txn, actor(&auth.user), "update", Some(&slug), Some(id), Some(detail))
+        .await
+        .map_err(account_db_error)?;
+    txn.commit().await.map_err(account_db_error)?;
     Ok(record_response(StatusCode::OK, after))
 }
 
@@ -390,10 +403,19 @@ async fn delete_record(
     if caravel_core::etag(&before) != expected {
         return Err(ApiError::PreconditionFailed);
     }
-    adapter.delete(id, Some(&expected)).await?;
+    let txn = state.db.begin().await.map_err(account_db_error)?;
+    adapter.delete_in(&txn, id, Some(&expected)).await?;
     let detail = json!({ "before": audit::clip_record(&before) });
-    audit::record(&state.db, actor(&auth.user), "delete", Some(&slug), Some(id), Some(detail)).await;
+    audit::try_record(&txn, actor(&auth.user), "delete", Some(&slug), Some(id), Some(detail))
+        .await
+        .map_err(account_db_error)?;
+    txn.commit().await.map_err(account_db_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn account_db_error(error: sea_orm::DbErr) -> ApiError {
+    tracing::error!(%error, "model transaction or audit failed");
+    ApiError::Internal
 }
 
 // ----- OpenAPI ------------------------------------------------------------

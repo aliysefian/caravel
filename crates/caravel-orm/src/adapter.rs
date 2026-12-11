@@ -7,9 +7,9 @@ use caravel_core::{
 };
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
 use sea_orm::{
-    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
-    FromQueryResult, IntoActiveModel, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr,
-    Value,
+    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbErr, EntityTrait, FromQueryResult, IntoActiveModel, Order, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, SqlErr, Value,
 };
 
 use crate::AdminModel;
@@ -127,17 +127,87 @@ where
     ActiveOf<M>: ActiveModelTrait<Entity = M::Entity> + ActiveModelBehavior + Send,
     M: IntoActiveModel<ActiveOf<M>>,
 {
-    async fn exists(&self, id: i64) -> Result<bool, AdapterError> {
-        Ok(M::Entity::find().filter(M::pk_column().eq(id)).count(&self.db).await.map_err(internal)? > 0)
+    async fn exists_on(&self, db: &impl ConnectionTrait, id: i64) -> Result<bool, AdapterError> {
+        Ok(M::Entity::find().filter(M::pk_column().eq(id)).count(db).await.map_err(internal)? > 0)
     }
 
-    async fn find(&self, id: i64) -> Result<M, AdapterError> {
+    async fn find_on(&self, db: &impl ConnectionTrait, id: i64) -> Result<M, AdapterError> {
         M::Entity::find()
             .filter(M::pk_column().eq(id))
-            .one(&self.db)
+            .one(db)
             .await
             .map_err(internal)?
             .ok_or(AdapterError::NotFound)
+    }
+
+    async fn create_on(&self, db: &impl ConnectionTrait, payload: JsonMap) -> Result<Record, AdapterError> {
+        let clean = validate_payload(&M::META, &payload, PayloadMode::Full)?;
+        let mut active = <ActiveOf<M> as ActiveModelTrait>::default();
+        M::apply(&mut active, &clean)?;
+        let model = active.insert(db).await.map_err(write_error)?;
+        Ok(model.to_record())
+    }
+
+    async fn update_on(
+        &self,
+        db: &impl ConnectionTrait,
+        id: i64,
+        payload: JsonMap,
+        partial: bool,
+        expected_etag: Option<&str>,
+    ) -> Result<Record, AdapterError> {
+        let mode = if partial { PayloadMode::Partial } else { PayloadMode::Full };
+        let clean = validate_payload(&M::META, &payload, mode)?;
+        let existing = self.find_on(db, id).await?;
+        let before = existing.to_record();
+        if expected_etag.is_some_and(|e| e != etag(&before)) {
+            return Err(AdapterError::Conflict);
+        }
+        let mut active = existing.into_active_model();
+        M::apply(&mut active, &clean)?;
+        if !active.is_changed() {
+            return Ok(before);
+        }
+        let mut update = M::Entity::update(active).validate().map_err(internal)?;
+        if expected_etag.is_some() {
+            update = update.filter(unchanged::<M>(&before));
+        }
+        match update.exec(db).await {
+            Ok(model) => Ok(model.to_record()),
+            Err(DbErr::RecordNotUpdated) => {
+                if self.exists_on(db, id).await? {
+                    Err(AdapterError::Conflict)
+                } else {
+                    Err(AdapterError::NotFound)
+                }
+            }
+            Err(e) => Err(write_error(e)),
+        }
+    }
+
+    async fn delete_on(
+        &self,
+        db: &impl ConnectionTrait,
+        id: i64,
+        expected_etag: Option<&str>,
+    ) -> Result<(), AdapterError> {
+        let mut del = M::Entity::delete_many().filter(M::pk_column().eq(id));
+        if let Some(expected) = expected_etag {
+            let existing = self.find_on(db, id).await?;
+            let before = existing.to_record();
+            if etag(&before) != expected {
+                return Err(AdapterError::Conflict);
+            }
+            del = del.filter(unchanged::<M>(&before));
+        }
+        let res = del.exec(db).await.map_err(delete_error)?;
+        if res.rows_affected > 0 {
+            Ok(())
+        } else if self.exists_on(db, id).await? {
+            Err(AdapterError::Conflict)
+        } else {
+            Err(AdapterError::NotFound)
+        }
     }
 }
 
@@ -200,7 +270,7 @@ where
     }
 
     async fn get(&self, id: i64) -> Result<Record, AdapterError> {
-        Ok(self.find(id).await?.to_record())
+        Ok(self.find_on(&self.db, id).await?.to_record())
     }
 
     async fn lookup(&self, ids: &[i64]) -> Result<Vec<Record>, AdapterError> {
@@ -216,11 +286,11 @@ where
     }
 
     async fn create(&self, payload: JsonMap) -> Result<Record, AdapterError> {
-        let clean = validate_payload(&M::META, &payload, PayloadMode::Full)?;
-        let mut active = <ActiveOf<M> as ActiveModelTrait>::default();
-        M::apply(&mut active, &clean)?;
-        let model = active.insert(&self.db).await.map_err(write_error)?;
-        Ok(model.to_record())
+        self.create_on(&self.db, payload).await
+    }
+
+    async fn create_in(&self, txn: &DatabaseTransaction, payload: JsonMap) -> Result<Record, AdapterError> {
+        self.create_on(txn, payload).await
     }
 
     async fn update(
@@ -230,52 +300,30 @@ where
         partial: bool,
         expected_etag: Option<&str>,
     ) -> Result<Record, AdapterError> {
-        let mode = if partial { PayloadMode::Partial } else { PayloadMode::Full };
-        let clean = validate_payload(&M::META, &payload, mode)?;
-        let existing = self.find(id).await?;
-        let before = existing.to_record();
-        if expected_etag.is_some_and(|e| e != etag(&before)) {
-            return Err(AdapterError::Conflict);
-        }
-        let mut active = existing.into_active_model();
-        M::apply(&mut active, &clean)?;
-        if !active.is_changed() {
-            // An empty PATCH: nothing to write. (Letting SeaORM "update" nothing makes it re-select the row
-            // binding the id as a 32-bit int, which collides with the 64-bit bind used everywhere else for the
-            // same SQL text in sqlx's per-connection prepared-statement cache and fails on PostgreSQL.)
-            return Ok(before);
-        }
-        let mut update = M::Entity::update(active).validate().map_err(internal)?;
-        if expected_etag.is_some() {
-            update = update.filter(unchanged::<M>(&before));
-        }
-        match update.exec(&self.db).await {
-            Ok(model) => Ok(model.to_record()),
-            Err(DbErr::RecordNotUpdated) => {
-                // Zero rows matched: either deleted or changed since we read it.
-                if self.exists(id).await? { Err(AdapterError::Conflict) } else { Err(AdapterError::NotFound) }
-            }
-            Err(e) => Err(write_error(e)),
-        }
+        self.update_on(&self.db, id, payload, partial, expected_etag).await
+    }
+
+    async fn update_in(
+        &self,
+        txn: &DatabaseTransaction,
+        id: i64,
+        payload: JsonMap,
+        partial: bool,
+        expected_etag: Option<&str>,
+    ) -> Result<Record, AdapterError> {
+        self.update_on(txn, id, payload, partial, expected_etag).await
     }
 
     async fn delete(&self, id: i64, expected_etag: Option<&str>) -> Result<(), AdapterError> {
-        let mut del = M::Entity::delete_many().filter(M::pk_column().eq(id));
-        if let Some(expected) = expected_etag {
-            let existing = self.find(id).await?;
-            let before = existing.to_record();
-            if etag(&before) != expected {
-                return Err(AdapterError::Conflict);
-            }
-            del = del.filter(unchanged::<M>(&before));
-        }
-        let res = del.exec(&self.db).await.map_err(delete_error)?;
-        if res.rows_affected > 0 {
-            Ok(())
-        } else if self.exists(id).await? {
-            Err(AdapterError::Conflict)
-        } else {
-            Err(AdapterError::NotFound)
-        }
+        self.delete_on(&self.db, id, expected_etag).await
+    }
+
+    async fn delete_in(
+        &self,
+        txn: &DatabaseTransaction,
+        id: i64,
+        expected_etag: Option<&str>,
+    ) -> Result<(), AdapterError> {
+        self.delete_on(txn, id, expected_etag).await
     }
 }

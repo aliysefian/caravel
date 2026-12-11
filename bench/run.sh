@@ -13,6 +13,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+for arg in "$@"; do
+  if [ "$arg" = --auth ]; then
+    exec bench/authenticated.sh "$@"
+  fi
+done
+
 DURATION=15; CONNS=64; REPS=3; SERVER_CPUS="0-3"; LOAD_CPUS="4-5"; ROWS=10000; URL_PATH="/api/posts"; DB_CONNS=""
 while [ $# -gt 0 ]; do
   case "$1" in

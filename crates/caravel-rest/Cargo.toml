@@ -1,4 +1,5 @@
 [package]
+rust-version.workspace = true
 name = "caravel-rest"
 description = "Native REST framework for Caravel: typed DTOs, generic views, ModelViewSet, RestRouter, OpenAPI and embedded Swagger UI"
 version.workspace = true
@@ -12,6 +13,7 @@ caravel-http = { workspace = true }
 caravel-orm = { workspace = true }
 axum = { workspace = true, features = ["original-uri"] }
 tower = { workspace = true }
+tower-http = { workspace = true, features = ["cors"] }
 sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

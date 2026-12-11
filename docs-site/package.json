@@ -9,6 +9,7 @@
     "build": "npm run sync && astro check && astro build",
     "preview": "astro preview",
     "check": "npm run sync && astro check",
+    "audit:dependencies": "node --test scripts/check-audit.test.mjs && node scripts/check-audit.mjs",
     "check:links": "node scripts/check-links.mjs",
     "test": "playwright test",
     "test:performance": "node scripts/lighthouse.mjs",

@@ -1,7 +1,7 @@
 # Benchmarks
 
-**No results are published here.** This directory is infrastructure for producing them; measured numbers belong in
-`bench/results/<run>/` (gitignored by default) together with their `environment.txt`.
+Only measured results with their environment details appear below. Raw run data stays in
+`bench/results/<run>/` (gitignored by default) together with its `environment.txt`.
 
 ## What is compared
 
@@ -30,6 +30,26 @@ server CPU count for an equal-parallelism comparison, and always say which you u
 Scope note: the admin API requires authentication + CSRF and has no Django/raw-Axum equivalent, so it is **not**
 compared yet (listed in the roadmap). The public endpoint was added to the blog solely to allow an equivalent comparison.
 
+## Authenticated REST measurements (Caravel only, 2026-12-11)
+
+`bench/run.sh --auth --path PATH --duration 3 --reps 2 --connections 8` measures the real blog
+REST API with a generated superuser session and CSRF header. `PATH` is one of
+`'/api/v1/posts?page_size=25'` (list), `'/api/v1/posts/1'` (retrieve) or
+`'/api/v1/posts'` (POST create). The harness seeds a fresh SQLite database for each mode and
+stores raw `oha` output and sampled process resources in the ignored `bench/results/<run>/` folder.
+
+| Authenticated operation | req/s median (min–max) | p50 ms | p95 ms | p99 ms | non-2xx/error % | Environment |
+|---|---:|---:|---:|---:|---:|---|
+| List (count + 25 rows) | 235 (233–238) | 32.84 | 41.17 | 47.50 | 0 | [list](measurements/20261211-auth-list.txt) |
+| Retrieve (id 1) | 1,296 (1,284–1,307) | 5.77 | 8.72 | 10.76 | 0 | [retrieve](measurements/20261211-auth-retrieve.txt) |
+| Create (POST) | 232 (226–239) | 33.49 | 40.10 | 101.78 | 0 | [create](measurements/20261211-auth-create.txt) |
+
+Each operation had two 3-second repetitions after a discarded 1-second warm-up with eight concurrent
+clients and the unchanged single-connection SQLite pool. The harness counted 16 requests aborted at its
+deadline per operation, with no non-2xx responses. These short runs verify the path and provide local
+measurements, not a cross-framework comparison or long-duration capacity estimate. The environment files
+record the toolchain, hardware, path and run settings; raw samples remain in the local results folder.
+
 ## Fairness rules enforced by `run.sh`
 
 * identical data; each target gets its own copy of the database file
@@ -51,6 +71,26 @@ Needs `taskset`, `sqlite3`, `python3` (venv created automatically for Django), R
 with `environment.txt`, per-rep `*.oha.json` and `*.resources.json`, `summary.md`.
 
 ## Measured: the REST list endpoint (2026-12-08)
+
+### Chosen-default rerun (2026-12-11)
+
+`bench/run.sh --duration 10 --reps 3 --path '/api/v1/posts?page_size=25'` reran the read-only
+comparison with the **unchanged one-connection SQLite default** (ADR-0017). On x86_64 Linux 6.8,
+16 logical CPUs (Xeon Gold 6138), server CPUs 0–3, load CPUs 4–5, 64 client connections,
+10 000 rows and three 10-second repetitions after warm-up:
+
+| Target | req/s (median, min–max) | p50 ms | p95 ms | p99 ms | non-2xx/error % | peak RSS MB |
+|---|---:|---:|---:|---:|---:|---:|
+| Caravel REST | 262 (256–262) | 246.47 | 262.59 | 277.16 | 0 | 25 |
+| raw Axum | 269 (256–269) | 239.79 | 256.71 | 260.39 | 0 | 13 |
+| Django + DRF | 707 (682–708) | 90.41 | 98.37 | 104.17 | 0 | 220 |
+
+Full environment, unmodified `oha` output and per-repetition resource samples are in the local
+`bench/results/20261211T041404Z/` directory (ignored by Git). The harness reported 192 requests
+aborted at its deadline for each target, with no non-2xx responses; use its raw data to interpret
+the cutoff. These observations are from this host and run only, not a cross-run speed comparison.
+
+### Earlier pool comparison
 
 One machine, one session; the host also runs unrelated containers, so treat the numbers as indicative of *this* setup only.
 aarch64 Linux 6.17 (20 cores; server pinned to CPUs 0–3, `oha` to 4–5), Rust 1.100.1, Python 3.12.3, Django 5.2.20, DRF 3.18.3, SQLite file with
@@ -75,8 +115,9 @@ What these numbers do and do not say:
   framework's own cost here is small; and **~38 % above DRF** (1 534 vs 1 114 req/s) while using less CPU (≈307 % vs ≈393 % of a core). The dominant cost in all three is the unindexed `COUNT(*)` over the table.
 * With SeaORM's default single SQLite connection, both Rust servers are *below* Django because they run one query at a time on one core. That
   was the unexplained anomaly recorded in `docs/known-issues.md`; it is a configuration effect, not a framework one.
-* **Not measured:** authenticated requests (the three stacks have different session stores, so an equivalent comparison needs more
-  work), writes, retrieve/detail, other table sizes, PostgreSQL, other core counts, long-duration stability, TLS. No claim is made about them.
+* **Not measured in the cross-framework comparison:** authenticated requests (the three stacks have different session stores, so an
+  equivalent comparison needs more work), writes, retrieve/detail, other table sizes, PostgreSQL, other core counts, long-duration
+  stability, TLS. The Caravel-only authenticated measurements above do not establish equivalence with the other stacks.
 
 ## Interpreting
 

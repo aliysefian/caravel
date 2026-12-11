@@ -12,7 +12,7 @@
 
 | Tool | Version | Why |
 |---|---|---|
-| Rust (rustup, stable) | tested on 1.100.1; edition 2024 needs ≥ 1.85; MSRV not yet pinned | everything |
+| Rust (rustup, stable) | MSRV 1.98; CI checks the SQLite suite on 1.98 and both databases on stable | everything |
 | Node.js + npm | ≥ 22 (`.nvmrc` says 26) | compiling the admin UI; **build time only** |
 | C compiler | gcc or clang | `sqlx-sqlite` builds the bundled SQLite |
 

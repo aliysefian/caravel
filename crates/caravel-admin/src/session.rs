@@ -202,6 +202,29 @@ impl AuditSink for AdminAuditSink {
         };
         crate::audit::record(&self.db, actor, &e.event, e.resource.as_deref(), e.object_id, e.detail).await;
     }
+
+    async fn record_in_transaction(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        e: AuditEvent,
+    ) -> Result<(), String> {
+        crate::audit::try_record(
+            txn,
+            crate::audit::Actor {
+                user_id: e.actor_id.and_then(|id| i32::try_from(id).ok()),
+                username: &e.actor,
+            },
+            &e.event,
+            e.resource.as_deref(),
+            e.object_id,
+            e.detail,
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "transactional audit insert failed");
+            "audit insert failed".to_owned()
+        })
+    }
 }
 
 #[cfg(test)]

@@ -103,7 +103,7 @@ pub(crate) fn burn_verify(password: &str) {
     let _ = verify_password(password, dummy);
 }
 
-fn validate_username(username: &str) -> Result<(), AuthError> {
+pub(crate) fn validate_username(username: &str) -> Result<(), AuthError> {
     let ok = !username.is_empty()
         && username.len() <= MAX_USERNAME_LEN
         && username.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-' | '+'));
@@ -116,7 +116,7 @@ fn validate_username(username: &str) -> Result<(), AuthError> {
     }
 }
 
-fn validate_new_password(username: &str, password: &str) -> Result<(), AuthError> {
+pub(crate) fn validate_new_password(username: &str, password: &str) -> Result<(), AuthError> {
     if password.chars().count() < MIN_PASSWORD_LEN {
         return Err(AuthError::Invalid(format!("password must be at least {MIN_PASSWORD_LEN} characters")));
     }

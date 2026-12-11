@@ -77,6 +77,7 @@ test.describe('Post management', () => {
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(dialog.getByRole('alert').last()).toContainText('no more than 200 characters')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('alertdialog', { name: 'Discard your changes?' }).getByRole('button', { name: 'Discard changes' }).click()
     await expect(page.getByRole('row', { name: /xxxxxxxxxx/ })).toHaveCount(0)
   })
 

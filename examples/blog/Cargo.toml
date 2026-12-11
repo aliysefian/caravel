@@ -1,4 +1,5 @@
 [package]
+rust-version.workspace = true
 name = "blog"
 description = "Example Caravel application: a blog with a Post model managed through the admin"
 version.workspace = true

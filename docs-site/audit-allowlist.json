@@ -1,0 +1,22 @@
+{
+  "accepted": [
+    {
+      "package": "css-what",
+      "id": "GHSA-4x64-245j-54h4",
+      "severity": "moderate",
+      "reason": "Static build only; selectors come from maintained Astro/SVGO/Cheerio tooling, not visitor input. Their supported dependency ranges still require css-what 6 or 7."
+    },
+    {
+      "package": "css-what",
+      "id": "GHSA-2xp8-p559-r942",
+      "severity": "moderate",
+      "reason": "Static build only; untrusted visitors cannot supply CSS selectors to the GitHub Pages site. Remove when the upstream dependencies support css-what 8.1."
+    },
+    {
+      "package": "css-what",
+      "id": "GHSA-9j36-46c5-8qff",
+      "severity": "moderate",
+      "reason": "Static build only; untrusted visitors cannot supply CSS selectors to the GitHub Pages site. Remove when the upstream dependencies support css-what 8.1."
+    }
+  ]
+}

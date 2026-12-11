@@ -27,6 +27,7 @@ jobs:
           cache: npm
           cache-dependency-path: crates/caravel-admin/frontend/package-lock.json
       - run: npm ci
+      - run: npm audit --audit-level=low
       - run: npm run lint
       - name: Typecheck
         run: npx tsc -b
@@ -39,13 +40,16 @@ jobs:
           if-no-files-found: error
 
   rust:
-    name: Rust (${{ matrix.database }})
+    name: Rust (${{ matrix.database }}, ${{ matrix.toolchain }})
     needs: frontend
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        database: [sqlite, postgres]
+        include:
+          - { database: sqlite, toolchain: stable }
+          - { database: postgres, toolchain: stable }
+          - { database: sqlite, toolchain: '1.98' }
     # PostgreSQL and Redis run as service containers for every leg; the `sqlite` leg simply does not point the
     # tests at PostgreSQL. Redis-backed tests run on both legs.
     services:
@@ -68,23 +72,29 @@ jobs:
       CARAVEL_TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgres://caravel:caravel@127.0.0.1:5432/caravel' || '' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ matrix.toolchain }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.database }}
+          key: ${{ matrix.database }}-${{ matrix.toolchain }}
       - uses: actions/download-artifact@v4
         with:
           name: admin-ui-dist
           path: crates/caravel-admin/frontend/dist
       - if: matrix.database == 'sqlite'
         run: cargo fmt --all --check
-      - if: matrix.database == 'sqlite'
+      - if: matrix.database == 'sqlite' && matrix.toolchain == 'stable'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.database == 'sqlite' && matrix.toolchain == 'stable'
+        name: Audit Rust dependencies
+        run: cargo install cargo-audit --locked && cargo audit
       - name: Unit, macro (compile-pass / compile-fail), integration and embedded-asset tests
         shell: bash
-        run: cargo test --workspace --locked -- --nocapture 2>&1 | tee test.log
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked -- --nocapture 2>&1 | tee test.log
       - name: Summarise failing tests as an annotation (job logs need a login to read)
         if: failure()
         shell: bash
@@ -100,10 +110,10 @@ jobs:
             exit 1
           fi
       - name: Scaffold test (`new` + `startapp`: generates, compiles, migrates and serves a REST API; needs curl)
-        if: matrix.database == 'sqlite'
+        if: matrix.database == 'sqlite' && matrix.toolchain == 'stable'
         run: cargo test -p caravel-cli --locked --test scaffold_e2e -- --ignored
       - name: Benchmark baseline builds and runs its query-count test (standalone workspace)
-        if: matrix.database == 'sqlite'
+        if: matrix.database == 'sqlite' && matrix.toolchain == 'stable'
         working-directory: bench/axum-baseline
         run: cargo test --locked
 
@@ -149,6 +159,11 @@ jobs:
           assert "Problem" in d["components"]["schemas"] and "csrfToken" in d["components"]["securitySchemes"]
           print("OpenAPI", d["openapi"], len(d["paths"]), "paths,", len(ops), "operations")
           PY
+      - name: Validate OpenAPI against the pinned official 3.1 JSON Schema
+        run: |
+          python3 -m venv "$RUNNER_TEMP/oas-validator"
+          "$RUNNER_TEMP/oas-validator/bin/pip" install jsonschema==4.25.1
+          "$RUNNER_TEMP/oas-validator/bin/python" scripts/validate-openapi.py openapi.json
       - uses: actions/upload-artifact@v4
         with:
           name: openapi-document
@@ -175,6 +190,34 @@ jobs:
           name: blog-release
           path: target/release/blog
           if-no-files-found: error
+
+  macos:
+    name: Rust (macOS, SQLite)
+    needs: frontend
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-sqlite
+      - uses: actions/download-artifact@v4
+        with:
+          name: admin-ui-dist
+          path: crates/caravel-admin/frontend/dist
+      - run: brew install redis
+      - run: redis-server --daemonize yes && redis-cli ping
+      - name: Test SQLite and Redis on macOS
+        env:
+          CARAVEL_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked -- --nocapture 2>&1 | tee test.log
+          if grep -q 'SKIPPED' test.log; then
+            echo 'Service-backed test was skipped on macOS' >&2
+            exit 1
+          fi
 
   e2e:
     name: Browser end-to-end (Playwright)

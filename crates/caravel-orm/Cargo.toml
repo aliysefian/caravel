@@ -1,4 +1,5 @@
 [package]
+rust-version.workspace = true
 name = "caravel-orm"
 description = "SeaORM integration: AdminModel trait and the generic typed CRUD adapter"
 version.workspace = true

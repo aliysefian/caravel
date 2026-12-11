@@ -92,6 +92,34 @@ pub async fn audit(
         .await;
 }
 
+/// Store the audit entry on the same connection as the resource mutation.
+pub async fn audit_in_transaction(
+    services: &RestServices,
+    caller: &Caller,
+    txn: &sea_orm::DatabaseTransaction,
+    event: &str,
+    resource: &str,
+    object_id: Option<i64>,
+    detail: Option<serde_json::Value>,
+) -> Result<(), RestError> {
+    let Some(p) = caller.principal() else { return Ok(()) };
+    services
+        .audit
+        .record_in_transaction(
+            txn,
+            AuditEvent {
+                actor_id: Some(p.id),
+                actor: p.username.clone(),
+                event: event.to_owned(),
+                resource: Some(resource.to_owned()),
+                object_id,
+                detail,
+            },
+        )
+        .await
+        .map_err(RestError::internal)
+}
+
 /// A validated JSON request body.
 ///
 /// Rejections, in order: wrong `Content-Type` (415), too large (413), not JSON (400), not an object /

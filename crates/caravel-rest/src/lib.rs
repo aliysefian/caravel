@@ -24,7 +24,9 @@ pub use actions::{ActionCall, ActionRoute, ActionSpec, Input, NoContent, NoInput
 pub use context::{Body, Caller, RestServices};
 pub use error::{Problem, RestError};
 pub use permission::{Grant, Operation, Permission};
-pub use router::{BuildError, DocsAccess, DocsConfig, RestApi, RestConfig, RestRouter, TrailingSlash};
+pub use router::{
+    BuildError, DocsAccess, DocsConfig, RestApi, RestConfig, RestRouter, RouteLimit, TrailingSlash,
+};
 pub use validate::{Patch, Validate};
 pub use viewset::{Ctx, Handle, IfMatch, ModelResource, Operations, ViewSet};
 

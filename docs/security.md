@@ -49,12 +49,14 @@ implemented and covered by the tests named; the limitations are real.
 | Allowlisted filters/ordering/search, bound parameters, LIKE escaping, capped page size, overflow-safe offsets | `listing.rs` (`sql_injection_attempts_are_inert`, `invalid_filters_are_rejected_with_400`, `pagination_boundaries`) |
 | Problem Details without internals (SQL, tables, parser positions) | `internal_errors_do_not_leak`, `hostile_input` |
 | The OpenAPI document is closed to anonymous callers by default; docs can be disabled; inline styles only under the docs path; the page loads nothing external | `docs_access_policies`, `docs_can_be_disabled`, `swagger_ui_is_embedded_and_needs_no_network`, `x-rest-docs.spec.ts` |
-| REST writes appear in the audit log with a field diff and no secrets | `writes_appear_in_the_admin_audit_log` |
+| REST and admin model CRUD roll back when audit insertion fails; no password data in entries | `failed_audit_insert_rolls_back_admin_and_rest_mutations`, `writes_appear_in_the_admin_audit_log` |
+| Account management requires superuser; changes use `If-Match` and audit in the same transaction | `accounts_are_private_conditional_and_audited`, `failed_audit_insert_rolls_back_account_creation` |
+| Password change requires the old password; superuser resets and password changes invalidate other sessions | `password_changes_require_current_password_and_a_version`, `m2-accounts.spec.ts` |
 
 **REST limitations:** the session cookie must be widened from `/admin` for browser use (the cookie then reaches every route; CSRF is
-enforced by the authenticator, not by path); no bearer tokens, CORS or REST rate limiting; function-based views must enforce their own access
-checks; policies, scoping and DTO field lists are only as good as the application's tests; the audit entry is written after the commit
-(best-effort). See [rest-security.md](rest-security.md) and [known-issues.md](known-issues.md).
+enforced by the authenticator, not by path); no bearer tokens; CORS and per-route rate limits are opt-in; function-based views must enforce their own access
+checks; policies, scoping and DTO field lists are only as good as the application's tests. Custom actions that write SQL directly must
+manage their own audit transaction. See [rest-security.md](rest-security.md) and [known-issues.md](known-issues.md).
 
 ## Known limitations and risks
 
@@ -66,10 +68,10 @@ checks; policies, scoping and DTO field lists are only as good as the applicatio
    peer address is the proxy's, so the per-IP limit degrades to a global one (forwarded headers are deliberately not
    trusted). The per-user limit also allows an attacker to lock a known username out for 15 minutes (a DoS trade-off).
 3. **Coarse permission model.** Four actions per model, per user; no field-level or row-level rules, no groups/roles,
-   no time-limited grants. Permissions are managed from the CLI only (no UI), and there is no password change/reset or MFA.
+   no time-limited grants. Superusers manage accounts in the admin UI; the CLI also supports grants. Password change/reset exist, but no MFA.
    A user with `change` but not `view` can still modify records they cannot list. Superuser is all-or-nothing.
-   **Audit log:** best-effort and *not* tamper-proof — written after the change commits (a failed insert is logged, not
-   fatal), anyone with database write access can alter it, denied attempts are not logged, and retention is opt-in (`worker
+   **Audit log:** model CRUD and account changes are transactional; login/logout, CLI grants and custom SQL actions remain
+   best-effort. The log is *not* tamper-proof: anyone with database write access can alter it, denied attempts are not logged, and retention is opt-in (`worker
    --audit-retention-days N` prunes old entries; deletion and its `audit_pruned` note are one transaction).
 4. **Password policy is length-only** (no breach checks, no complexity rules). Argon2 parameters are the library
    defaults, not tuned for the deployment hardware.
@@ -81,7 +83,7 @@ checks; policies, scoping and DTO field lists are only as good as the applicatio
 7. **SQLite specifics:** `LIKE` is case-insensitive for ASCII only; the database file's permissions are the
    operator's responsibility; no encryption at rest.
 8. **Supply chain:** frontend dependencies are fetched from npm (and shadcn's registry, see ADR-0002). `npm audit`
-   and `cargo audit` are not part of CI yet.
+   and `cargo audit` run in CI; the docs site's accepted moderate advisory IDs have an explicit allowlist.
 9. **Constant-time:** `verify_password` early-returns for oversized passwords, and the unknown-user path hashes a
    dummy; residual timing differences were not measured.
 10. Not reviewed: behaviour under HTTP/2, slow-loris style attacks beyond the 30 s request timeout, and large-scale

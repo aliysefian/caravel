@@ -1,0 +1,7 @@
+date_utc: 2026-12-11T05:02:36Z
+git: bb5b760d9520205aab19a69322963a1226d53d9c 67 dirty files
+kernel: Linux 6.8.0-101-generic x86_64
+cpu: CPU(s):                                  16;Model name:                              Intel(R) Xeon(R) Gold 6138 CPU @ 2.00GHz;
+rustc: rustc 1.99.0 (b940084d7 2026-09-28)
+path: /api/v1/posts?page_size=25 method: GET authenticated: true
+params: duration=3 connections=8 reps=2 rows=10000 server_cpus=0-3 load_cpus=4-5 sqlite_pool=1

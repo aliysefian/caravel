@@ -22,7 +22,7 @@ use caravel_orm::{AdminModel, unchanged};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, Select, SqlErr,
-    Value as SeaValue,
+    TransactionTrait, Value as SeaValue,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -33,7 +33,9 @@ use utoipa_axum::router::UtoipaMethodRouter;
 
 use crate::RestError;
 use crate::actions::ActionRoute;
-use crate::context::{Caller, RestServices, audit, if_match, parse_dto_with, quote_etag, read_json};
+use crate::context::{
+    Caller, RestServices, audit_in_transaction, if_match, parse_dto_with, quote_etag, read_json,
+};
 use crate::doc::{OpDoc, etag_header, if_match_param, path_param, security};
 use crate::permission::{ModelPermissions, Operation, Permission};
 use crate::query::{PageNumberPagination, Pagination, Params, QueryPairs, QuerySpec};
@@ -325,10 +327,12 @@ impl<R: ModelResource> Handle<R> {
         if conditional {
             update = update.filter(unchanged::<R::Model>(&before));
         }
-        let after = match update.exec(&self.db).await {
+        let txn = self.db.begin().await.map_err(RestError::internal)?;
+        let after = match update.exec(&txn).await {
             Ok(m) => m,
             Err(DbErr::RecordNotUpdated) => {
                 // Zero rows matched: deleted, or changed since we read it.
+                drop(txn);
                 let pk = before.get(self.meta.primary_key().name).cloned().unwrap_or(Value::Null);
                 return Err(if self.exists(&pk).await? {
                     RestError::PreconditionFailed
@@ -339,15 +343,17 @@ impl<R: ModelResource> Handle<R> {
             Err(e) => return Err(write_error(e)),
         };
         let after_rec = after.to_record();
-        audit(
+        audit_in_transaction(
             services,
             caller,
+            &txn,
             event,
             self.slug,
             pk_of(self.meta, &after_rec),
             Some(json!({ "via": "rest", "changes": diff(&before, &after_rec) })),
         )
-        .await;
+        .await?;
+        txn.commit().await.map_err(RestError::internal)?;
         Ok(after)
     }
 
@@ -495,17 +501,20 @@ async fn create_h<R: ModelResource>(
     let dto: R::Create = parse_dto_with(read_json(req).await?, h.writable[0].as_ref())?;
     let mut active = h.resource.create(dto);
     h.resource.before_create(&h.ctx(&caller), &mut active).await?;
-    let model = active.insert(&h.db).await.map_err(write_error)?;
+    let txn = h.db.begin().await.map_err(RestError::internal)?;
+    let model = active.insert(&txn).await.map_err(write_error)?;
     let record = model.to_record();
-    audit(
+    audit_in_transaction(
         &services,
         &caller,
+        &txn,
         "create",
         h.slug,
         pk_of(h.meta, &record),
         Some(json!({ "via": "rest", "record": clip_record(&record) })),
     )
-    .await;
+    .await?;
+    txn.commit().await.map_err(RestError::internal)?;
     let mut res = h.respond(StatusCode::CREATED, &model)?;
     if let Some(id) =
         record.get(h.meta.primary_key().name).map(|v| v.to_string().trim_matches('"').to_owned())
@@ -566,20 +575,24 @@ async fn destroy_h<R: ModelResource>(
     if conditional {
         del = del.filter(unchanged::<R::Model>(&before));
     }
-    let res = del.exec(&h.db).await.map_err(delete_error)?;
+    let txn = h.db.begin().await.map_err(RestError::internal)?;
+    let res = del.exec(&txn).await.map_err(delete_error)?;
     if res.rows_affected == 0 {
+        drop(txn);
         let pk = before.get(h.meta.primary_key().name).cloned().unwrap_or(Value::Null);
         return Err(if h.exists(&pk).await? { RestError::PreconditionFailed } else { RestError::NotFound });
     }
-    audit(
+    audit_in_transaction(
         &services,
         &caller,
+        &txn,
         "delete",
         h.slug,
         pk_of(h.meta, &before),
         Some(json!({ "via": "rest", "record": clip_record(&before) })),
     )
-    .await;
+    .await?;
+    txn.commit().await.map_err(RestError::internal)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

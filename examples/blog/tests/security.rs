@@ -14,6 +14,203 @@ use serde_json::json;
 const POSTS: &str = "/admin/api/models/posts/records";
 
 #[tokio::test]
+async fn accounts_are_private_conditional_and_audited() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let viewer = app.restricted_session("reader").await;
+    let path = "/admin/api/users";
+    assert_eq!(app.get(path, None).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.get(path, Some(&viewer)).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get("/admin/api/users/999999", Some(&admin)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get("/admin/api/users/999999", Some(&viewer)).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.post(path, json!({"username":"bad!", "password": PASSWORD}), Some(&admin)).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let created = app.post(path, json!({"username":"operator", "password": PASSWORD}), Some(&admin)).await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let id = created.body["id"].as_i64().unwrap();
+    let url = format!("{path}/{id}");
+    let initial = app.get(&url, Some(&admin)).await;
+    let etag = initial.headers.get(header::ETAG).unwrap().to_str().unwrap();
+    let edit = json!({"is_active":false,"grants":[{"model":"posts","action":"view"}]});
+    assert_eq!(
+        app.send(Method::PUT, &url, Some(edit.clone()), Some(&admin), &[]).await.status,
+        StatusCode::PRECONDITION_REQUIRED
+    );
+    assert_eq!(
+        app.send(
+            Method::PUT,
+            &url,
+            Some(json!({"is_active":false,"grants":[{"model":"secret","action":"view"}]})),
+            Some(&admin),
+            &[("if-match", etag)]
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        app.send(Method::PUT, &url, Some(edit.clone()), Some(&viewer), &[("if-match", etag)]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.send(Method::PUT, &url, Some(edit.clone()), Some(&admin), &[("if-match", etag)]).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.send(Method::PUT, &url, Some(edit), Some(&admin), &[("if-match", etag)]).await.status,
+        StatusCode::PRECONDITION_FAILED
+    );
+    let updated = app.get(&url, Some(&admin)).await;
+    let tag = updated.headers.get(header::ETAG).unwrap().to_str().unwrap();
+    let reset_url = format!("{url}/password");
+    assert_eq!(
+        app.send(
+            Method::PUT,
+            &reset_url,
+            Some(json!({"new_password":"short"})),
+            Some(&admin),
+            &[("if-match", tag)]
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        app.send(
+            Method::PUT,
+            &reset_url,
+            Some(json!({"new_password":"replacement strong secret"})),
+            Some(&admin),
+            &[("if-match", tag)]
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.send(
+            Method::PUT,
+            &reset_url,
+            Some(json!({"new_password":"replacement strong secret"})),
+            Some(&admin),
+            &[("if-match", tag)]
+        )
+        .await
+        .status,
+        StatusCode::PRECONDITION_FAILED
+    );
+    let audit = app.get("/admin/api/audit", Some(&admin)).await;
+    assert!(audit.body["results"].as_array().unwrap().iter().any(|e| e["event"] == "user_updated"));
+}
+
+#[tokio::test]
+async fn password_changes_require_current_password_and_a_version() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let old = app.get("/admin/api/account", Some(&admin)).await;
+    let etag = old.headers.get(header::ETAG).unwrap().to_str().unwrap();
+    let url = "/admin/api/account/password";
+    let body = json!({"current_password": "wrong password", "new_password": "a safe updated secret"});
+    assert_eq!(
+        app.send(Method::PUT, url, Some(body), Some(&admin), &[("if-match", etag)]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let body = json!({"current_password": PASSWORD, "new_password": "a safe updated secret"});
+    assert_eq!(
+        app.send(Method::PUT, url, Some(body.clone()), Some(&admin), &[]).await.status,
+        StatusCode::PRECONDITION_REQUIRED
+    );
+    assert_eq!(
+        app.send(Method::PUT, url, Some(body.clone()), Some(&admin), &[("if-match", etag)]).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.send(
+            Method::PUT,
+            url,
+            Some(
+                json!({"current_password": "a safe updated secret", "new_password": "another updated secret"})
+            ),
+            Some(&admin),
+            &[("if-match", etag)]
+        )
+        .await
+        .status,
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(app.login_as("admin", PASSWORD, "10.0.0.71:1").await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.login_as("admin", "a safe updated secret", "10.0.0.72:1").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn failed_audit_insert_rolls_back_account_creation() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    {
+        use sea_orm::ConnectionTrait;
+        if app.db.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
+            app.db.execute_unprepared("CREATE TRIGGER reject_account_audit BEFORE INSERT ON admin_audit_log WHEN NEW.event = 'user_created' BEGIN SELECT RAISE(FAIL, 'test rejection'); END;").await.unwrap();
+        } else {
+            app.db.execute_unprepared("CREATE FUNCTION reject_account_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.event = 'user_created' THEN RAISE EXCEPTION 'test rejection'; END IF; RETURN NEW; END $$;").await.unwrap();
+            app.db.execute_unprepared("CREATE TRIGGER reject_account_audit BEFORE INSERT ON admin_audit_log FOR EACH ROW EXECUTE FUNCTION reject_account_audit();").await.unwrap();
+        }
+        let failed = app
+            .post("/admin/api/users", json!({"username":"rollback","password":PASSWORD}), Some(&admin))
+            .await;
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            !app.get("/admin/api/users", Some(&admin)).await.body["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|u| u["username"] == "rollback")
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_audit_insert_rolls_back_admin_and_rest_mutations() {
+    use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let payload = json!({"title":"Original","content":"first","published":false});
+    let created = app.post(POSTS, payload.clone(), Some(&admin)).await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let id = created.body["id"].as_i64().unwrap();
+    let admin_url = format!("{POSTS}/{id}");
+    let rest_url = format!("/api/v1/posts/{id}");
+    if app.db.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
+        app.db.execute_unprepared("CREATE TRIGGER reject_model_audit BEFORE INSERT ON admin_audit_log WHEN NEW.event IN ('create', 'update', 'delete') BEGIN SELECT RAISE(FAIL, 'test rejection'); END;").await.unwrap();
+    } else {
+        app.db.execute_unprepared("CREATE FUNCTION reject_model_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.event IN ('create', 'update', 'delete') THEN RAISE EXCEPTION 'test rejection'; END IF; RETURN NEW; END $$;").await.unwrap();
+        app.db.execute_unprepared("CREATE TRIGGER reject_model_audit BEFORE INSERT ON admin_audit_log FOR EACH ROW EXECUTE FUNCTION reject_model_audit();").await.unwrap();
+    }
+    for path in [POSTS, "/api/v1/posts"] {
+        let body = if path == POSTS {
+            json!({"title":"Rolled back","content":"no","published":false})
+        } else {
+            json!({"title":"Rolled back","content":"no"})
+        };
+        let failed = app.post(path, body, Some(&admin)).await;
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {:?}", failed.body);
+    }
+    assert_eq!(blog::post::Entity::find().count(&app.db).await.unwrap(), 1);
+    for path in [&admin_url, &rest_url] {
+        let tag = app.etag(path, &admin).await;
+        let failed = app
+            .send(Method::PATCH, path, Some(json!({"title":"Changed"})), Some(&admin), &[("if-match", &tag)])
+            .await;
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {:?}", failed.body);
+        assert_eq!(app.get(&admin_url, Some(&admin)).await.body["title"], "Original");
+        let failed = app.send(Method::DELETE, path, None, Some(&admin), &[("if-match", &tag)]).await;
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {:?}", failed.body);
+        assert_eq!(app.get(&admin_url, Some(&admin)).await.body["title"], "Original");
+    }
+}
+
+#[tokio::test]
 async fn unauthenticated_requests_are_rejected_everywhere() {
     let app = TestApp::new().await;
     let reqs = [
@@ -255,6 +452,21 @@ async fn cross_origin_requests_are_rejected() {
         )
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // REST CORS is disabled until origins are explicitly configured; a malicious Origin
+    // never gains browser read access through a preflight or a regular response.
+    let preflight = app
+        .send(
+            Method::OPTIONS,
+            "/api/v1/posts",
+            None,
+            None,
+            &[("origin", "https://evil.example"), ("access-control-request-method", "GET")],
+        )
+        .await;
+    assert!(preflight.headers.get("access-control-allow-origin").is_none());
+    let read =
+        app.send(Method::GET, "/api/v1/posts", None, Some(&s), &[("origin", "https://evil.example")]).await;
+    assert!(read.headers.get("access-control-allow-origin").is_none());
     // JSON content type is mandatory (blocks form-based cross-site posts).
     let r = app
         .send_raw(
