@@ -23,7 +23,8 @@ cargo test
 test models_match_their_migrations ... ok
 ```
 
-Make that test a habit: it is cheap, and it is the only thing that notices when a model and its migration disagree.
+Make that test a habit: it is a cheap CI guard when a model and its applied schema disagree. `makemigrations` also reports
+differences during development, but neither tool changes the database automatically.
 
 ## Build the single file
 
@@ -59,11 +60,12 @@ We built something real, but it is worth being clear about the edges:
 | You may want | Today | Planned |
 |---|---|---|
 | A drop-down of topics instead of a topic number | available: add `#[admin(fk = "topics")]` to `topic_id`; selection requires view permission on topics | done |
-| Dates, decimals, choices, JSON fields | not available (text, integers and booleans) | milestone 3 |
+| Dates, times, decimals, choices, UUIDs and JSON fields | available; see the [model reference](/caravel/reference/models/) | done |
 | Customised admin pages | not available; the admin is generated from metadata | not planned |
-| `makemigrations` | not available; write migrations by hand | milestone 3 |
-| Creating users and permissions in the browser | command line only | milestone 2 |
-| Password reset, two-factor sign-in | not available | milestone 2 |
+| `makemigrations` | available as a reviewable file generator; it never registers or applies changes | done |
+| Creating users and permissions in the browser | available to superusers, with audit and optimistic concurrency | done |
+| Password changes and administrator resets | available; other sessions are revoked | done |
+| Account recovery and two-factor sign-in | not available | milestone 4 |
 | PostgreSQL, several server instances | available: set `DATABASE_URL` to a `postgres://` URL, and use Redis to share login limits. See [Production setup](/caravel/guides/production/) | done |
 | Background jobs, audit-log retention | available: `worker` command and [apalis](https://docs.rs/apalis) jobs, see [Production setup](/caravel/guides/production/) | done |
 | An API description and Swagger UI | available at `/admin/api/openapi.json` and `/admin/api/docs/` after you sign in | done |

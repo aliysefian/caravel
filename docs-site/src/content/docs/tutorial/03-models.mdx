@@ -225,9 +225,11 @@ impl MigratorTrait for Migrator {
 
 <Why title="Why is the list written by hand?">
 Order matters (articles need topics first), and a migration is a promise about what has been applied to real databases.
-Caravel does not generate or diff migrations: a tool that decides *for you* to alter a production table is a tool that will
-one day drop one. `makemigrations` is on the roadmap as a generator of **files for you to review**, never as something that
-runs by itself.
+Caravel can generate a starting file with `makemigrations`, but this tutorial writes the two files out so the defaults and
+`ON DELETE RESTRICT` policy are visible. Those are application decisions the generator does not guess. Generation never
+registers or applies a migration, and destructive or application-dependent diffs produce a guarded, non-runnable file.
+Do not run the generator alongside these still-pending hand-written files: it compares models with the live database, not
+with Rust files that have not been applied. See the [migration workflow](/caravel/guides/migrations/).
 </Why>
 
 ## Register the models
@@ -252,7 +254,6 @@ impl caravel_cli::Project for App {
     fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
         // Only models registered here appear in the admin.
         AdminSite::new(db.clone(), config)
-            .register(SeaAdapter::<note::Model>::new(db))
             .register(SeaAdapter::<note::Model>::new(db.clone()))
             .expect("unique slugs")
             .register(SeaAdapter::<topic::Model>::new(db.clone()))
@@ -299,9 +300,9 @@ test models_match_their_migrations ... ok
 ```
 
 <Why title="What does check_schema compare?">
-It runs SQLite's `PRAGMA table_info` on the real, migrated database and compares the result with the model's
-constant description: missing or extra columns, a type that does not fit, `VARCHAR(n)` against `max_length`, nullability
-and the primary key. It cannot see `CHECK` constraints or triggers.
+It inspects the real, migrated SQLite or PostgreSQL database and compares the result with the model's constant description:
+missing or extra columns, incompatible types, length or precision, nullability, primary keys, declared foreign keys and
+unique indexes. It cannot see `CHECK` constraints, triggers, delete/update actions, or partial/expression indexes.
 </Why>
 
 Now break it on purpose. In `m0002_create_topic.rs` change `string_len(60)` to `string_len(50)` and run `cargo test` again:

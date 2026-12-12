@@ -9,13 +9,14 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 |---|---|---|
 | `#[derive(AdminModel)]` on a SeaORM entity | Done | ADR-0003; `orm/tests/crud.rs`, `orm/tests/ui/` |
 | Field types `i32`, `i64`, `String`, `bool`, `Option<_>` | Done | compile-pass and compile-fail coverage |
-| Dates, times, UTC date-times, decimals, enums, UUIDs, JSON | Partial | implemented across derive, validation, admin UI and query/OpenAPI metadata; SQLite passes; new PostgreSQL coverage pending |
-| Integer foreign keys in the admin | Implemented | model metadata, permission-checked selector and labels; explicit migrations |
+| Dates, times, UTC date-times, decimals, enums, UUIDs, JSON | Done | derive, validation, typed persistence, admin UI and query/OpenAPI metadata; `orm/tests/field_types.rs` on SQLite and PostgreSQL |
+| Integer and UUID foreign keys in the admin | Done | model metadata, permission-checked selector and labels, schema checks and relation fixtures on both databases |
 | Nested relation writes | Planned | junction records can be edited directly; related-object serializers remain application-owned |
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
-| Uniqueness and custom validators | Planned | roadmap M3 |
+| Single-field and composite uniqueness metadata/schema checks | Done | `unique`, `unique_together`; relation/schema fixtures on both databases |
+| Custom field and model validators | Planned | roadmap M3 |
 | Explicit migrations (`migrate`, `--status`) | Done | ADR-0005; `blog/tests/migrations.rs` |
-| Reviewable `makemigrations` / schema diffing | Done | emits files only; guarded manual review for destructive changes (ADR-0019) |
+| Reviewable `makemigrations` / schema diffing | Done | `blog/tests/cli.rs` on SQLite and PostgreSQL; emits files only, with guarded manual review for destructive changes (ADR-0019) |
 | Schema-vs-metadata check (`check_schema`) | Partial | opt-in per model; cannot see CHECK constraints or triggers |
 | SQLite | Done | WAL for file databases |
 | PostgreSQL | Done | ADR-0011. The whole suite runs on PostgreSQL 17 (ORM, integration, smoke, browser) and in CI. Other versions untested |
@@ -62,7 +63,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Admin sessions + CSRF/Origin for REST; revoked grants and deactivated users take effect immediately | Done | `authentication_and_csrf`, `deactivated_users_lose_rest_access_immediately` |
 | `If-Match` (428/412), atomic conditional writes, admin-compatible ETags, audit entries | Done | `conditional_writes`, `crud_lifecycle_persists_to_the_database_the_admin_uses`, `writes_appear_in_the_admin_audit_log` |
 | RFC 9457 Problem Details; no internal detail | Done | `error::tests`, `internal_errors_do_not_leak`, `hostile_input` |
-| OpenAPI 3.1 document (parameters, schemas, errors, security, ids, versions) | Done | `document_is_valid_openapi_31` (parsed by `oas3`); not validated against the official JSON Schema |
+| OpenAPI 3.1 document (parameters, schemas, errors, security, ids, versions) | Done | `document_is_valid_openapi_31`; parsed by `oas3` and validated against the pinned official OpenAPI 3.1 JSON Schema in CI |
 | Embedded Swagger UI (`/docs`), configurable paths, access policy, can be disabled | Done | `docs_access_policies`, `docs_can_be_disabled`, `swagger_ui_is_embedded_and_needs_no_network`, Playwright `x-rest-docs.spec.ts` |
 | No N+1 queries | Done | `query_count_is_constant_no_n_plus_one` |
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |

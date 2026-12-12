@@ -7,6 +7,7 @@
 | [requirements.md](requirements.md) | What you need to build, run, develop and deploy Caravel |
 | [architecture.md](architecture.md) | How the crates fit together and how a request flows |
 | [models.md](models.md) | Declaring models: `#[admin(...)]` attribute reference |
+| [migrations.md](migrations.md) | Generate, review, register, test and apply explicit migration files |
 | [rest-framework.md](rest-framework.md) | The REST framework: DTOs, views, ViewSets, router, actions, pagination/filtering — and what is not implemented |
 | [rest-security.md](rest-security.md) | REST authentication, CSRF, permission policies, scoping, concurrency, audit |
 | [rest-openapi.md](rest-openapi.md) | REST OpenAPI document and embedded Swagger UI: configuration, access, export, validation |

@@ -31,19 +31,24 @@ pub struct Model {
 * Optimistic concurrency: ETag on reads, mandatory `If-Match` on update/delete, atomic conditional writes, conflict UX
 * **OpenAPI 3.0 + Swagger UI** generated from model metadata (per user), embedded in the binary
 * **Redis**-shared login rate limits across instances, and **background jobs** ([apalis](https://docs.rs/apalis)) with a `worker` command, built-in session purge and opt-in audit-log retention
-* `check_schema::<M>()` test helper: model metadata vs. the real SQLite table
+* Rich model fields (dates/times, decimals, enums, UUID primary keys and JSON), explicit foreign-key metadata,
+  one-to-one uniqueness and many-to-many junction models; permission-aware related-record selectors in the admin
+* `check_schema::<M>()` test helper: model metadata and declared relations vs. real SQLite or PostgreSQL tables
 * **Native REST framework** (`caravel-rest`, [guide](docs/rest-framework.md)): typed create/update/patch/response DTOs, function-based views, generic views,
   a `ModelViewSet`-style `ViewSet`, custom actions, `RestRouter` (prefix, version, nesting, conflict detection) generating routes **and** OpenAPI 3.1 from
   one registration, page-number pagination with allowlisted filter/order/search, RFC 9457 Problem Details, the admin's sessions/grants/audit/ETags,
   embedded Swagger UI at `/docs` (no CDN, no Node)
-* **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 17), explicit migrations (`migrate`), CLI: `new`, `startapp`, `migrate`, `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`, `worker`, `openapi export`
+* **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 17), explicit migrations (`migrate`) and
+  reviewable migration-file generation (`makemigrations`), CLI: `new`, `startapp`, `makemigrations`, `migrate`,
+  `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`, `worker`, `openapi export`
 * CI on GitHub (SQLite and PostgreSQL legs), benchmark harness (no published results)
 
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
-**Not implemented** (proposed only; see [docs/roadmap.md](docs/roadmap.md)): REST bearer-token auth, CORS and rate limiting, limit/offset and cursor pagination, a DTO-generating derive, `makemigrations`/schema diffing,
-relations, MySQL, TLS to Redis, user/permission management UI, password reset/MFA, plugin system, templates/forms
-outside the admin, publication to crates.io. Read [docs/security.md](docs/security.md) and
+**Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md)): REST bearer-token
+auth, nested related-object serializers, bulk operations, custom/model validators, groups and roles, MySQL, TLS to
+Redis, account-recovery flows and MFA, plugin system, templates/forms outside the admin, and publication to crates.io.
+DTO/ViewSet derive macros are rejected for now by ADR-0016. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
 
 **Website and tutorial:** <https://aliysefian.github.io/caravel/> (Astro Starlight, published by the *Website* workflow; sources in [`docs-site/`](docs-site/), guides and reference are synced from [`docs/`](docs/)).
@@ -127,7 +132,7 @@ Start at [docs/README.md](docs/README.md). Most-wanted pages:
 |---|---|
 | [Feature matrix](docs/features.md) | what is done, partial, planned — with the test behind each item |
 | [Requirements](docs/requirements.md) · [Configuration](docs/configuration.md) · [Deployment](docs/deployment.md) | running it |
-| [API](docs/api.md) · [CLI](docs/cli.md) · [Models](docs/models.md) | references |
+| [API](docs/api.md) · [CLI](docs/cli.md) · [Models](docs/models.md) · [Migrations](docs/migrations.md) | references and workflows |
 | [REST framework](docs/rest-framework.md) · [auth & permissions](docs/rest-security.md) · [OpenAPI & Swagger](docs/rest-openapi.md) · [error reference](docs/rest-errors.md) | the REST API |
 | [Architecture](docs/architecture.md) · [ADRs](docs/adr/README.md) | how and why |
 | [Security](docs/security.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | the honest parts |

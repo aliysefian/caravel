@@ -146,10 +146,10 @@ The log grows until you tell Caravel to trim it. Running `caravel worker --audit
 Nothing is ever deleted unless you opt in.
 
 <Why title="What the audit log is, and is not">
-The entry is written after the change succeeds, in a separate step, and anyone who can write to the database file can edit
-it. So it is a reliable trail for honest mistakes and routine accountability, **not** tamper-proof evidence. Making the entry
-transactional with the change is on the [roadmap](/caravel/project/roadmap/); the current limits are spelled out in
-[Security](/caravel/project/security/).
+Admin/API model CRUD and account-management audit rows are written in the same database transaction as the change, so
+either both commit or neither does. Login, logout and CLI audit entries remain best-effort, and anyone who can write
+directly to the database can alter the log. It is useful for routine accountability, **not** tamper-proof evidence. The
+exact limits are spelled out in [Security](/caravel/project/security/).
 </Why>
 
 <Checkpoint>

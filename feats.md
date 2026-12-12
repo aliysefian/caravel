@@ -12,44 +12,45 @@ framework in the Django/Rails/Laravel sense.
 
 | Area | Django | Rails / Laravel | Loco / plain Axum | Caravel (now) |
 |---|---|---|---|---|
-| Admin UI | built in | add-ons (ActiveAdmin, Filament) | none | built in; one auto-increment integer id per model, no relations |
-| ORM / models | own, rich field types, relations | own, rich | SeaORM | SeaORM; `i32/i64/String/bool/Option` only |
-| Migrations | `makemigrations` diffs models | generators | SeaORM CLI | hand-written, explicit only; no diffing |
-| Authentication | users, groups, sessions, password reset | built in | partial | admin accounts and sessions only; no bearer tokens |
+| Admin UI | built in | add-ons (ActiveAdmin, Filament) | none | built in; integer or UUID primary keys, explicit relations and permission-aware related selectors |
+| ORM / models | own, rich field types, relations | own, rich | SeaORM | SeaORM plus Caravel metadata for dates/times, decimals, enums, UUIDs, JSON and explicit relations |
+| Migrations | `makemigrations` diffs models | generators | SeaORM CLI | explicit Rust migrations; `makemigrations` writes reviewable files and never applies them |
+| Authentication | users, groups, sessions, password reset | built in | partial | admin accounts, sessions, management UI and password change/reset; no recovery flow or bearer tokens |
 | Authorization | per-model and object permissions, groups | policies/gates | hand-written | per-model `view/add/change/delete`, superusers; REST query scoping and object-level hooks |
 | REST API | DRF (add-on) | API resources | hand-written | `caravel-rest`: DTOs, generic views, ViewSets, actions, pagination/filter/order/search, Problem Details, OpenAPI 3.1 + Swagger UI |
 | Templates and forms | yes | yes | partial | none |
 | Background jobs | Celery (add-on) | Sidekiq / queues | partial | apalis (Redis) with `worker`; no scheduler or dashboard |
 | Caching, email, i18n, static files, signals | yes | yes | partial | none |
 | Testing support | test client, fixtures | factories, helpers | partial | real-database `TestDatabase` (SQLite and PostgreSQL); no fixtures or factories |
-| Scaffolding / CLI | `startproject`, `startapp`, `manage.py` | generators, artisan | generators | `new`, `startapp`, `migrate`, `runserver`, users/grants, `worker`, `openapi export` |
+| Scaffolding / CLI | `startproject`, `startapp`, `manage.py` | generators, artisan | generators | `new`, `startapp`, `makemigrations`, `migrate`, `runserver`, users/grants, `worker`, `openapi export` |
 | Deployment | WSGI/ASGI + process manager | similar | single binary | single self-contained binary, no Node at runtime |
 | Performance | modest | modest | high | one anonymous list endpoint measured: ~2 % below raw Axum, ~38 % above DRF with equal DB parallelism |
 | Ecosystem, maturity | huge, mature | huge, mature | small | pre-alpha, not on crates.io, no releases |
 
 ## What is needed, most important first
 
-1. **Models and relations** (roadmap M3). Foreign keys (`#[admin(fk)]`, select/autocomplete widgets), dates/times, decimals,
-   enums, UUID primary keys, JSON; uniqueness (DB-backed) and custom validators; model-level `clean()`. Most real applications
-   cannot be built without relations; both the admin and REST depend on this.
+1. **Finish model validation and relation serialization** (roadmap M3). Rich fields, foreign-key metadata, one-to-one
+   uniqueness, junction models and admin related selectors are implemented. Custom validator hooks, model-level `clean()`
+   and opt-in nested REST reads remain.
 2. **Authentication beyond the admin.** User-facing accounts, groups/roles, password change and reset, optional TOTP, and
    bearer/API-key tokens for REST (the `Authenticator` trait is the extension point). This likely needs its own crate, which
    requires an ADR and approval (AGENTS.md).
-3. **`makemigrations`.** Generate a migration *file* from the difference between models and the current schema, for review and
-   commit; never applied automatically, never destructive without an explicit flag (ADR-0005 stays).
-4. **Admin completeness.** User and permission management screens; range and multi-value filters; full-text search; bulk
-   delete/update with confirmation; CSV/JSON export; deep links to records; dirty-form warning; dark-mode toggle.
-5. **REST gaps.** CORS; per-endpoint rate limiting; limit/offset and cursor pagination; related-object serializers; bulk
-   operations; validation of the OpenAPI document against the official JSON Schema; a generated client; authenticated and
-   write benchmarks.
+3. **Migration ergonomics beyond the first generator.** `makemigrations` now writes reviewable files from model/schema
+   differences and keeps destructive changes behind a non-runnable guard. Rename detection, defaults, backfills and
+   foreign-key cycles intentionally remain manual (ADR-0019).
+4. **Admin completeness.** Range and multi-value filters, full-text search, bulk delete/update with confirmation,
+   CSV/JSON export and internationalisation remain. Account management, deep links, dirty-form protection, theme switching
+   and keyboard shortcuts are implemented.
+5. **REST gaps.** Related-object serializers, bulk operations, bearer/API-key authentication and a generated client remain.
+   CORS, per-operation rate limits, limit/offset and cursor pagination, official OpenAPI-schema validation, and initial
+   authenticated/write benchmarks are implemented.
 6. **Application layer.** Templates and forms outside the admin, static files, email, cache, i18n, settings/environment
    configuration, signals or events, WebSocket live updates.
-7. **Developer experience.** Publish to crates.io (`cargo install caravel-cli`), pin an MSRV, hot reload, richer scaffolding,
-   fixtures and factories, a single-declaration entity macro (open question in ADR-0003), a derive for DTOs only if it can stay
-   allowlist-based (ADR-0016).
-8. **Operations.** TLS to Redis (`rediss://`), a cron-style scheduler and dashboard for jobs, MySQL/MariaDB, a decision on
-   the SQLite pool default (one connection today; see docs/known-issues.md), `cargo audit` and `npm audit` in CI, tests on
-   x86_64 and macOS.
+7. **Developer experience.** Publish to crates.io (`cargo install caravel-cli`), hot reload, richer scaffolding, fixtures
+   and factories, and a single-declaration entity macro (open question in ADR-0003). Rust 1.98 is pinned as the MSRV;
+   DTO/ViewSet derives are rejected for now by ADR-0016.
+8. **Operations.** TLS to Redis (`rediss://`), a cron-style scheduler and dashboard for jobs, and MySQL/MariaDB. The SQLite
+   pool default is recorded in ADR-0017; dependency audits and x86_64/macOS CI legs are implemented.
 9. **Trust.** A first tagged release, changelog discipline, signed artifacts, security advisories, and real users.
 
 ## Where Caravel is already ahead of the usual add-on stack
@@ -62,8 +63,8 @@ framework in the Django/Rails/Laravel sense.
 
 ## Suggested order
 
-Do items 1 and 3 together (relations plus `makemigrations`), because the admin and REST both block on them. Item 2 (a
-separate auth crate) is the other architectural decision and should get its own ADR before any code.
+Finish item 1 within the existing M3 boundaries. Item 2 (a separate auth crate) remains the next architectural decision
+and requires its own ADR and approval before any ninth crate is added.
 
 ## Task list by milestone
 
@@ -95,7 +96,7 @@ completed successfully on the corresponding GitHub-hosted runners; local Rust 1.
 | P | Task | Done when |
 |---|---|---|
 | P0 | ✅ Field types: dates/times (chrono), decimals, enums (select), UUID primary keys, JSON | `AdminModel` derive + `FieldKind` + validation + UI widgets + REST DTOs; trybuild cases; both DBs |
-| P0 | Foreign keys: `#[admin(fk)]`, related-record display, select/autocomplete widget | admin + REST (id in DTO, expand optional); FK-violation tests on both DBs |
+| P0 | ✅ Foreign keys: `#[admin(fk)]`, related-record display, paginated selector | scalar ids in admin/REST DTOs; FK/schema fixtures on both DBs; nested expansion remains a separate P1 task |
 | P0 | ✅ `makemigrations`: generate a reviewable migration *file* from model vs. schema diff | never auto-applies; destructive ops need an explicit flag in the file; SQLite/PostgreSQL test harness coverage (ADR-0019) |
 | P1 | Validators: unique (DB-backed), ranges, regex, custom `fn` hooks, model-level `clean()` | shared by admin and REST; field-level 422s |
 | P1 | [x] REST: limit/offset and cursor pagination | `Pagination` trait impls; boundary tests; OpenAPI params |

@@ -61,8 +61,8 @@ async fn main() -> std::process::ExitCode {
 }
 ```
 
-Your project is an ordinary Rust program. `caravel_cli::run` gives it the commands we are about to use (`migrate`,
-`runserver`, `createsuperuser` and more) and `App` tells the framework everything it needs to know about *your* project.
+Your project is an ordinary Rust program. `caravel_cli::run` gives it the commands we are about to use (`makemigrations`,
+`migrate`, `runserver`, `createsuperuser` and more) and `App` tells the framework everything it needs to know about *your* project.
 
 <Why title="Why is the project a program, not a plugin?">
 `migrate` must know your migrations, and `runserver` must know your models. Only your own binary can link those in.
@@ -147,6 +147,10 @@ not yet recorded, in order, and does nothing otherwise, so it is safe to run aga
 migration's name is permanent: never rename or edit one that has run anywhere. Add a new migration instead
 ([ADR-0005](/caravel/design/adr-records/0005-explicit-migrations-only/)).
 </Why>
+
+For later model changes, `caravel makemigrations --name <suffix>` can compare registered models with the live database
+and write a starting file for review. It does not register or apply the file. The full safety workflow is in the
+[migration guide](/caravel/guides/migrations/).
 
 ## Create the first administrator
 
