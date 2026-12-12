@@ -25,8 +25,10 @@
   application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
   integer `record_id` column is null.
 * **Feature coverage of fields:** dates, times, UTC date-times, precision-bounded decimals, explicit enums, UUIDs and JSON are
-  implemented and pass SQLite and PostgreSQL fixtures. Custom model validators remain unimplemented. Nested relation writes
-  and automatic related-object serialization are not implemented.
+  implemented and pass SQLite and PostgreSQL fixtures. Declarative ranges/regex, custom field validators, model clean hooks and
+  database-backed uniqueness checks run for generated admin and REST model writes. REST DTO validation and OpenAPI schemas remain
+  application-owned, function-based views must invoke their own validation, and a concurrent uniqueness race may fall through to
+  the database constraint's generic response. Nested relation writes and automatic related-object serialization are not implemented.
 * **Distribution.** Not published; generated projects use path dependencies. `frontend/dist` is not committed, so a
   crates.io package would need it included. Rust 1.98 is the declared MSRV. The bare crate name `caravel` is taken on crates.io; the
   six `caravel-*` names were free on 2026-12-06.

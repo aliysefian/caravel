@@ -11,7 +11,7 @@ pub struct Model {
     pub id: i32,
     #[admin(max_length = 200, searchable)]
     pub title: String,
-    #[admin(text)]
+    #[admin(text, blank)]
     pub content: String,
     #[admin(filterable)]
     pub published: bool,

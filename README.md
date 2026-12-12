@@ -32,7 +32,8 @@ pub struct Model {
 * **OpenAPI 3.0 + Swagger UI** generated from model metadata (per user), embedded in the binary
 * **Redis**-shared login rate limits across instances, and **background jobs** ([apalis](https://docs.rs/apalis)) with a `worker` command, built-in session purge and opt-in audit-log retention
 * Rich model fields (dates/times, decimals, enums, UUID primary keys and JSON), explicit foreign-key metadata,
-  one-to-one uniqueness and many-to-many junction models; permission-aware related-record selectors in the admin
+  one-to-one uniqueness and many-to-many junction models; declarative ranges/regex, custom field validators and
+  model clean hooks shared by generated admin and REST writes; permission-aware related-record selectors in the admin
 * `check_schema::<M>()` test helper: model metadata and declared relations vs. real SQLite or PostgreSQL tables
 * **Native REST framework** (`caravel-rest`, [guide](docs/rest-framework.md)): typed create/update/patch/response DTOs, function-based views, generic views,
   a `ModelViewSet`-style `ViewSet`, custom actions, `RestRouter` (prefix, version, nesting, conflict detection) generating routes **and** OpenAPI 3.1 from
@@ -46,7 +47,7 @@ pub struct Model {
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
 **Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md)): REST bearer-token
-auth, nested related-object serializers, bulk operations, custom/model validators, groups and roles, MySQL, TLS to
+auth, nested related-object serializers, bulk operations, groups and roles, MySQL, TLS to
 Redis, account-recovery flows and MFA, plugin system, templates/forms outside the admin, and publication to crates.io.
 DTO/ViewSet derive macros are rejected for now by ADR-0016. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.

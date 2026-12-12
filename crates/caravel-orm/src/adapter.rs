@@ -3,7 +3,7 @@ use std::marker::PhantomData;
 use async_trait::async_trait;
 use caravel_core::{
     AdapterError, FieldKind, Filter, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page, PayloadMode, Record,
-    SortDirection, etag, validate_payload,
+    SortDirection, ValidationErrors, etag, validate_payload, validate_record,
 };
 use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
@@ -117,6 +117,77 @@ fn json_to_value(v: &serde_json::Value, kind: FieldKind) -> Value {
     }
 }
 
+/// Validate a complete active model using declarative rules, custom hooks and
+/// database-backed uniqueness checks. The database constraint remains the
+/// final authority for races; this preflight provides field-keyed 422 errors.
+pub async fn validate_candidate<M, C>(db: &C, record: &JsonMap) -> Result<(), AdapterError>
+where
+    M: AdminModel + FromQueryResult,
+    C: ConnectionTrait,
+{
+    let mut errors = ValidationErrors::new();
+    if let Err(declarative) = validate_record(&M::META, record) {
+        errors.extend(declarative);
+    }
+    M::run_validators(record, &mut errors);
+    validate_unique::<M, C>(db, record, &mut errors).await?;
+    errors.into_result().map_err(AdapterError::Validation)
+}
+
+async fn validate_unique<M, C>(
+    db: &C,
+    record: &JsonMap,
+    errors: &mut ValidationErrors,
+) -> Result<(), AdapterError>
+where
+    M: AdminModel + FromQueryResult,
+    C: ConnectionTrait,
+{
+    let primary_key = M::META.primary_key();
+    let exclude = record
+        .get(primary_key.name)
+        .filter(|value| !value.is_null())
+        .map(|value| json_to_value(value, primary_key.kind));
+
+    for field in M::META.fields.iter().filter(|field| field.unique) {
+        let Some(value) = record.get(field.name).filter(|value| !value.is_null()) else { continue };
+        let column = M::column_by_name(field.name).expect("derive keeps metadata and columns in sync");
+        let mut query = M::Entity::find().filter(column.eq(json_to_value(value, field.kind)));
+        if let Some(pk) = exclude.clone() {
+            query = query.filter(M::pk_column().ne(pk));
+        }
+        if query.count(db).await.map_err(internal)? > 0 {
+            errors.add(field.name, "A record with this value already exists.");
+        }
+    }
+
+    for fields in M::META.unique_together {
+        let values = fields
+            .iter()
+            .map(|name| M::META.field(name).and_then(|field| record.get(*name).map(|value| (field, value))))
+            .collect::<Option<Vec<_>>>();
+        let Some(values) = values.filter(|values| values.iter().all(|(_, value)| !value.is_null())) else {
+            continue;
+        };
+        let mut condition = Condition::all();
+        for (field, value) in values {
+            let column = M::column_by_name(field.name).expect("derive keeps metadata and columns in sync");
+            condition = condition.add(column.eq(json_to_value(value, field.kind)));
+        }
+        let mut query = M::Entity::find().filter(condition);
+        if let Some(pk) = exclude.clone() {
+            query = query.filter(M::pk_column().ne(pk));
+        }
+        if query.count(db).await.map_err(internal)? > 0 {
+            errors.add(
+                ValidationErrors::NON_FIELD,
+                format!("The fields {} must form a unique set.", fields.join(", ")),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// "The row still looks exactly like this": every column equal to the values previously read (as the
 /// record rendered by [`AdminModel::to_record`]). Used as an extra `WHERE` on the write itself, so the
 /// compare-and-write is one atomic SQL statement, not check-then-act. Shared by the admin adapter and REST.
@@ -191,6 +262,8 @@ where
         let mut active = <ActiveOf<M> as ActiveModelTrait>::default();
         M::prepare_create(&mut active);
         M::apply(&mut active, &clean)?;
+        let candidate = M::active_record(&active);
+        validate_candidate::<M, _>(db, &candidate).await?;
         let model = active.insert(db).await.map_err(write_error)?;
         Ok(model.to_record())
     }
@@ -215,6 +288,8 @@ where
         if !active.is_changed() {
             return Ok(before);
         }
+        let candidate = M::active_record(&active);
+        validate_candidate::<M, _>(db, &candidate).await?;
         let mut update = M::Entity::update(active).validate().map_err(internal)?;
         if expected_etag.is_some() {
             update = update.filter(unchanged::<M>(&before));

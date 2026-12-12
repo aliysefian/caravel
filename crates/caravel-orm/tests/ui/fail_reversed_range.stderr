@@ -1,0 +1,5 @@
+error: max must be greater than or equal to min
+ --> tests/ui/fail_reversed_range.rs:9:29
+  |
+9 |     #[admin(min = 10, max = 1)]
+  |                             ^

@@ -52,11 +52,27 @@ pub fn validate_payload(
     errors.into_result().map(|()| clean)
 }
 
+/// Validate the values present in a complete candidate record without applying
+/// payload allowlist or required-field rules. ORM integrations use this after
+/// merging a PATCH with the stored row so range and pattern rules see the final
+/// value rather than only the submitted fragment.
+pub fn validate_record(meta: &ModelMeta, record: &JsonMap) -> Result<(), ValidationErrors> {
+    let mut errors = ValidationErrors::new();
+    for field in meta.fields {
+        if let Some(value) = record.get(field.name)
+            && let Err(message) = validate_value(field, value)
+        {
+            errors.add(field.name, message);
+        }
+    }
+    errors.into_result()
+}
+
 fn validate_value(field: &FieldMeta, value: &Value) -> Result<Value, String> {
     if value.is_null() {
         return if field.nullable { Ok(Value::Null) } else { Err("This field may not be null.".into()) };
     }
-    match field.kind {
+    let cleaned = match field.kind {
         FieldKind::Boolean => value.as_bool().map(Value::Bool).ok_or_else(|| "Must be true or false.".into()),
         FieldKind::Integer => value.as_i64().map(Value::from).ok_or_else(|| "Must be an integer.".into()),
         FieldKind::Date => {
@@ -112,7 +128,73 @@ fn validate_value(field: &FieldMeta, value: &Value) -> Result<Value, String> {
             }
             Ok(Value::String(s.to_owned()))
         }
+    }?;
+    validate_constraints(field, &cleaned)?;
+    Ok(cleaned)
+}
+
+fn validate_constraints(field: &FieldMeta, value: &Value) -> Result<(), String> {
+    if let Some(pattern) = field.pattern {
+        let text = value.as_str().expect("pattern only applies to string fields");
+        let regex = regex::Regex::new(pattern).expect("derive validates regex patterns");
+        if !regex.is_match(text) {
+            return Err("Enter a value in the required format.".into());
+        }
     }
+    match field.kind {
+        FieldKind::Integer => {
+            check_bounds(value.as_i64().expect("validated integer"), field, |raw| raw.parse::<i64>())
+        }
+        FieldKind::Decimal => check_bounds(
+            rust_decimal::Decimal::from_str(value.as_str().expect("validated decimal"))
+                .expect("normalized decimal"),
+            field,
+            rust_decimal::Decimal::from_str,
+        ),
+        FieldKind::Date => check_bounds(
+            chrono::NaiveDate::parse_from_str(value.as_str().expect("validated date"), "%Y-%m-%d")
+                .expect("validated date"),
+            field,
+            |raw| chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d"),
+        ),
+        FieldKind::Time => check_bounds(
+            chrono::NaiveTime::parse_from_str(value.as_str().expect("validated time"), "%H:%M:%S%.f")
+                .expect("validated time"),
+            field,
+            |raw| chrono::NaiveTime::parse_from_str(raw, "%H:%M:%S%.f"),
+        ),
+        FieldKind::DateTime => check_bounds(
+            chrono::DateTime::parse_from_rfc3339(value.as_str().expect("validated date-time"))
+                .expect("validated date-time"),
+            field,
+            chrono::DateTime::parse_from_rfc3339,
+        ),
+        FieldKind::String
+        | FieldKind::Text
+        | FieldKind::Boolean
+        | FieldKind::Enum
+        | FieldKind::Uuid
+        | FieldKind::Json => Ok(()),
+    }
+}
+
+fn check_bounds<T, E>(value: T, field: &FieldMeta, parse: impl Fn(&str) -> Result<T, E>) -> Result<(), String>
+where
+    T: PartialOrd,
+{
+    if let Some(raw) = field.min_value {
+        let minimum = parse(raw).ok().expect("derive validates minimum values");
+        if value < minimum {
+            return Err(format!("Ensure this value is greater than or equal to {raw}."));
+        }
+    }
+    if let Some(raw) = field.max_value {
+        let maximum = parse(raw).ok().expect("derive validates maximum values");
+        if value > maximum {
+            return Err(format!("Ensure this value is less than or equal to {raw}."));
+        }
+    }
+    Ok(())
 }
 
 fn string_value<'a>(value: &'a Value, message: &str) -> Result<&'a str, String> {
@@ -152,6 +234,9 @@ mod tests {
             max_length: None,
             max_digits: None,
             decimal_places: None,
+            min_value: None,
+            max_value: None,
+            pattern: None,
             choices: &[],
             nullable: false,
             primary_key: true,
@@ -171,6 +256,9 @@ mod tests {
             max_length: Some(5),
             max_digits: None,
             decimal_places: None,
+            min_value: None,
+            max_value: None,
+            pattern: None,
             choices: &[],
             nullable: false,
             primary_key: false,
@@ -190,6 +278,9 @@ mod tests {
             max_length: None,
             max_digits: None,
             decimal_places: None,
+            min_value: None,
+            max_value: None,
+            pattern: None,
             choices: &[],
             nullable: true,
             primary_key: false,
@@ -209,6 +300,9 @@ mod tests {
             max_length: None,
             max_digits: None,
             decimal_places: None,
+            min_value: None,
+            max_value: None,
+            pattern: None,
             choices: &[],
             nullable: false,
             primary_key: false,
@@ -303,6 +397,9 @@ mod tests {
             max_length: None,
             max_digits: (kind == FieldKind::Decimal).then_some(5),
             decimal_places: (kind == FieldKind::Decimal).then_some(2),
+            min_value: None,
+            max_value: None,
+            pattern: None,
             choices: if kind == FieldKind::Enum {
                 &[crate::ChoiceMeta { value: "open", label: "Open" }]
             } else {
@@ -352,6 +449,38 @@ mod tests {
         ] {
             assert!(validate_value(&extended_field(kind), &input).is_err(), "{kind:?}: {input}");
         }
+    }
+
+    #[test]
+    fn validates_ranges_and_patterns() {
+        let mut integer = extended_field(FieldKind::Integer);
+        integer.min_value = Some("-2");
+        integer.max_value = Some("4");
+        assert!(validate_value(&integer, &json!(-2)).is_ok());
+        assert!(validate_value(&integer, &json!(4)).is_ok());
+        assert!(validate_value(&integer, &json!(-3)).unwrap_err().contains("greater than"));
+        assert!(validate_value(&integer, &json!(5)).unwrap_err().contains("less than"));
+
+        let mut decimal = extended_field(FieldKind::Decimal);
+        decimal.min_value = Some("1.25");
+        decimal.max_value = Some("9.5");
+        assert_eq!(validate_value(&decimal, &json!("01.25")).unwrap(), json!("1.25"));
+        assert!(validate_value(&decimal, &json!("9.51")).is_err());
+
+        let mut date = extended_field(FieldKind::Date);
+        date.min_value = Some("2026-01-01");
+        date.max_value = Some("2026-12-31");
+        assert!(validate_value(&date, &json!("2026-06-01")).is_ok());
+        assert!(validate_value(&date, &json!("2025-12-31")).is_err());
+
+        let mut text = extended_field(FieldKind::String);
+        text.max_length = Some(20);
+        text.pattern = Some("^[a-z][a-z0-9_]+$");
+        assert!(validate_value(&text, &json!("valid_2")).is_ok());
+        assert_eq!(
+            validate_value(&text, &json!("'; DROP TABLE x; --")).unwrap_err(),
+            "Enter a value in the required format."
+        );
     }
 
     #[test]

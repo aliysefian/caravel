@@ -15,5 +15,6 @@ async-trait = { workspace = true }
 sea-orm = { workspace = true }
 chrono = { workspace = true }
 rust_decimal = { workspace = true }
+regex = { workspace = true }
 uuid = { workspace = true }
 sha2 = "0.11"

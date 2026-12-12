@@ -20,7 +20,7 @@ pub use error::{AdapterError, ValidationErrors};
 pub use etag::etag;
 pub use meta::{ChoiceMeta, FieldKind, FieldMeta, ForeignKeyMeta, ModelMeta};
 pub use query::{DEFAULT_PER_PAGE, Filter, ListQuery, MAX_PER_PAGE, SortDirection};
-pub use validate::{PayloadMode, validate_payload};
+pub use validate::{PayloadMode, validate_payload, validate_record};
 
 /// JSON object used for record payloads.
 pub type JsonMap = serde_json::Map<String, serde_json::Value>;

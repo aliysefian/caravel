@@ -1,6 +1,9 @@
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
-use syn::{Data, DeriveInput, Error, Fields, GenericArgument, LitInt, LitStr, PathArguments, Result, Type};
+use syn::{
+    Data, DeriveInput, Error, Expr, ExprLit, ExprUnary, Fields, GenericArgument, Lit, LitInt, LitStr,
+    PathArguments, Result, Type, UnOp,
+};
 
 #[derive(Default)]
 struct ModelAttrs {
@@ -9,6 +12,7 @@ struct ModelAttrs {
     verbose_name: Option<LitStr>,
     verbose_name_plural: Option<LitStr>,
     unique_together: Vec<LitStr>,
+    clean: Option<LitStr>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,6 +39,10 @@ struct Field {
     max_length: Option<usize>,
     max_digits: Option<u32>,
     decimal_places: Option<u32>,
+    min_value: Option<LitStr>,
+    max_value: Option<LitStr>,
+    pattern: Option<LitStr>,
+    validator: Option<LitStr>,
     choices: Vec<(LitStr, LitStr)>,
     primary_key: bool,
     auto: bool,
@@ -159,6 +167,53 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
             }
         }
     });
+    let active_entries = fields.iter().map(|f| {
+        let (id, name) = (&f.ident, f.ident.to_string());
+        let value = if f.kind == Kind::Decimal {
+            if f.nullable {
+                quote!(::caravel_orm::serde_json::json!(
+                    value.as_ref().map(|value| value.normalize().to_string())
+                ))
+            } else {
+                quote!(::caravel_orm::serde_json::json!(value.normalize().to_string()))
+            }
+        } else {
+            quote!(::caravel_orm::serde_json::json!(value))
+        };
+        quote! {
+            match &active.#id {
+                ::caravel_orm::sea_orm::ActiveValue::Set(value)
+                | ::caravel_orm::sea_orm::ActiveValue::Unchanged(value) => {
+                    map.insert(#name.to_owned(), #value);
+                }
+                ::caravel_orm::sea_orm::ActiveValue::NotSet => {}
+            }
+        }
+    });
+    let field_validators = fields
+        .iter()
+        .filter_map(|field| field.validator.as_ref().map(|validator| (field, validator)))
+        .map(|(field, validator)| {
+            let name = field.ident.to_string();
+            let ty = &field.ty;
+            let path: syn::Path = validator.parse()?;
+            Ok(quote! {
+                if let ::core::option::Option::Some(raw) = values.get(#name)
+                    && let ::core::result::Result::Ok(value) =
+                        ::caravel_orm::serde_json::from_value::<#ty>(raw.clone())
+                    && let ::core::result::Result::Err(message) = #path(&value)
+                {
+                    errors.add(#name, message);
+                }
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let clean_hook = if let Some(clean) = attrs.clean {
+        let path: syn::Path = clean.parse()?;
+        quote!(#path(values, errors);)
+    } else {
+        quote!()
+    };
     let pk_variant = pascal(&pk.ident.to_string());
     let parse_pk = match pk.kind {
         Kind::Integer => quote! {
@@ -206,6 +261,20 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
                 let mut map = ::caravel_orm::JsonMap::new();
                 #(#json_entries)*
                 map
+            }
+
+            fn active_record(active: &ActiveModel) -> ::caravel_orm::JsonMap {
+                let mut map = ::caravel_orm::JsonMap::new();
+                #(#active_entries)*
+                map
+            }
+
+            fn run_validators(
+                values: &::caravel_orm::JsonMap,
+                errors: &mut ::caravel_orm::ValidationErrors,
+            ) {
+                #(#field_validators)*
+                #clean_hook
             }
 
             fn column_by_name(name: &str) -> ::core::option::Option<Column> {
@@ -282,6 +351,18 @@ fn field_meta(f: &Field) -> TokenStream {
     let decimal_places = f
         .decimal_places
         .map_or_else(|| quote!(::core::option::Option::None), |n| quote!(::core::option::Option::Some(#n)));
+    let min_value = f.min_value.as_ref().map_or_else(
+        || quote!(::core::option::Option::None),
+        |value| quote!(::core::option::Option::Some(#value)),
+    );
+    let max_value = f.max_value.as_ref().map_or_else(
+        || quote!(::core::option::Option::None),
+        |value| quote!(::core::option::Option::Some(#value)),
+    );
+    let pattern = f.pattern.as_ref().map_or_else(
+        || quote!(::core::option::Option::None),
+        |value| quote!(::core::option::Option::Some(#value)),
+    );
     let choices = f
         .choices
         .iter()
@@ -303,6 +384,7 @@ fn field_meta(f: &Field) -> TokenStream {
             name: #name, label: #label,
             kind: ::caravel_orm::FieldKind::#kind,
             max_length: #max, max_digits: #max_digits, decimal_places: #decimal_places,
+            min_value: #min_value, max_value: #max_value, pattern: #pattern,
             choices: &[#(#choices),*], nullable: #nullable, primary_key: #pk, auto: #auto,
             editable: #editable, blank: #blank, sortable: #sortable,
             filterable: #filterable, searchable: #searchable,
@@ -326,9 +408,11 @@ fn parse_model_attrs(input: &DeriveInput) -> Result<ModelAttrs> {
             } else if m.path.is_ident("unique_together") {
                 out.unique_together.push(m.value()?.parse()?);
                 return Ok(());
+            } else if m.path.is_ident("clean") {
+                &mut out.clean
             } else {
                 return Err(m.error(
-                    "unknown struct-level admin attribute; expected name, slug, verbose_name, verbose_name_plural, unique_together",
+                    "unknown struct-level admin attribute; expected name, slug, verbose_name, verbose_name_plural, unique_together, clean",
                 ));
             };
             *slot = Some(m.value()?.parse()?);
@@ -351,6 +435,10 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
         max_length: None,
         max_digits: None,
         decimal_places: None,
+        min_value: None,
+        max_value: None,
+        pattern: None,
+        validator: None,
         choices: vec![],
         primary_key: false,
         auto: false,
@@ -408,6 +496,19 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
             } else if p.is_ident("choices") {
                 let spec: LitStr = m.value()?.parse()?;
                 out.choices = parse_choices(&spec)?;
+            } else if p.is_ident("min") {
+                out.min_value = Some(parse_bound(m.value()?.parse()?)?);
+            } else if p.is_ident("max") {
+                out.max_value = Some(parse_bound(m.value()?.parse()?)?);
+            } else if p.is_ident("pattern") {
+                let pattern: LitStr = m.value()?.parse()?;
+                regex::Regex::new(&pattern.value())
+                    .map_err(|error| Error::new_spanned(&pattern, format!("invalid regex pattern: {error}")))?;
+                out.pattern = Some(pattern);
+            } else if p.is_ident("validator") {
+                let validator: LitStr = m.value()?.parse()?;
+                let _: syn::Path = validator.parse()?;
+                out.validator = Some(validator);
             } else if p.is_ident("label") {
                 out.label = m.value()?.parse::<LitStr>()?.value();
             } else if p.is_ident("text") {
@@ -432,7 +533,7 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
                 out.unique = true;
             } else {
                 return Err(m.error(
-                    "unknown admin attribute; expected max_length, max_digits, decimal_places, choices, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique",
+                    "unknown admin attribute; expected max_length, max_digits, decimal_places, min, max, pattern, choices, validator, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique",
                 ));
             }
             Ok(())
@@ -490,6 +591,21 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
             "JSON fields cannot be filterable; define an explicit REST QuerySpec if the backend supports it",
         ));
     }
+    if (out.min_value.is_some() || out.max_value.is_some())
+        && !matches!(out.kind, Kind::Integer | Kind::Date | Kind::Time | Kind::DateTime | Kind::Decimal)
+    {
+        return Err(Error::new_spanned(
+            &f.ty,
+            "min and max only apply to integer, decimal, date, time and date-time fields",
+        ));
+    }
+    validate_bounds(out.kind, out.min_value.as_ref(), out.max_value.as_ref())?;
+    if out.pattern.is_some() && out.kind != Kind::String {
+        return Err(Error::new_spanned(&f.ty, "pattern only applies to String fields"));
+    }
+    if out.validator.is_some() && (out.primary_key || out.read_only) {
+        return Err(Error::new_spanned(&f.ty, "validator requires an editable non-primary-key field"));
+    }
     if out.fk.is_some() {
         if !matches!(out.kind, Kind::Integer | Kind::Uuid) || out.primary_key || out.read_only {
             return Err(Error::new_spanned(
@@ -514,6 +630,83 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
         return Err(Error::new_spanned(&f.ty, "primary keys are already unique"));
     }
     Ok(out)
+}
+
+fn parse_bound(expr: Expr) -> Result<LitStr> {
+    let span = syn::spanned::Spanned::span(&expr);
+    let value = match expr {
+        Expr::Lit(ExprLit { lit: Lit::Str(value), .. }) => value.value(),
+        Expr::Lit(ExprLit { lit: Lit::Int(value), .. }) => value.base10_digits().to_owned(),
+        Expr::Lit(ExprLit { lit: Lit::Float(value), .. }) => value.base10_digits().to_owned(),
+        Expr::Unary(ExprUnary { op: UnOp::Neg(_), expr, .. }) => match *expr {
+            Expr::Lit(ExprLit { lit: Lit::Int(value), .. }) => format!("-{}", value.base10_digits()),
+            Expr::Lit(ExprLit { lit: Lit::Float(value), .. }) => format!("-{}", value.base10_digits()),
+            _ => return Err(Error::new(span, "range bounds must be string or numeric literals")),
+        },
+        _ => return Err(Error::new(span, "range bounds must be string or numeric literals")),
+    };
+    Ok(LitStr::new(&value, span))
+}
+
+fn validate_bounds(kind: Kind, min: Option<&LitStr>, max: Option<&LitStr>) -> Result<()> {
+    macro_rules! parsed {
+        ($ty:ty) => {{
+            let lower = min
+                .map(|v| {
+                    v.value()
+                        .parse::<$ty>()
+                        .map_err(|_| Error::new_spanned(v, "invalid minimum for this field type"))
+                })
+                .transpose()?;
+            let upper = max
+                .map(|v| {
+                    v.value()
+                        .parse::<$ty>()
+                        .map_err(|_| Error::new_spanned(v, "invalid maximum for this field type"))
+                })
+                .transpose()?;
+            (lower, upper)
+        }};
+    }
+    let ordered = match kind {
+        Kind::Integer => {
+            let (min, max) = parsed!(i64);
+            min.zip(max).is_none_or(|(min, max)| min <= max)
+        }
+        Kind::Decimal => {
+            let (min, max) = parsed!(rust_decimal::Decimal);
+            min.zip(max).is_none_or(|(min, max)| min <= max)
+        }
+        Kind::Date => {
+            let (min, max) = parsed!(chrono::NaiveDate);
+            min.zip(max).is_none_or(|(min, max)| min <= max)
+        }
+        Kind::Time => {
+            let (min, max) = parsed!(chrono::NaiveTime);
+            min.zip(max).is_none_or(|(min, max)| min <= max)
+        }
+        Kind::DateTime => {
+            let lower = min
+                .map(|v| {
+                    chrono::DateTime::parse_from_rfc3339(&v.value())
+                        .map_err(|_| Error::new_spanned(v, "invalid minimum for this field type"))
+                })
+                .transpose()?;
+            let upper = max
+                .map(|v| {
+                    chrono::DateTime::parse_from_rfc3339(&v.value())
+                        .map_err(|_| Error::new_spanned(v, "invalid maximum for this field type"))
+                })
+                .transpose()?;
+            lower.zip(upper).is_none_or(|(min, max)| min <= max)
+        }
+        Kind::String | Kind::Boolean | Kind::Enum | Kind::Uuid | Kind::Json => true,
+    };
+    if ordered {
+        Ok(())
+    } else {
+        Err(Error::new_spanned(max.expect("both bounds exist"), "max must be greater than or equal to min"))
+    }
 }
 
 fn label_from(name: &str) -> String {

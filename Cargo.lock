@@ -682,6 +682,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "chrono",
+ "regex",
  "rust_decimal",
  "sea-orm",
  "serde",
@@ -716,8 +717,11 @@ dependencies = [
 name = "caravel-macros"
 version = "0.0.1"
 dependencies = [
+ "chrono",
  "proc-macro2",
  "quote",
+ "regex",
+ "rust_decimal",
  "syn 3.0.10",
 ]
 

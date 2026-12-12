@@ -21,6 +21,9 @@ export interface FieldMeta {
   max_length: number | null
   max_digits: number | null
   decimal_places: number | null
+  min_value: string | null
+  max_value: string | null
+  pattern: string | null
   choices: ChoiceMeta[]
   nullable: boolean
   primary_key: boolean

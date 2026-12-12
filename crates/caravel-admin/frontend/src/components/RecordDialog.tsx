@@ -312,13 +312,16 @@ function RecordForm({
                     ))}
                   </select>
                 ) : f.kind === 'text' || f.kind === 'json' ? (
-                  <Textarea {...common} rows={6} value={text} onChange={(e) => set(f.name, e.target.value)} />
+                  <Textarea {...common} rows={6} value={text} onChange={(e) => set(f.name, e.target.value)}
+                    maxLength={f.max_length ?? undefined} />
                 ) : (
                   <Input
                     {...common}
                     type={f.kind === 'integer' || f.kind === 'decimal' ? 'number' : f.kind === 'date' ? 'date' : f.kind === 'time' ? 'time' : f.kind === 'datetime' ? 'datetime-local' : 'text'}
                     inputMode={f.kind === 'integer' ? 'numeric' : f.kind === 'decimal' ? 'decimal' : undefined}
                     step={f.kind === 'decimal' ? 'any' : undefined}
+                    min={f.kind !== 'datetime' ? f.min_value ?? undefined : undefined}
+                    max={f.kind !== 'datetime' ? f.max_value ?? undefined : undefined}
                     value={text}
                     onChange={(e) => set(f.name, e.target.value)}
                     // Convenience only; the server enforces the limit.

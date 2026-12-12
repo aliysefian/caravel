@@ -13,8 +13,8 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Integer and UUID foreign keys in the admin | Done | model metadata, permission-checked selector and labels, schema checks and relation fixtures on both databases |
 | Nested relation writes | Planned | junction records can be edited directly; related-object serializers remain application-owned |
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
-| Single-field and composite uniqueness metadata/schema checks | Done | `unique`, `unique_together`; relation/schema fixtures on both databases |
-| Custom field and model validators | Planned | roadmap M3 |
+| Single-field and composite uniqueness validation/schema checks | Done | transaction-aware preflight plus database constraints; `validators.rs` on both databases |
+| Ranges, regex, custom field validators and model clean hooks | Done | derive-time rule checks; shared admin/REST model-write pipeline; `core`, trybuild, ORM and REST tests |
 | Explicit migrations (`migrate`, `--status`) | Done | ADR-0005; `blog/tests/migrations.rs` |
 | Reviewable `makemigrations` / schema diffing | Done | `blog/tests/cli.rs` on SQLite and PostgreSQL; emits files only, with guarded manual review for destructive changes (ADR-0019) |
 | Schema-vs-metadata check (`check_schema`) | Partial | opt-in per model; cannot see CHECK constraints or triggers |

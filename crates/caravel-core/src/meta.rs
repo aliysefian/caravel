@@ -35,6 +35,11 @@ pub struct FieldMeta {
     /// Decimal precision. Both values are present only for decimal fields.
     pub max_digits: Option<u32>,
     pub decimal_places: Option<u32>,
+    /// Inclusive lower and upper bounds, encoded in the field's wire format.
+    pub min_value: Option<&'static str>,
+    pub max_value: Option<&'static str>,
+    /// Rust regular expression for string/text values.
+    pub pattern: Option<&'static str>,
     /// Explicit values accepted for enum/select fields.
     pub choices: &'static [ChoiceMeta],
     pub nullable: bool,

@@ -43,6 +43,22 @@ fn field_schema(f: &FieldMeta) -> Value {
     if let Some(decimal_places) = f.decimal_places {
         s["x-decimal-places"] = json!(decimal_places);
     }
+    if let Some(minimum) = f.min_value {
+        s["x-caravel-min-value"] = json!(minimum);
+        if matches!(f.kind, FieldKind::Integer) {
+            s["minimum"] = json!(minimum.parse::<i64>().expect("derive validates integer bounds"));
+        }
+    }
+    if let Some(maximum) = f.max_value {
+        s["x-caravel-max-value"] = json!(maximum);
+        if matches!(f.kind, FieldKind::Integer) {
+            s["maximum"] = json!(maximum.parse::<i64>().expect("derive validates integer bounds"));
+        }
+    }
+    if let Some(pattern) = f.pattern {
+        // Rust regex syntax is not identical to OpenAPI's ECMA-262 dialect.
+        s["x-caravel-rust-pattern"] = json!(pattern);
+    }
     if matches!(f.kind, FieldKind::String | FieldKind::Text) && !f.blank && !f.nullable {
         s["minLength"] = json!(1);
         s["description"] = json!("Must not be blank.");
@@ -389,9 +405,12 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "name": { "type": "string" }, "slug": { "type": "string" }, "verbose_name": { "type": "string" }, "verbose_name_plural": { "type": "string" },
             "unique_together": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
             "fields": { "type": "array", "items": { "type": "object", "properties": {
-                "name": { "type": "string" }, "label": { "type": "string" }, "kind": { "type": "string", "enum": ["integer", "string", "text", "boolean", "date", "datetime", "decimal", "enum", "uuid", "json"] },
+                "name": { "type": "string" }, "label": { "type": "string" }, "kind": { "type": "string", "enum": ["integer", "string", "text", "boolean", "date", "time", "datetime", "decimal", "enum", "uuid", "json"] },
                 "max_length": { "type": "integer", "nullable": true }, "max_digits": { "type": "integer", "nullable": true },
-                "decimal_places": { "type": "integer", "nullable": true }, "choices": { "type": "array", "items": { "type": "object", "properties": { "value": { "type": "string" }, "label": { "type": "string" } } } },
+                "decimal_places": { "type": "integer", "nullable": true },
+                "min_value": { "type": "string", "nullable": true }, "max_value": { "type": "string", "nullable": true },
+                "pattern": { "type": "string", "nullable": true },
+                "choices": { "type": "array", "items": { "type": "object", "properties": { "value": { "type": "string" }, "label": { "type": "string" } } } },
                 "nullable": { "type": "boolean" }, "primary_key": { "type": "boolean" },
                 "auto": { "type": "boolean" }, "editable": { "type": "boolean" }, "blank": { "type": "boolean" },
                 "sortable": { "type": "boolean" }, "filterable": { "type": "boolean" }, "searchable": { "type": "boolean" },
@@ -442,4 +461,52 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             },
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(kind: FieldKind) -> FieldMeta {
+        FieldMeta {
+            name: "value",
+            label: "Value",
+            kind,
+            max_length: None,
+            max_digits: None,
+            decimal_places: None,
+            min_value: None,
+            max_value: None,
+            pattern: None,
+            choices: &[],
+            nullable: false,
+            primary_key: false,
+            auto: false,
+            editable: true,
+            blank: false,
+            sortable: true,
+            filterable: false,
+            searchable: false,
+            foreign_key: None,
+            unique: false,
+        }
+    }
+
+    #[test]
+    fn field_schema_exposes_validator_constraints_without_changing_regex_dialects() {
+        let mut integer = field(FieldKind::Integer);
+        integer.min_value = Some("-2");
+        integer.max_value = Some("8");
+        let schema = field_schema(&integer);
+        assert_eq!(schema["minimum"], -2);
+        assert_eq!(schema["maximum"], 8);
+        assert_eq!(schema["x-caravel-min-value"], "-2");
+
+        let mut string = field(FieldKind::String);
+        string.max_length = Some(20);
+        string.pattern = Some("^[a-z]+$");
+        let schema = field_schema(&string);
+        assert_eq!(schema["x-caravel-rust-pattern"], "^[a-z]+$");
+        assert!(schema.get("pattern").is_none());
+    }
 }

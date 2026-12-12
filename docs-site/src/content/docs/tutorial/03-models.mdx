@@ -37,7 +37,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
-    #[admin(max_length = 60, searchable)]
+    #[admin(max_length = 60, searchable, unique)]
     pub name: String,
     #[admin(text, blank)]
     pub description: String,
@@ -56,6 +56,7 @@ table. `AdminModel` is Caravel's, and it reads the `#[admin(...)]` attributes:
 |---|---|
 | `name`, `slug` | the display name, and the URL segment (`/admin/api/models/topics/…`) |
 | `max_length = 60` | one-line text, at most 60 characters |
+| `unique` | check for an existing value before writing; the migration still supplies the authoritative unique index |
 | `text` | multi-line text with no limit |
 | `blank` | the empty string is acceptable (otherwise a string field must be non-blank) |
 | `searchable` | included in the admin's search box |
@@ -335,9 +336,10 @@ Start the server (`caravel runserver`) and sign in. The sidebar now lists **Note
 
 ![The new-article form rejecting an article whose topic does not exist](../../../assets/tutorial/article-bad-topic.png)
 
-Behind steps 1 and 2 the **database** refused the row. Caravel recognised the refusal and turned it into a readable `422`
-message instead of a generic server error. You can see the raw response once you can sign in through the API (Part 6 shows
-how):
+In step 1, Caravel's transaction-aware uniqueness check rejects the duplicate before the insert; the database constraint
+still protects concurrent races. In step 2 the **database** refuses the missing foreign key. Both paths become readable `422`
+messages instead of generic server errors. You can see the foreign-key response once you can sign in through the API (Part 6
+shows how):
 
 ```bash title="Terminal" frame="terminal"
 curl -s -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \

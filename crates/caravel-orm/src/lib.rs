@@ -13,11 +13,11 @@ pub mod testing;
 pub use connection::{connect, connect_with_pool};
 pub use schema_check::{ColumnSchema, TableConstraints, TableSchema, check_schema, inspect_table};
 
-pub use adapter::{SeaAdapter, unchanged};
+pub use adapter::{SeaAdapter, unchanged, validate_candidate};
 
 pub use caravel_core::{
     AdapterError, ChoiceMeta, FieldKind, FieldMeta, ForeignKeyMeta, JsonMap, ListQuery, ModelAdapter,
-    ModelMeta, Page, PayloadMode, Record, ValidationErrors, etag, validate_payload,
+    ModelMeta, Page, PayloadMode, Record, ValidationErrors, etag, validate_payload, validate_record,
 };
 /// Derive macro; same name as the trait below (different namespace), like serde.
 pub use caravel_macros::AdminModel;
@@ -35,6 +35,13 @@ pub trait AdminModel: Sized + Send + Sync + 'static {
 
     /// Render as a JSON object keyed by field name.
     fn to_record(&self) -> JsonMap;
+
+    /// Render values currently present in an active model. Used to validate the
+    /// complete candidate row after application hooks and PATCH merging.
+    fn active_record(active: &<Self::Entity as EntityTrait>::ActiveModel) -> JsonMap;
+
+    /// Run custom field hooks and model-level `clean` against a candidate row.
+    fn run_validators(values: &JsonMap, errors: &mut ValidationErrors);
 
     /// Resolve a field name to its column. Only names from `META.fields`.
     fn column_by_name(name: &str) -> Option<<Self::Entity as EntityTrait>::Column>;

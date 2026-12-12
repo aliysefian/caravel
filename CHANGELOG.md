@@ -21,6 +21,9 @@ Nothing has been released. Everything below is on `main`.
   `--allow-destructive` and still produce a non-runnable guard until the developer replaces the placeholder.
 * Admin and REST retrieve endpoints now support `If-None-Match` and return an empty `304` with the current `ETag`.
 * REST resources can opt into bounded limit/offset or opaque primary-key cursor pagination, with count and followable next/previous links plus matching OpenAPI metadata.
+* Added inclusive range and regex model rules, typed custom field validators, model-level clean hooks, and transaction-aware
+  single/composite uniqueness checks. Generated admin and REST model writes share the same validation pipeline and return
+  structured field-level errors before normal constraint violations reach the database.
 
 ### Changed — M2 hardening (2026-12-11)
 

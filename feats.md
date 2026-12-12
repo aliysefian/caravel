@@ -29,9 +29,9 @@ framework in the Django/Rails/Laravel sense.
 
 ## What is needed, most important first
 
-1. **Finish model validation and relation serialization** (roadmap M3). Rich fields, foreign-key metadata, one-to-one
-   uniqueness, junction models and admin related selectors are implemented. Custom validator hooks, model-level `clean()`
-   and opt-in nested REST reads remain.
+1. **Finish relation serialization** (roadmap M3). Rich fields, foreign-key metadata, database-backed uniqueness,
+   declarative and custom validator hooks, model-level `clean()`, junction models and admin related selectors are implemented.
+   Opt-in nested REST reads remain.
 2. **Authentication beyond the admin.** User-facing accounts, groups/roles, password change and reset, optional TOTP, and
    bearer/API-key tokens for REST (the `Authenticator` trait is the extension point). This likely needs its own crate, which
    requires an ADR and approval (AGENTS.md).
@@ -98,7 +98,7 @@ completed successfully on the corresponding GitHub-hosted runners; local Rust 1.
 | P0 | ✅ Field types: dates/times (chrono), decimals, enums (select), UUID primary keys, JSON | `AdminModel` derive + `FieldKind` + validation + UI widgets + REST DTOs; trybuild cases; both DBs |
 | P0 | ✅ Foreign keys: `#[admin(fk)]`, related-record display, paginated selector | scalar ids in admin/REST DTOs; FK/schema fixtures on both DBs; nested expansion remains a separate P1 task |
 | P0 | ✅ `makemigrations`: generate a reviewable migration *file* from model vs. schema diff | never auto-applies; destructive ops need an explicit flag in the file; SQLite/PostgreSQL test harness coverage (ADR-0019) |
-| P1 | Validators: unique (DB-backed), ranges, regex, custom `fn` hooks, model-level `clean()` | shared by admin and REST; field-level 422s |
+| P1 | ✅ Validators: unique (DB-backed), ranges, regex, custom `fn` hooks, model-level `clean()` | shared by admin and REST; field-level 422s |
 | P1 | [x] REST: limit/offset and cursor pagination | `Pagination` trait impls; boundary tests; OpenAPI params |
 | P1 | REST: related-object serializers (nested read, id write) | explicit read expansion and allowlisted id writes; hostile cases |
 | P1 | Admin list features: range and multi-value filters, full-text search (SQLite FTS5 / PG tsvector), column chooser | allowlisted, parameterised; injection regressions |

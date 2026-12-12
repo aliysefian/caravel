@@ -32,6 +32,9 @@ Register it explicitly and write its migration by hand, or generate a reviewable
 |---|---|---|
 | `max_length = N` | String | single-line string, limit counted in characters, enforced server-side |
 | `max_digits = N`, `decimal_places = N` | Decimal | required precision and scale; decimals use JSON strings to preserve precision |
+| `min = value`, `max = value` | integer, Decimal, date, time, date-time | inclusive server-side bounds; temporal and decimal bounds may be string literals |
+| `pattern = "..."` | String | Rust regular expression, compiled and rejected at derive time if invalid |
+| `validator = "path"` | editable non-PK fields | custom typed field validator, called after declarative validation |
 | `choices = "value:Label,..."` | SeaORM active enum | accepted wire values and select labels; values must be unique |
 | `text` | String | multi-line text, no limit (mutually exclusive with `max_length`; exactly one is required) |
 | `blank` | String | allow the empty string (default: required strings must be non-blank) |
@@ -46,7 +49,9 @@ Register it explicitly and write its migration by hand, or generate a reviewable
 | `unique` | any non-PK | expect a database unique constraint or index (one-to-one fields) |
 
 At the model level, `unique_together = "field_a,field_b"` may be repeated for
-composite unique indexes. Migrations remain explicit: metadata never creates
+composite unique indexes. `clean = "path"` installs a model-level validator over
+the complete candidate record, including stored values merged with a PATCH.
+Migrations remain explicit: metadata never creates
 foreign keys or indexes. `check_schema` checks these declarations on SQLite and
 PostgreSQL, including their target table/column. It does not check `ON DELETE`,
 `ON UPDATE`, or partial/expression indexes.
@@ -59,6 +64,33 @@ Exactly one `#[sea_orm(primary_key)]` is required. It may be an auto-incrementin
 `auto_increment = false`; Caravel generates UUID v4 values before insert. Primary keys are never client-writable.
 Required = editable and not `Option`. Invalid combinations are compile errors with spans (see
 `crates/caravel-orm/tests/ui/`).
+
+Custom validators use these signatures:
+
+```rust
+fn validate_slug(value: &String) -> Result<(), &'static str> {
+    if value == "admin" { Err("This slug is reserved.") } else { Ok(()) }
+}
+
+fn clean_article(values: &caravel_orm::JsonMap, errors: &mut caravel_orm::ValidationErrors) {
+    if values.get("status") == Some(&serde_json::json!("published"))
+        && values.get("published_at").is_some_and(serde_json::Value::is_null)
+    {
+        errors.add("published_at", "Published articles need a publication date.");
+    }
+}
+```
+
+A field validator receives `&FieldType` and returns `Result<(), E>` where `E: Into<String>`.
+The model hook adds one or more field errors, using `ValidationErrors::NON_FIELD` for a rule that
+does not belong to one field. Admin and REST model writes run these hooks after a DTO has been
+mapped into the SeaORM active model. Function-based REST views remain responsible for their own
+validation.
+
+`unique` and `unique_together` are checked against the write transaction before insert or update,
+and updates exclude the current primary key. This gives normal duplicate writes field-level `422`
+errors. The database unique constraint is still required and remains authoritative for concurrent
+races; a race that reaches the constraint may use the adapter's generic constraint response.
 
 Example extended fields:
 
@@ -79,7 +111,7 @@ pub event_date: Date,
 pub event_time: ChronoTime,
 pub occurred_at: DateTimeUtc,
 #[sea_orm(column_type = "Decimal(Some((10, 2)))")]
-#[admin(max_digits = 10, decimal_places = 2)]
+#[admin(max_digits = 10, decimal_places = 2, min = "0.00", max = "99999999.99")]
 pub amount: Decimal,
 #[admin(choices = "draft:Draft,published:Published")]
 pub status: Status,

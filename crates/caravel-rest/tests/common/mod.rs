@@ -45,7 +45,7 @@ pub mod note {
         pub body: String,
         #[admin(filterable)]
         pub locked: bool,
-        #[admin(filterable)]
+        #[admin(filterable, min = 0, max = 10)]
         pub rank: i32,
         #[admin(filterable)]
         pub score: Option<i64>,

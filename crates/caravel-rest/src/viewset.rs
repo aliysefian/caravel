@@ -18,7 +18,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use caravel_core::{FieldKind, JsonMap, ModelMeta, etag};
-use caravel_orm::{AdminModel, unchanged};
+use caravel_orm::{AdminModel, unchanged, validate_candidate};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, SqlErr,
@@ -55,7 +55,13 @@ pub struct Ctx<'a> {
 #[async_trait]
 pub trait ModelResource: Send + Sync + 'static {
     /// The SeaORM model. Must derive `AdminModel` (metadata is shared with the admin).
-    type Model: AdminModel + FromQueryResult + IntoActiveModel<Self::Active> + Clone + Send + Sync + 'static;
+    type Model: AdminModel<Entity: EntityTrait<ActiveModel = Self::Active>>
+        + FromQueryResult
+        + IntoActiveModel<Self::Active>
+        + Clone
+        + Send
+        + Sync
+        + 'static;
     type Active: ActiveModelTrait<Entity = <Self::Model as AdminModel>::Entity>
         + ActiveModelBehavior
         + Send
@@ -323,11 +329,13 @@ impl<R: ModelResource> Handle<R> {
             // avoids SeaORM's no-op path, whose differently typed re-select breaks PostgreSQL's statement cache.
             return Ok(current.clone());
         }
+        let txn = self.db.begin().await.map_err(RestError::internal)?;
+        let candidate = R::Model::active_record(&active);
+        validate_candidate::<R::Model, _>(&txn, &candidate).await?;
         let mut update = <EntityOf<R>>::update(active).validate().map_err(RestError::internal)?;
         if conditional {
             update = update.filter(unchanged::<R::Model>(&before));
         }
-        let txn = self.db.begin().await.map_err(RestError::internal)?;
         let after = match update.exec(&txn).await {
             Ok(m) => m,
             Err(DbErr::RecordNotUpdated) => {
@@ -543,6 +551,8 @@ async fn create_h<R: ModelResource>(
     R::Model::prepare_create(&mut active);
     h.resource.before_create(&h.ctx(&caller), &mut active).await?;
     let txn = h.db.begin().await.map_err(RestError::internal)?;
+    let candidate = R::Model::active_record(&active);
+    validate_candidate::<R::Model, _>(&txn, &candidate).await?;
     let model = active.insert(&txn).await.map_err(write_error)?;
     let record = model.to_record();
     audit_in_transaction(

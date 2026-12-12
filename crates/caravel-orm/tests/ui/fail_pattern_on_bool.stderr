@@ -1,0 +1,5 @@
+error: pattern only applies to String fields
+  --> tests/ui/fail_pattern_on_bool.rs:10:18
+   |
+10 |     pub enabled: bool,
+   |                  ^^^^

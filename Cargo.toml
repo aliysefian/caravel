@@ -38,6 +38,7 @@ sea-orm = { version = "2.0", default-features = false, features = ["sqlx-sqlite"
 sea-orm-migration = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "sqlx-postgres", "runtime-tokio-rustls"] }
 chrono = { version = "0.4", features = ["serde"] }
 rust_decimal = { version = "1", features = ["serde-str"] }
+regex = "1"
 uuid = { version = "1", features = ["serde", "v4"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

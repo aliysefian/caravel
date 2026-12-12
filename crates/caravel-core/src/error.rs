@@ -31,6 +31,12 @@ impl ValidationErrors {
         self.0.keys().map(String::as_str)
     }
 
+    pub fn extend(&mut self, other: Self) {
+        for (field, messages) in other.0 {
+            self.0.entry(field).or_default().extend(messages);
+        }
+    }
+
     /// `Ok(())` when empty, otherwise `Err(self)`.
     pub fn into_result(self) -> Result<(), Self> {
         if self.is_empty() { Ok(()) } else { Err(self) }

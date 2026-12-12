@@ -1,0 +1,8 @@
+error: invalid regex pattern: regex parse error:
+           [
+           ^
+       error: unclosed character class
+ --> tests/ui/fail_invalid_pattern.rs:9:40
+  |
+9 |     #[admin(max_length = 20, pattern = "[")]
+  |                                        ^^^

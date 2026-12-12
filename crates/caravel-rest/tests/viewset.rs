@@ -177,6 +177,21 @@ async fn validation_errors_are_structured_problems() {
         app.send(Method::POST, NOTES, Some("alice"), Some(json!({"title": "t", "rank": "high"})), &[]).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(!r.body.to_string().contains("line "), "parser positions are not echoed");
+
+    // This range is declared on the model, not repeated in the DTO validator.
+    // REST still applies it after mapping the DTO into the full candidate row.
+    let r = app
+        .send(Method::POST, NOTES, Some("alice"), Some(json!({"title": "model rule", "rank": 99})), &[])
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body["errors"]["rank"][0].as_str().unwrap().contains("less than or equal"));
+
+    let tag = app.etag(&item, "alice").await;
+    let r =
+        app.send(Method::PATCH, &item, Some("alice"), Some(json!({"rank": -1})), &[("if-match", &tag)]).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.body["errors"]["rank"][0].as_str().unwrap().contains("greater than or equal"));
+
     let r = app.send(Method::POST, NOTES, Some("alice"), Some(json!(["a"])), &[]).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     let r = app.raw(Method::POST, NOTES, Some("alice"), "application/json", "{not json").await;

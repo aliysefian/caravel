@@ -69,13 +69,15 @@ You have now met three different guards, and they sit at different levels:
 | You tried | Who refused it | Where the rule lives |
 |---|---|---|
 | empty title, title over 120 characters | Caravel's validator | the `#[admin(...)]` attributes |
-| a second topic named `Rust` | the database (`UNIQUE`) | the migration |
+| a second topic named `Rust` | Caravel's uniqueness check, backed by the database | `unique` metadata and the migration |
 | an article with `Topic ID` 99 | the database (`FOREIGN KEY`) | the migration |
 
 <Why title="How do database refusals become friendly messages?">
-SQLite reports a constraint failure as an error code. The adapter recognises the unique and foreign-key cases and returns them
-as a validation error for the whole record (`__all__`). Anything it does **not** recognise stays a generic *Something went
-wrong* for the client, with the details written only to the server log, so internal table names never leak.
+Caravel checks declared single-field and composite uniqueness in the write transaction, so an ordinary duplicate is returned
+against its field (or `__all__` for a composite rule). The database constraint remains authoritative if two requests race.
+SQLite reports that race, and foreign-key failures, as constraint errors; the adapter converts recognised client-caused
+failures to a safe validation error under `__all__`. Unrecognised failures stay a generic *Something went wrong* for the
+client, with details written only to the server log, so internal table names never leak.
 </Why>
 
 ## Two people, one article

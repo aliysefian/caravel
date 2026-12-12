@@ -47,7 +47,8 @@ entries share a transaction; login/logout and CLI changes are still logged best-
 
 `ModelMeta`: `name, slug, verbose_name, verbose_name_plural, fields[]`.
 `FieldMeta`: `name, label, kind (integer|string|text|boolean|date|time|datetime|decimal|enum|uuid|json), max_length,
-max_digits, decimal_places, choices, nullable, primary_key, auto, editable, blank, sortable, filterable, searchable`.
+max_digits, decimal_places, min_value, max_value, pattern, choices, nullable, primary_key, auto, editable, blank,
+sortable, filterable, searchable, foreign_key, unique`.
 
 ## Records
 
