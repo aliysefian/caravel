@@ -254,6 +254,7 @@ Define the junction's `Related` impls for each target, then implement
 
 The admin selects and displays foreign keys for registered targets the user may
 view, with a paginated search when the target has a searchable field. It still
-sends scalar IDs: JSON responses contain the foreign-key field, not a nested
-record. REST resources define their own DTOs, mappings, and policies; opt in to
-related-object serialization in application code.
+sends scalar IDs. REST write DTOs do the same; nested object bodies are rejected
+unless the application defines a separate endpoint for them. REST response DTOs
+can expose related objects through an explicit `IncludeSpec` and a batched
+`serialize_many` implementation; see [rest-framework.md](rest-framework.md#related-objects).

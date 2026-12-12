@@ -37,7 +37,7 @@ pub struct Model {
 * `check_schema::<M>()` test helper: model metadata and declared relations vs. real SQLite or PostgreSQL tables
 * **Native REST framework** (`caravel-rest`, [guide](docs/rest-framework.md)): typed create/update/patch/response DTOs, function-based views, generic views,
   a `ModelViewSet`-style `ViewSet`, custom actions, `RestRouter` (prefix, version, nesting, conflict detection) generating routes **and** OpenAPI 3.1 from
-  one registration, page-number pagination with allowlisted filter/order/search, RFC 9457 Problem Details, the admin's sessions/grants/audit/ETags,
+  one registration, pluggable pagination with allowlisted filter/order/search and related expansion, RFC 9457 Problem Details, the admin's sessions/grants/audit/ETags,
   embedded Swagger UI at `/docs` (no CDN, no Node)
 * **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 17), explicit migrations (`migrate`) and
   reviewable migration-file generation (`makemigrations`), CLI: `new`, `startapp`, `makemigrations`, `migrate`,
@@ -47,7 +47,7 @@ pub struct Model {
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
 **Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md)): REST bearer-token
-auth, nested related-object serializers, bulk operations, groups and roles, MySQL, TLS to
+auth, bulk operations, groups and roles, MySQL, TLS to
 Redis, account-recovery flows and MFA, plugin system, templates/forms outside the admin, and publication to crates.io.
 DTO/ViewSet derive macros are rejected for now by ADR-0016. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.

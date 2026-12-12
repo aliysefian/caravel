@@ -39,6 +39,7 @@ use crate::context::{
 use crate::doc::{OpDoc, etag_header, if_match_param, if_none_match_param, path_param, security};
 use crate::permission::{ModelPermissions, Operation, Permission};
 use crate::query::{PageData, PageNumberPagination, Pagination, Params, QueryPairs, QuerySpec};
+use crate::related::{IncludeSet, IncludeSpec};
 use crate::router::BuildError;
 use crate::schema::{Schemas, writable_fields};
 use crate::validate::Validate;
@@ -117,6 +118,28 @@ pub trait ModelResource: Send + Sync + 'static {
 
     fn pagination(&self) -> Box<dyn Pagination> {
         Box::new(PageNumberPagination::default())
+    }
+
+    /// Related response fields clients may expand with `?include=field,other`.
+    /// Closed by default: every field must be named explicitly.
+    fn include_spec(&self) -> IncludeSpec {
+        IncludeSpec::closed()
+    }
+
+    /// Serialize a page or single object, optionally loading allowlisted related objects in batches.
+    /// The default mapping is sufficient for resources that do not expose `include` fields.
+    async fn serialize_many(
+        &self,
+        _ctx: &Ctx<'_>,
+        models: &[Self::Model],
+        include: &IncludeSet,
+    ) -> Result<Vec<Self::Response>, RestError> {
+        if !include.is_empty() {
+            return Err(RestError::internal(
+                "resource declares related fields but does not implement ModelResource::serialize_many",
+            ));
+        }
+        Ok(models.iter().map(|model| self.to_response(model)).collect())
     }
 
     // ----- hooks (business logic extension points) -----
@@ -225,6 +248,7 @@ pub struct Handle<R: ModelResource> {
     pub(crate) meta: &'static ModelMeta,
     pub(crate) query: QuerySpec,
     pub(crate) pagination: Box<dyn Pagination>,
+    pub(crate) includes: IncludeSpec,
     pub(crate) if_match: IfMatch,
     writable: [Option<BTreeSet<String>>; 3],
 }
@@ -235,6 +259,7 @@ impl<R: ModelResource> Handle<R> {
         Self {
             query: resource.query_spec(),
             pagination: resource.pagination(),
+            includes: resource.include_spec(),
             slug: meta.slug,
             meta,
             writable: [
@@ -284,6 +309,24 @@ impl<R: ModelResource> Handle<R> {
     /// Render a model through the response DTO.
     pub fn render(&self, model: &R::Model) -> Result<Value, RestError> {
         serde_json::to_value(self.resource.to_response(model)).map_err(RestError::internal)
+    }
+
+    async fn render_many(
+        &self,
+        caller: &Caller,
+        models: &[R::Model],
+        include: &IncludeSet,
+    ) -> Result<Vec<Value>, RestError> {
+        let responses = self.resource.serialize_many(&self.ctx(caller), models, include).await?;
+        if responses.len() != models.len() {
+            return Err(RestError::internal(
+                "ModelResource::serialize_many returned a different number of responses than models",
+            ));
+        }
+        responses
+            .into_iter()
+            .map(|response| serde_json::to_value(response).map_err(RestError::internal))
+            .collect()
     }
 
     /// `200` JSON response with the model's `ETag`.
@@ -407,6 +450,19 @@ fn set_etag(res: &mut Response, record: &JsonMap) {
     }
 }
 
+fn representation_etag(record: &JsonMap, body: &Value) -> String {
+    let mut representation = JsonMap::new();
+    representation.insert("record".into(), Value::Object(record.clone()));
+    representation.insert("response".into(), body.clone());
+    quote_etag(&etag(&representation))
+}
+
+fn set_etag_value(res: &mut Response, value: &str) {
+    if let Ok(value) = HeaderValue::from_str(value) {
+        res.headers_mut().insert(header::ETAG, value);
+    }
+}
+
 pub(crate) fn pk_of(meta: &ModelMeta, record: &JsonMap) -> Option<i64> {
     record.get(meta.primary_key().name).and_then(Value::as_i64)
 }
@@ -473,6 +529,7 @@ async fn list_h<R: ModelResource>(
     h.authorize(&caller, Operation::List)?;
     let mut params = Params::new(pairs.clone())?;
     let page = h.pagination.parse(&mut params)?;
+    let include = h.includes.parse(&mut params)?;
     let query = h.query.parse(params)?;
     // Scope first, then filter, then count: the total never includes rows the caller may not see.
     let select = h.resource.scope(&caller, <EntityOf<R>>::find());
@@ -511,7 +568,7 @@ async fn list_h<R: ModelResource>(
     let primary_key = h.meta.primary_key().name;
     let first = rows.first().and_then(|model| model.to_record().get(primary_key).map(cursor_value));
     let last = rows.last().and_then(|model| model.to_record().get(primary_key).map(cursor_value));
-    let results = rows.iter().map(|m| h.render(m)).collect::<Result<Vec<_>, _>>()?;
+    let results = h.render_many(&caller, &rows, &include).await?;
     let data = PageData { results, first, last, has_more };
     Ok(Json(h.pagination.envelope(&page, total, data, uri.path(), &pairs)).into_response())
 }
@@ -524,18 +581,40 @@ async fn retrieve_h<R: ModelResource>(
     State(h): State<Arc<Handle<R>>>,
     caller: Caller,
     Path(id): Path<String>,
+    QueryPairs(pairs): QueryPairs,
     headers: HeaderMap,
 ) -> Result<Response, RestError> {
     h.authorize(&caller, Operation::Retrieve)?;
+    let mut params = Params::new(pairs)?;
+    let include = h.includes.parse(&mut params)?;
+    if let Some((name, _)) = params.rest().into_iter().next() {
+        return Err(RestError::invalid(format!(
+            "Unknown query parameter '{}'.",
+            name.chars().take(60).collect::<String>()
+        )));
+    }
     let model = h.load(&caller, Operation::Retrieve, &id).await?;
     let record = model.to_record();
-    let quoted = quote_etag(&etag(&record));
-    if caravel_http::if_none_match(&headers, &quoted) {
+    let body = h
+        .render_many(&caller, std::slice::from_ref(&model), &include)
+        .await?
+        .pop()
+        .ok_or_else(|| RestError::internal("serializer returned no response"))?;
+    let (validator, response_etag) = if include.is_empty() {
+        let quoted = quote_etag(&etag(&record));
+        (quoted.clone(), quoted)
+    } else {
+        let quoted = representation_etag(&record, &body);
+        (quoted.clone(), format!("W/{quoted}"))
+    };
+    if caravel_http::if_none_match(&headers, &validator) {
         let mut response = StatusCode::NOT_MODIFIED.into_response();
-        set_etag(&mut response, &record);
+        set_etag_value(&mut response, &response_etag);
         return Ok(response);
     }
-    h.respond(StatusCode::OK, &model)
+    let mut response = (StatusCode::OK, Json(body)).into_response();
+    set_etag_value(&mut response, &response_etag);
+    Ok(response)
 }
 
 async fn create_h<R: ModelResource>(
@@ -699,6 +778,9 @@ impl<R: ModelResource> ViewSet<R> {
                 query_params.retain(|parameter| parameter["name"] != "ordering");
             }
             params.extend(query_params);
+            if let Some(include) = h.includes.openapi_parameter() {
+                params.push(include);
+            }
             let op = build(OpDoc {
                 tag: slug.into(),
                 id: format!("{slug}_list"),
@@ -754,10 +836,16 @@ impl<R: ModelResource> ViewSet<R> {
                 id: format!("{slug}_retrieve"),
                 summary: format!("Retrieve a {}", meta.verbose_name),
                 description: policy_note(Operation::Retrieve),
-                params: vec![id_param.clone(), if_none_match_param()],
+                params: {
+                    let mut params = vec![id_param.clone(), if_none_match_param()];
+                    if let Some(include) = h.includes.openapi_parameter() {
+                        params.push(include);
+                    }
+                    params
+                },
                 body: None,
                 ok_status: 200,
-                ok_description: "The object. The `ETag` header is its validator.".into(),
+                ok_description: "The object. The `ETag` is strong without expansion and representation-specific weak when related fields are included.".into(),
                 ok_schema: Some(ok),
                 ok_headers: Some(etag_header()),
                 not_modified: true,

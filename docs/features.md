@@ -11,7 +11,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Field types `i32`, `i64`, `String`, `bool`, `Option<_>` | Done | compile-pass and compile-fail coverage |
 | Dates, times, UTC date-times, decimals, enums, UUIDs, JSON | Done | derive, validation, typed persistence, admin UI and query/OpenAPI metadata; `orm/tests/field_types.rs` on SQLite and PostgreSQL |
 | Integer and UUID foreign keys in the admin | Done | model metadata, permission-checked selector and labels, schema checks and relation fixtures on both databases |
-| Nested relation writes | Planned | junction records can be edited directly; related-object serializers remain application-owned |
+| Nested relation writes | Planned | writes use explicit scalar foreign-key ids or junction records; nested object bodies are rejected |
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
 | Single-field and composite uniqueness validation/schema checks | Done | transaction-aware preflight plus database constraints; `validators.rs` on both databases |
 | Ranges, regex, custom field validators and model clean hooks | Done | derive-time rule checks; shared admin/REST model-write pipeline; `core`, trybuild, ORM and REST tests |
@@ -71,7 +71,8 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Bearer / API-key / OAuth authentication | Planned | `Authenticator` trait is the extension point |
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
-| Related-object serializers and bulk operations | Planned | explicit FK ids work; nested read expansion and bulk endpoints remain planned |
+| Related-object serializers | Done | explicit `include=` allowlist, one batch serializer call per page, scoped related queries, scalar-id writes and hostile-input coverage in `related.rs` |
+| Bulk operations | Planned | roadmap M3 |
 | DTO/ViewSet derive macros | Rejected for now | ADR-0016 |
 | Garde / Validator integration | Not adopted | ADR-0015 (one validation vocabulary: `ValidationErrors`) |
 | Authenticated / write / PostgreSQL benchmarks | Planned | only the anonymous list endpoint is measured (`bench/README.md`) |

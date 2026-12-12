@@ -29,29 +29,25 @@ framework in the Django/Rails/Laravel sense.
 
 ## What is needed, most important first
 
-1. **Finish relation serialization** (roadmap M3). Rich fields, foreign-key metadata, database-backed uniqueness,
-   declarative and custom validator hooks, model-level `clean()`, junction models and admin related selectors are implemented.
-   Opt-in nested REST reads remain.
+1. **Finish admin list tooling** (roadmap M3). Range and multi-value filters, backend-specific full-text search and a
+   persisted column chooser are the next vertical slice. Every new query input remains allowlisted and parameterized.
 2. **Authentication beyond the admin.** User-facing accounts, groups/roles, password change and reset, optional TOTP, and
    bearer/API-key tokens for REST (the `Authenticator` trait is the extension point). This likely needs its own crate, which
    requires an ADR and approval (AGENTS.md).
 3. **Migration ergonomics beyond the first generator.** `makemigrations` now writes reviewable files from model/schema
    differences and keeps destructive changes behind a non-runnable guard. Rename detection, defaults, backfills and
    foreign-key cycles intentionally remain manual (ADR-0019).
-4. **Admin completeness.** Range and multi-value filters, full-text search, bulk delete/update with confirmation,
-   CSV/JSON export and internationalisation remain. Account management, deep links, dirty-form protection, theme switching
-   and keyboard shortcuts are implemented.
-5. **REST gaps.** Related-object serializers, bulk operations, bearer/API-key authentication and a generated client remain.
+4. **REST gaps.** Bulk operations, bearer/API-key authentication and a generated client remain. Related-object serializers,
    CORS, per-operation rate limits, limit/offset and cursor pagination, official OpenAPI-schema validation, and initial
    authenticated/write benchmarks are implemented.
-6. **Application layer.** Templates and forms outside the admin, static files, email, cache, i18n, settings/environment
+5. **Application layer.** Templates and forms outside the admin, static files, email, cache, i18n, settings/environment
    configuration, signals or events, WebSocket live updates.
-7. **Developer experience.** Publish to crates.io (`cargo install caravel-cli`), hot reload, richer scaffolding, fixtures
+6. **Developer experience.** Publish to crates.io (`cargo install caravel-cli`), hot reload, richer scaffolding, fixtures
    and factories, and a single-declaration entity macro (open question in ADR-0003). Rust 1.98 is pinned as the MSRV;
    DTO/ViewSet derives are rejected for now by ADR-0016.
-8. **Operations.** TLS to Redis (`rediss://`), a cron-style scheduler and dashboard for jobs, and MySQL/MariaDB. The SQLite
+7. **Operations.** TLS to Redis (`rediss://`), a cron-style scheduler and dashboard for jobs, and MySQL/MariaDB. The SQLite
    pool default is recorded in ADR-0017; dependency audits and x86_64/macOS CI legs are implemented.
-9. **Trust.** A first tagged release, changelog discipline, signed artifacts, security advisories, and real users.
+8. **Trust.** A first tagged release, changelog discipline, signed artifacts, security advisories, and real users.
 
 ## Where Caravel is already ahead of the usual add-on stack
 
@@ -100,7 +96,7 @@ completed successfully on the corresponding GitHub-hosted runners; local Rust 1.
 | P0 | ✅ `makemigrations`: generate a reviewable migration *file* from model vs. schema diff | never auto-applies; destructive ops need an explicit flag in the file; SQLite/PostgreSQL test harness coverage (ADR-0019) |
 | P1 | ✅ Validators: unique (DB-backed), ranges, regex, custom `fn` hooks, model-level `clean()` | shared by admin and REST; field-level 422s |
 | P1 | [x] REST: limit/offset and cursor pagination | `Pagination` trait impls; boundary tests; OpenAPI params |
-| P1 | REST: related-object serializers (nested read, id write) | explicit read expansion and allowlisted id writes; hostile cases |
+| P1 | [x] REST: related-object serializers (nested read, id write) | explicit read expansion and allowlisted id writes; hostile cases |
 | P1 | Admin list features: range and multi-value filters, full-text search (SQLite FTS5 / PG tsvector), column chooser | allowlisted, parameterised; injection regressions |
 | P1 | Bulk delete/update with confirmation (admin + REST bulk endpoints) | permission-checked per row, audited, `If-Match` semantics defined |
 | P2 | CSV/JSON export | streaming; permission-checked; size cap |

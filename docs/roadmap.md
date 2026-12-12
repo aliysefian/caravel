@@ -35,8 +35,8 @@ Goal: a team can run it on an internal network without reading the source first.
 
 * ✅ `caravel-rest`: DTOs, function-based views, generic views, ViewSet, custom actions, `RestRouter`, Problem Details, pagination/filter/order/search,
   OpenAPI 3.1 + embedded Swagger UI, `startapp`, `openapi export`
-* ⬜ Not done, proposed: bearer/API-key authentication behind the existing `Authenticator` trait; limit/offset and cursor
-  pagination; related-object serializers and bulk operations; generating a client (official OpenAPI schema validation and opt-in CORS / per-operation rate limits are now implemented);
+* ⬜ Not done, proposed: bearer/API-key authentication behind the existing `Authenticator` trait; bulk operations and
+  generating a client (limit/offset and cursor pagination, related-object serializers, official OpenAPI schema validation and opt-in CORS / per-operation rate limits are implemented);
   cross-framework authenticated/write benchmarks (short Caravel-only samples now exist); the SQLite pool default is retained by ADR-0017
 
 ## M3 — Richer models 🔧
@@ -52,7 +52,7 @@ Goal: most "CRUD over a few tables" applications need no custom code.
   bulk delete/update with confirmation (permission-checked, audited)
 * ✅ Read caching: `If-None-Match` → 304 on admin and REST retrieve endpoints
 * ✅ REST limit/offset and primary-key cursor pagination, with boundary and OpenAPI coverage
-* ⬜ REST related-object serializers (nested read, id write)
+* ✅ REST related-object serializers: explicit `include=` expansion, batched loading and scalar-id writes
 * ✅ `makemigrations`: generate a migration *file* from the difference between models and the current schema for the
   developer to review and commit. Never applied automatically; never destructive without an explicit flag in the file
 * ⬜ Groups/roles; row-level permission hook

@@ -144,6 +144,8 @@ A resource is a type implementing `ModelResource` (add `#[caravel_rest::async_tr
 | `object_permission(caller, op, model)` | no | Object-level check on one object (false → 403) |
 | `query_spec()` | no | Filter/order/search allowlists (default: the model metadata's flags, equality filters only) |
 | `pagination()` | no | Default `PageNumberPagination` (25, max 100); limit/offset and primary-key cursor strategies are also provided |
+| `include_spec()` | no | Allowlisted related response fields accepted by `?include=`; closed by default |
+| `serialize_many(ctx, models, include)` | no | Batch response mapping for related expansion; called once for a list page or retrieve |
 | `before_create`, `before_update`, `before_destroy` | no | Async business-logic hooks (set the owner, enforce rules) |
 
 `ViewSet::new(resource, db)` exposes all six operations (a `ModelViewSet`); `.operations(Operations::LIST | Operations::RETRIEVE)`
@@ -175,6 +177,50 @@ Behaviour of the standard operations (all tested):
 
 Unique/foreign-key violations caused by the client are 409 Problems; every other database failure is an opaque 500.
 
+## Related objects
+
+Related reads are explicit and opt-in. Name each expandable response field, then override `serialize_many` to fetch all
+needed rows in one query and preserve the input order. The hook receives `Ctx`, so the related query must apply the target's
+authorization scope itself; Caravel does not auto-expose a registered model or guess cross-resource policy.
+
+```rust
+fn include_spec(&self) -> IncludeSpec {
+    IncludeSpec::allow(&["topic"])
+}
+
+async fn serialize_many(
+    &self,
+    ctx: &Ctx<'_>,
+    articles: &[article::Model],
+    include: &IncludeSet,
+) -> Result<Vec<ArticleResponse>, RestError> {
+    let mut out: Vec<_> = articles.iter().map(ArticleResponse::from).collect();
+    if !include.contains("topic") {
+        return Ok(out);
+    }
+
+    let ids: BTreeSet<_> = articles.iter().map(|article| article.topic_id).collect();
+    let topics = topic::Entity::find()
+        .filter(topic::Column::Id.is_in(ids))
+        .filter(topic::Column::Owner.eq(ctx.caller.require_authenticated()?.username.clone()))
+        .all(ctx.db)
+        .await
+        .map_err(RestError::internal)?;
+    // Index by id, then assign each nested `topic` without changing article order.
+    attach_topics(&mut out, articles, topics);
+    Ok(out)
+}
+```
+
+Clients request `GET /api/v1/articles?include=topic`. Names are comma-separated, bounded, documented in OpenAPI and
+rejected when unknown, duplicated or malformed. Pagination links preserve `include`. The hook runs once per page, so a
+batch query avoids N+1 behavior. Expanded retrieve responses use a weak ETag covering both the model and serialized nested
+data; use it for `If-None-Match`, and fetch the unexpanded object when a later write needs a strong `If-Match` value.
+
+Writes remain separate and explicit: add `topic_id: Option<i32>` to the Create/Update/Patch DTO only when clients may set it,
+and validate that the caller may select that target in `before_create` / `before_update`. A nested `topic: {...}` key is not
+in the writable DTO schema and is rejected with 422. Nested writes and automatic relation discovery are deliberately absent.
+
 ## Custom actions
 
 ```rust
@@ -204,6 +250,7 @@ may only require the `view` grant and must not change state). By the time the cl
 | `field=value`, `field__op=value` | `field` must be allowlisted; ops per type: `exact` (default), `gt gte lt lte` (integers), `contains startswith` (text, case-insensitive, `%`/`_`/`\` escaped); values are typed (bad integer/boolean → 400), ≤ 200 chars |
 | `ordering` | comma-separated allowlisted fields, `-` for descending, ≤ 3 distinct; the primary key is always the final tie-breaker |
 | `search` | case-insensitive substring over the allowlisted text fields, ≤ 100 chars |
+| `include` | comma-separated names from the resource's explicit `IncludeSpec`; unknown, duplicate or malformed names → 400 |
 | anything else | 400; a parameter given twice → 400 |
 
 Response: `{"count", "page", "page_size", "total_pages", "next", "previous", "next_page", "previous_page", "results": [...]}`.
@@ -245,6 +292,6 @@ out-of-scope row is invisible to list, count and retrieve.
 
 * **Authentication:** only the admin's session cookie. No bearer tokens/API keys/OAuth (the `Authenticator` trait is the extension point).
 * Content negotiation other than JSON.
-* **Nested/related objects**, bulk operations, `HEAD`/`OPTIONS` handling beyond Axum's defaults.
+* Nested relation writes, bulk operations, `HEAD`/`OPTIONS` handling beyond Axum's defaults.
 * **Macros:** no `#[derive]` generating resources or DTOs ([ADR-0016](adr/0016-rest-macro-feasibility-spike.md)); DTOs and mappings are written by hand, `caravel startapp` writes the first copy.
 * Validation is hand-written (no Garde/Validator derive).

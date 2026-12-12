@@ -28,7 +28,8 @@
   implemented and pass SQLite and PostgreSQL fixtures. Declarative ranges/regex, custom field validators, model clean hooks and
   database-backed uniqueness checks run for generated admin and REST model writes. REST DTO validation and OpenAPI schemas remain
   application-owned, function-based views must invoke their own validation, and a concurrent uniqueness race may fall through to
-  the database constraint's generic response. Nested relation writes and automatic related-object serialization are not implemented.
+  the database constraint's generic response. Nested relation writes are not implemented. Related-object reads are explicit:
+  each resource allowlists `include=` fields and implements its own batched, permission-aware query.
 * **Distribution.** Not published; generated projects use path dependencies. `frontend/dist` is not committed, so a
   crates.io package would need it included. Rust 1.98 is the declared MSRV. The bare crate name `caravel` is taken on crates.io; the
   six `caravel-*` names were free on 2026-12-06.
@@ -36,7 +37,8 @@
 
 ## Behavioural limitations
 
-* `PUT` requires every required field. Concurrency is optimistic (ETag/If-Match, ADR-0009); the ETag only covers the model's declared fields.
+* `PUT` requires every required field. Concurrency is optimistic (ETag/If-Match, ADR-0009). Expanded REST retrieves use a
+  weak representation ETag that also covers serialized related data; fetch the unexpanded object for the strong `If-Match` value.
 * List `total` uses `COUNT(*)` on each request; fine for small tables, unmeasured for large ones.
 * Search is substring `LIKE`, no ranking/full-text. Filters are equality only.
 * The UI sends `PUT` with all editable fields on edit; a dirty-form warning protects closing the form, but there is no automatic merge after a conflict (the user reloads the latest version and re-applies their change).
@@ -65,9 +67,9 @@
 * **DTOs, mappings and policies are hand-written** (no derive; ADR-0016), and validation is hand-written (no Garde/Validator). Function-based
   views must check access themselves; nothing but authentication and CSRF is enforced for them, and their `#[utoipa::path]` text is only as
   truthful as its author (the framework checks conflicts and duplicate operation ids, not schema accuracy).
-* **Only page-number pagination.** Deep pages cost an `OFFSET` scan, `count` is a `COUNT(*)` per list request, and `search`/`contains` use
-  `LOWER(col) LIKE '%…%'`, which cannot use an index: measure before exposing large tables. Page size and filter-value lengths are capped, but there is
-  no query cost limit.
+* **Query cost.** Page-number and limit/offset pagination can require an `OFFSET` scan, `count` is a `COUNT(*)` per list
+  request, and `search`/`contains` use `LOWER(col) LIKE '%…%'`, which cannot use an index. Cursor pagination avoids deep
+  offsets but still counts. Sizes and filter values are capped, but there is no general query cost limit.
 * **Audit:** admin and REST model CRUD plus account writes commit their audit row in the same database transaction. Login/logout,
   CLI grants and custom actions performing SQL directly remain best-effort. A no-op update (empty PATCH) writes and audits nothing.
 * **Fail-closed DTOs:** a request/patch/update DTO whose schema is not a plain object (`#[serde(flatten)]`, enums) cannot be used with a ViewSet or `Body`

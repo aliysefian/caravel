@@ -111,7 +111,7 @@ pub(crate) fn path_param(name: &str, schema: Value) -> Value {
 pub(crate) fn if_match_param(required: bool) -> Value {
     json!({
         "name": "If-Match", "in": "header", "required": required,
-        "description": "The ETag of the object as last read (from the `ETag` header of GET, POST, PUT or PATCH). The write is refused with 412 if the object changed since.",
+        "description": "The strong ETag of the object as last read (from an unexpanded GET, POST, PUT or PATCH). Expanded GET responses use a weak representation validator that is not valid for writes. The write is refused with 412 if the object changed since.",
         "schema": { "type": "string" }
     })
 }
@@ -125,5 +125,5 @@ pub(crate) fn if_none_match_param() -> Value {
 }
 
 pub(crate) fn etag_header() -> Value {
-    json!({ "ETag": { "description": "Strong validator of this representation; send it back as `If-Match` on writes.", "schema": { "type": "string" } } })
+    json!({ "ETag": { "description": "Validator of this representation. Object responses use a strong ETag suitable for `If-Match`; an expanded GET uses a weak representation validator for `If-None-Match` only.", "schema": { "type": "string" } } })
 }

@@ -24,6 +24,9 @@ Nothing has been released. Everything below is on `main`.
 * Added inclusive range and regex model rules, typed custom field validators, model-level clean hooks, and transaction-aware
   single/composite uniqueness checks. Generated admin and REST model writes share the same validation pipeline and return
   structured field-level errors before normal constraint violations reach the database.
+* REST resources can explicitly allow `?include=relation` and populate nested response DTOs through one async batch
+  serializer call per page. Expanded reads are documented in OpenAPI, reject unknown/duplicate/oversized names, preserve
+  related-resource scoping, and use weak representation ETags; writes remain explicit scalar foreign-key DTO fields.
 
 ### Changed — M2 hardening (2026-12-11)
 
