@@ -1,6 +1,6 @@
 # Command-line reference
 
-Two binaries exist (ADR-0008). The commands named in the task brief map as follows: `caravel new`, `caravel startapp`, `caravel migrate`,
+Two binaries exist (ADR-0008). The commands named in the task brief map as follows: `caravel new`, `caravel startapp`, `caravel makemigrations`, `caravel migrate`,
 `caravel runserver`, `caravel openapi export` (the tool is `caravel`, not `djangors`).
 
 
@@ -41,8 +41,18 @@ project overrides `Project::openapi()` (the blog and `caravel new` projects do);
 
 ### `migrate [--status]`
 Applies all pending migrations in order (admin tables first, then the project's). Idempotent. `--status` lists each
-migration as `[applied]` or `[pending]` without changing anything. There is no `down` command and no automatic schema
-diffing (ADR-0005).
+migration as `[applied]` or `[pending]` without changing anything. There is no `down` command (ADR-0005).
+
+### `makemigrations --name <SUFFIX> [--output-dir <DIR>] [--allow-destructive]`
+
+Compares models explicitly registered in the project's `AdminSite` with the current SQLite or PostgreSQL schema and
+writes a reviewable SeaORM migration file. The default output directory is `src/migrator`. The command prints, but does
+not perform, the explicit module and `Migrator` registration edits. It never applies schema changes.
+
+Missing tables and plain nullable columns produce executable reversible operations. Removals, required-column additions,
+type/nullability/key changes and constraint changes are refused unless `--allow-destructive` is present. That option only
+writes a guarded file: `ALLOW_DESTRUCTIVE` remains `false`, and the forward/reverse placeholder must be replaced after
+review. Renames, defaults and data backfills are never guessed (ADR-0019).
 
 ### `runserver [--addr <IP:PORT>] [--behind-tls-proxy] [--trusted-origin <ORIGIN>]...`
 Starts the server. Refuses to start while migrations are pending.
@@ -89,6 +99,7 @@ Prints `superuser`, `no permissions`, or one `slug: action` line per grant.
 ```bash
 export DATABASE_URL="sqlite:///var/lib/myapp/db.sqlite3?mode=rwc"
 myapp migrate
+myapp makemigrations --name add_publish_date
 myapp createsuperuser --username alice
 myapp createuser --username bob
 myapp grant --username bob --model posts --actions view,change

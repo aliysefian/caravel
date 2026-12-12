@@ -32,6 +32,18 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
     let db = caravel_orm::connect_with_pool(&cli.database_url, cli.db_max_connections).await?;
     match cli.command {
         Command::Migrate { status } => migrate::<P>(&db, status).await,
+        Command::Makemigrations { name, output_dir, allow_destructive } => {
+            let site = P::admin_site(db.clone(), AdminConfig::default());
+            crate::makemigrations::generate(
+                &db,
+                &site.model_definitions(),
+                &name,
+                &output_dir,
+                allow_destructive,
+            )
+            .await?;
+            Ok(())
+        }
         Command::Runserver { addr, behind_tls_proxy, trusted_origins, redis_url } => {
             caravel_http::check_bind_policy(addr, behind_tls_proxy)?;
             let pending = P::Migrator::get_pending_migrations(&db).await?;

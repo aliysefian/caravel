@@ -8,6 +8,7 @@
 //! `cargo run` in the project directory.
 
 mod commands;
+mod makemigrations;
 mod scaffold;
 
 use std::ffi::OsString;
@@ -82,6 +83,18 @@ pub enum Command {
         /// List migrations and their status instead of applying them.
         #[arg(long)]
         status: bool,
+    },
+    /// Generate a reviewable SeaORM migration from registered models and the current schema.
+    Makemigrations {
+        /// Stable descriptive suffix, for example `add_publish_date`.
+        #[arg(long)]
+        name: String,
+        /// Directory where the Rust migration file is written.
+        #[arg(long, default_value = "src/migrator")]
+        output_dir: std::path::PathBuf,
+        /// Permit generation of a guarded file for destructive or manual-review changes.
+        #[arg(long)]
+        allow_destructive: bool,
     },
     /// Start the server. Binds to localhost unless told it sits behind a TLS proxy.
     Runserver {

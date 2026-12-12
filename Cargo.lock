@@ -662,6 +662,7 @@ dependencies = [
  "caravel-http",
  "caravel-orm",
  "caravel-tasks",
+ "chrono",
  "clap",
  "redis",
  "rpassword",

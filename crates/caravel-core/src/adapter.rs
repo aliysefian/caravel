@@ -23,6 +23,8 @@ pub struct Page {
 #[async_trait]
 pub trait ModelAdapter: Send + Sync {
     fn meta(&self) -> &'static ModelMeta;
+    /// Physical database table owned by this model.
+    fn table_name(&self) -> String;
     async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError>;
     async fn get(&self, id: &str) -> Result<Record, AdapterError>;
     /// Fetch a bounded set of records by primary key for permission-checked admin relation display.

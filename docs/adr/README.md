@@ -9,7 +9,7 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 | [0002](0002-technology-stack-and-versions.md) | Technology stack and verified versions | Accepted |
 | [0003](0003-model-api-compose-sea-orm-derive.md) | Model API: compose SeaORM's derive with `AdminModel` | Accepted |
 | [0004](0004-explicit-registry-and-type-erased-adapters.md) | Explicit registry with type-erased adapters | Accepted |
-| [0005](0005-explicit-migrations-only.md) | Explicit, version-controlled migrations only | Accepted |
+| [0005](0005-explicit-migrations-only.md) | Explicit, version-controlled migrations only | Accepted (amended by 0019) |
 | [0006](0006-admin-authentication-and-session-security.md) | Admin authentication, sessions, CSRF, rate limiting | Accepted |
 | [0007](0007-embedded-admin-ui.md) | Embedded admin UI and release guard | Accepted |
 | [0008](0008-cli-split.md) | CLI: project-side runner plus global tool | Accepted |
@@ -23,3 +23,4 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 | [0016](0016-rest-macro-feasibility-spike.md) | REST macro feasibility spike: no new macros | Accepted |
 | [0017](0017-sqlite-pool-default.md) | Keep one SQLite connection by default | Accepted |
 | [0018](0018-transactional-audit.md) | Transactional audit for managed writes | Accepted |
+| [0019](0019-reviewable-makemigrations.md) | Reviewable `makemigrations`, never automatic schema mutation | Accepted |

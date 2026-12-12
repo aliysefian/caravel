@@ -119,7 +119,27 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
     let field_metas = fields.iter().map(field_meta);
     let json_entries = fields.iter().map(|f| {
         let (id, n) = (&f.ident, f.ident.to_string());
-        quote! { map.insert(#n.to_owned(), ::caravel_orm::serde_json::json!(self.#id)); }
+        if f.kind == Kind::Decimal {
+            if f.nullable {
+                quote! {
+                    map.insert(
+                        #n.to_owned(),
+                        ::caravel_orm::serde_json::json!(
+                            self.#id.as_ref().map(|value| value.normalize().to_string())
+                        ),
+                    );
+                }
+            } else {
+                quote! {
+                    map.insert(
+                        #n.to_owned(),
+                        ::caravel_orm::serde_json::json!(self.#id.normalize().to_string()),
+                    );
+                }
+            }
+        } else {
+            quote! { map.insert(#n.to_owned(), ::caravel_orm::serde_json::json!(self.#id)); }
+        }
     });
     let column_arms = fields.iter().map(|f| {
         let n = f.ident.to_string();

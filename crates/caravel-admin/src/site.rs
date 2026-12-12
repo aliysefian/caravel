@@ -6,7 +6,7 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::get;
-use caravel_core::ModelAdapter;
+use caravel_core::{ModelAdapter, ModelMeta};
 use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter, apply_base_layers};
 use sea_orm::DatabaseConnection;
 use utoipa_swagger_ui::{Config, SwaggerUi};
@@ -33,6 +33,13 @@ pub struct AdminSite {
     db: DatabaseConnection,
     models: Vec<Arc<dyn ModelAdapter>>,
     config: AdminConfig,
+}
+
+/// Read-only model information used by project tooling such as `makemigrations`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredModel {
+    pub meta: &'static ModelMeta,
+    pub table: String,
 }
 
 pub(crate) struct Inner {
@@ -63,6 +70,14 @@ impl AdminSite {
     /// Slugs of the registered models, in registration order.
     pub fn model_slugs(&self) -> Vec<&'static str> {
         self.models.iter().map(|m| m.meta().slug).collect()
+    }
+
+    /// Registered model metadata and physical table names, in registration order.
+    pub fn model_definitions(&self) -> Vec<RegisteredModel> {
+        self.models
+            .iter()
+            .map(|model| RegisteredModel { meta: model.meta(), table: model.table_name() })
+            .collect()
     }
 
     /// The database connection the site was built with.

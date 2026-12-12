@@ -11,7 +11,7 @@ mod connection;
 mod schema_check;
 pub mod testing;
 pub use connection::{connect, connect_with_pool};
-pub use schema_check::check_schema;
+pub use schema_check::{ColumnSchema, TableConstraints, TableSchema, check_schema, inspect_table};
 
 pub use adapter::{SeaAdapter, unchanged};
 

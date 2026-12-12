@@ -18,10 +18,10 @@ use crate::AdminModel;
 /// keys and unique indexes. It cannot see `CHECK` constraints or triggers.
 pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<String>, sea_orm::DbErr> {
     let table = M::Entity::default().table_name().to_owned();
-    let cols = introspect(db, &table).await?;
-    if cols.is_empty() {
+    let Some(schema) = inspect_table(db, &table).await? else {
         return Ok(vec![format!("table '{table}' does not exist")]);
-    }
+    };
+    let cols = &schema.columns;
 
     let mut problems = Vec::new();
     for f in M::META.fields {
@@ -31,52 +31,59 @@ pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<
         };
         let at = format!("{}.{}", M::META.name, f.name);
         let declared_len = c
-            .ty
+            .declared_type
             .split_once('(')
             .and_then(|(_, rest)| rest.trim_end_matches(')').split(',').next()?.trim().parse::<usize>().ok());
-        let base = c.ty.split('(').next().unwrap_or("").trim();
+        let base = c.declared_type.split('(').next().unwrap_or("").trim();
         match f.kind {
             FieldKind::Integer if !base.contains("int") => {
-                problems.push(format!("{at}: integer field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: integer field but column type is '{}'", c.declared_type));
             }
             FieldKind::Boolean if !(base.contains("bool") || base.contains("int")) => {
-                problems.push(format!("{at}: boolean field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: boolean field but column type is '{}'", c.declared_type));
             }
             FieldKind::Text if !base.contains("text") => {
-                problems.push(format!("{at}: text field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: text field but column type is '{}'", c.declared_type));
             }
             FieldKind::String => {
                 if !(base.contains("char") || base.contains("text") || base.contains("string")) {
-                    problems.push(format!("{at}: string field but column type is '{}'", c.ty));
+                    problems.push(format!("{at}: string field but column type is '{}'", c.declared_type));
                 } else if declared_len != f.max_length {
                     problems.push(format!(
                         "{at}: max_length is {:?} in the model but the column is declared '{}'",
-                        f.max_length, c.ty
+                        f.max_length, c.declared_type
                     ));
                 }
             }
             FieldKind::Date if !base.contains("date") => {
-                problems.push(format!("{at}: date field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: date field but column type is '{}'", c.declared_type));
             }
             FieldKind::Time if !(base == "time" || base.contains("time without time zone")) => {
-                problems.push(format!("{at}: time field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: time field but column type is '{}'", c.declared_type));
             }
             FieldKind::DateTime if !(base.contains("timestamp") || base.contains("datetime")) => {
-                problems.push(format!("{at}: date-time field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: date-time field but column type is '{}'", c.declared_type));
             }
-            FieldKind::Decimal if !(base.contains("decimal") || base.contains("numeric")) => {
-                problems.push(format!("{at}: decimal field but column type is '{}'", c.ty));
+            FieldKind::Decimal => {
+                if !(base.contains("decimal") || base.contains("numeric")) {
+                    problems.push(format!("{at}: decimal field but column type is '{}'", c.declared_type));
+                } else if declared_numbers(&c.declared_type) != f.max_digits.zip(f.decimal_places) {
+                    problems.push(format!(
+                        "{at}: decimal precision is ({:?}, {:?}) in the model but the column is declared '{}'",
+                        f.max_digits, f.decimal_places, c.declared_type
+                    ));
+                }
             }
             FieldKind::Enum
                 if !(base.contains("char") || base.contains("text") || base.contains("string")) =>
             {
-                problems.push(format!("{at}: enum field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: enum field but column type is '{}'", c.declared_type));
             }
             FieldKind::Uuid if !(base.contains("uuid") || base.contains("blob")) => {
-                problems.push(format!("{at}: UUID field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: UUID field but column type is '{}'", c.declared_type));
             }
             FieldKind::Json if !(base.contains("json") || base.contains("text")) => {
-                problems.push(format!("{at}: JSON field but column type is '{}'", c.ty));
+                problems.push(format!("{at}: JSON field but column type is '{}'", c.declared_type));
             }
             _ => {}
         }
@@ -87,16 +94,16 @@ pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<
                 if c.not_null { "NOT NULL" } else { "nullable" }
             ));
         }
-        if f.primary_key != c.pk {
+        if f.primary_key != c.primary_key {
             problems.push(format!("{at}: primary-key mismatch between model and database"));
         }
     }
-    for c in &cols {
+    for c in cols {
         if M::META.field(&c.name).is_none() {
             problems.push(format!("{}: database column '{}' has no model field", M::META.name, c.name));
         }
     }
-    let constraints = introspect_constraints(db, &table).await?;
+    let constraints = &schema.constraints;
     for f in M::META.fields {
         if let Some(expected) = f.foreign_key
             && !constraints
@@ -138,18 +145,33 @@ fn has_unique(indexes: &[Vec<String>], fields: &[&str]) -> bool {
     })
 }
 
-#[derive(Default)]
-struct Constraints {
-    foreign_keys: Vec<(String, String, String)>,
-    unique_indexes: Vec<Vec<String>>,
+fn declared_numbers(declared_type: &str) -> Option<(u32, u32)> {
+    let (_, values) = declared_type.split_once('(')?;
+    let mut values = values.trim_end_matches(')').split(',').map(str::trim);
+    Some((values.next()?.parse().ok()?, values.next()?.parse().ok()?))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableConstraints {
+    pub foreign_keys: Vec<(String, String, String)>,
+    pub unique_indexes: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableSchema {
+    pub columns: Vec<ColumnSchema>,
+    pub constraints: TableConstraints,
 }
 
 fn quoted(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
 }
 
-async fn introspect_constraints(db: &DatabaseConnection, table: &str) -> Result<Constraints, sea_orm::DbErr> {
-    let mut out = Constraints::default();
+async fn introspect_constraints(
+    db: &DatabaseConnection,
+    table: &str,
+) -> Result<TableConstraints, sea_orm::DbErr> {
+    let mut out = TableConstraints::default();
     match db.get_database_backend() {
         DbBackend::Postgres => {
             let fk_sql = "SELECT src_att.attname AS source_column, target.relname AS target_table, \
@@ -234,19 +256,37 @@ async fn introspect_constraints(db: &DatabaseConnection, table: &str) -> Result<
     Ok(out)
 }
 
-struct Col {
-    name: String,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnSchema {
+    pub name: String,
     /// Lower-cased declared type, e.g. `varchar(200)`, `integer`, `text`, `boolean`.
-    ty: String,
-    not_null: bool,
-    pk: bool,
+    pub declared_type: String,
+    pub not_null: bool,
+    pub primary_key: bool,
 }
 
-async fn introspect(db: &DatabaseConnection, table: &str) -> Result<Vec<Col>, sea_orm::DbErr> {
+/// Inspect one table in the current schema. `None` means the table does not exist.
+pub async fn inspect_table(
+    db: &DatabaseConnection,
+    table: &str,
+) -> Result<Option<TableSchema>, sea_orm::DbErr> {
+    let columns = introspect_columns(db, table).await?;
+    if columns.is_empty() {
+        return Ok(None);
+    }
+    let constraints = introspect_constraints(db, table).await?;
+    Ok(Some(TableSchema { columns, constraints }))
+}
+
+async fn introspect_columns(
+    db: &DatabaseConnection,
+    table: &str,
+) -> Result<Vec<ColumnSchema>, sea_orm::DbErr> {
     match db.get_database_backend() {
         DbBackend::Postgres => {
             // Names are bound as a parameter; `information_schema` is limited to the current schema.
-            let sql = "SELECT c.column_name, c.data_type, c.character_maximum_length, c.is_nullable, \
+            let sql = "SELECT c.column_name, c.data_type, c.character_maximum_length, \
+                c.numeric_precision, c.numeric_scale, c.is_nullable, \
                 EXISTS (SELECT 1 FROM information_schema.table_constraints tc \
                   JOIN information_schema.key_column_usage k ON k.constraint_name = tc.constraint_name \
                    AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name \
@@ -261,17 +301,20 @@ async fn introspect(db: &DatabaseConnection, table: &str) -> Result<Vec<Col>, se
             for r in &rows {
                 let data_type: String = r.try_get("", "data_type")?;
                 let len: Option<i32> = r.try_get("", "character_maximum_length")?;
-                let ty = match (data_type.as_str(), len) {
-                    ("character varying", Some(n)) => format!("varchar({n})"),
-                    ("character varying", None) => "varchar".to_owned(),
-                    ("character", Some(n)) => format!("char({n})"),
-                    (other, _) => other.to_lowercase(),
+                let precision: Option<i32> = r.try_get("", "numeric_precision")?;
+                let scale: Option<i32> = r.try_get("", "numeric_scale")?;
+                let ty = match (data_type.as_str(), len, precision, scale) {
+                    ("character varying", Some(n), _, _) => format!("varchar({n})"),
+                    ("character varying", None, _, _) => "varchar".to_owned(),
+                    ("character", Some(n), _, _) => format!("char({n})"),
+                    ("numeric" | "decimal", _, Some(p), Some(s)) => format!("numeric({p},{s})"),
+                    (other, _, _, _) => other.to_lowercase(),
                 };
-                cols.push(Col {
+                cols.push(ColumnSchema {
                     name: r.try_get("", "column_name")?,
-                    ty,
+                    declared_type: ty,
                     not_null: r.try_get::<String>("", "is_nullable")? == "NO",
-                    pk: r.try_get("", "is_pk")?,
+                    primary_key: r.try_get("", "is_pk")?,
                 });
             }
             Ok(cols)
@@ -282,11 +325,11 @@ async fn introspect(db: &DatabaseConnection, table: &str) -> Result<Vec<Col>, se
             let rows = db.query_all_raw(Statement::from_string(DbBackend::Sqlite, sql)).await?;
             let mut cols = Vec::new();
             for r in &rows {
-                cols.push(Col {
+                cols.push(ColumnSchema {
                     name: r.try_get("", "name")?,
-                    ty: r.try_get::<String>("", "type")?.to_lowercase(),
+                    declared_type: r.try_get::<String>("", "type")?.to_lowercase(),
                     not_null: r.try_get::<i32>("", "notnull")? != 0,
-                    pk: r.try_get::<i32>("", "pk")? != 0,
+                    primary_key: r.try_get::<i32>("", "pk")? != 0,
                 });
             }
             Ok(cols)

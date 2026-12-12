@@ -2,8 +2,10 @@
 
 ## Architectural risks / unresolved decisions
 
-* **Metadata ↔ migration drift** is *detectable* (`check_schema`, run by the blog's tests) but not prevented, and the check
-  is opt-in per model.
+* **Metadata ↔ migration drift** is detectable with `check_schema` and `makemigrations`, but neither applies changes.
+  `makemigrations` inspects only explicitly registered models, does not infer renames/defaults/backfills, and emits a
+  non-runnable review placeholder for destructive or application-dependent changes. Cyclic foreign keys between two
+  entirely new tables still require a hand-written migration (ADR-0019).
 * **Redis is plaintext.** The `redis` crate is built without TLS features, so `rediss://` URLs do not work; use a private
   network and a password (ADR-0012).
 * **Job delivery is at-least-once** and there is no job dashboard or cron-style scheduler for your own jobs (ADR-0013).
@@ -23,8 +25,8 @@
   application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
   integer `record_id` column is null.
 * **Feature coverage of fields:** dates, times, UTC date-times, precision-bounded decimals, explicit enums, UUIDs and JSON are
-  implemented and pass SQLite tests; the new field-type fixture has not yet run on PostgreSQL in this worktree. Custom
-  model validators remain unimplemented. Nested relation writes and automatic related-object serialization are not implemented.
+  implemented and pass SQLite and PostgreSQL fixtures. Custom model validators remain unimplemented. Nested relation writes
+  and automatic related-object serialization are not implemented.
 * **Distribution.** Not published; generated projects use path dependencies. `frontend/dist` is not committed, so a
   crates.io package would need it included. Rust 1.98 is the declared MSRV. The bare crate name `caravel` is taken on crates.io; the
   six `caravel-*` names were free on 2026-12-06.

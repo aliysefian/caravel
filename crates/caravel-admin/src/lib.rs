@@ -23,4 +23,4 @@ pub use config::AdminConfig;
 pub use maintenance::{prune_audit_log, purge_expired_sessions};
 pub use migration::migrations;
 pub use session::{AdminAuditSink, SessionAuthenticator};
-pub use site::{AdminSite, RegisterError};
+pub use site::{AdminSite, RegisterError, RegisteredModel};

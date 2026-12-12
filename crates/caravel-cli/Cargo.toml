@@ -29,6 +29,7 @@ tracing = { workspace = true }
 serde_json = { workspace = true }
 tracing-subscriber = { workspace = true }
 thiserror = { workspace = true }
+chrono = { workspace = true }
 rpassword = "7"
 redis = { version = "1", default-features = false }
 

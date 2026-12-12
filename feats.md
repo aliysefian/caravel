@@ -94,9 +94,9 @@ completed successfully on the corresponding GitHub-hosted runners; local Rust 1.
 
 | P | Task | Done when |
 |---|---|---|
-| P0 | Field types: dates/times (chrono), decimals, enums (select), UUID primary keys, JSON | `AdminModel` derive + `FieldKind` + validation + UI widgets + REST DTOs; trybuild cases; both DBs |
+| P0 | ✅ Field types: dates/times (chrono), decimals, enums (select), UUID primary keys, JSON | `AdminModel` derive + `FieldKind` + validation + UI widgets + REST DTOs; trybuild cases; both DBs |
 | P0 | Foreign keys: `#[admin(fk)]`, related-record display, select/autocomplete widget | admin + REST (id in DTO, expand optional); FK-violation tests on both DBs |
-| P0 | `makemigrations`: generate a reviewable migration *file* from model vs. schema diff | never auto-applies; destructive ops need an explicit flag in the file; tests on both DBs (ADR) |
+| P0 | ✅ `makemigrations`: generate a reviewable migration *file* from model vs. schema diff | never auto-applies; destructive ops need an explicit flag in the file; SQLite/PostgreSQL test harness coverage (ADR-0019) |
 | P1 | Validators: unique (DB-backed), ranges, regex, custom `fn` hooks, model-level `clean()` | shared by admin and REST; field-level 422s |
 | P1 | [x] REST: limit/offset and cursor pagination | `Pagination` trait impls; boundary tests; OpenAPI params |
 | P1 | REST: related-object serializers (nested read, id write) | explicit read expansion and allowlisted id writes; hostile cases |

@@ -14,7 +14,7 @@ own binary can link.
 * The global `caravel` binary implements `new <name>` (scaffold with one working `Note` model; path dependencies
   on the framework checkout via `--framework-path`, since nothing is published to crates.io yet) and forwards
   `migrate`, `runserver`, `createsuperuser` to `cargo run --` in the current project.
-* Only commands that work are exposed; `makemigrations` is intentionally absent (unrecognised, covered by a test).
+* Only commands that work are exposed. ADR-0019 later added project-side `makemigrations`, forwarded by the global tool.
 
 ## Verification
 `examples/blog/tests/cli.rs` (migrate idempotence, refusal of public binds and of pending migrations) and

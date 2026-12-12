@@ -22,6 +22,9 @@ struct Model {
     #[sea_orm(column_type = "Decimal(Some((8, 2)))")]
     #[admin(max_digits = 8, decimal_places = 2)]
     amount: Decimal,
+    #[sea_orm(column_type = "Decimal(Some((8, 2)))", nullable)]
+    #[admin(max_digits = 8, decimal_places = 2)]
+    optional_amount: Option<Decimal>,
     #[admin(choices = "open:Open,closed:Closed")]
     state: State,
     data: Json,
@@ -33,5 +36,5 @@ enum Relation {}
 impl ActiveModelBehavior for ActiveModel {}
 
 fn main() {
-    assert_eq!(Model::META.fields.len(), 7);
+    assert_eq!(Model::META.fields.len(), 8);
 }

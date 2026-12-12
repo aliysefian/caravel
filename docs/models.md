@@ -14,7 +14,8 @@ pub enum Relation {}
 impl ActiveModelBehavior for ActiveModel {}
 ```
 
-Register it explicitly and write its migration by hand (nothing is generated):
+Register it explicitly and write its migration by hand, or generate a reviewable starting point with
+`caravel makemigrations --name <suffix>` (the file is never registered or applied automatically):
 `AdminSite::new(db.clone(), config).register(SeaAdapter::<note::Model>::new(db))?`.
 
 ## Struct attributes — `#[admin(...)]`

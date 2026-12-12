@@ -15,7 +15,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
 | Uniqueness and custom validators | Planned | roadmap M3 |
 | Explicit migrations (`migrate`, `--status`) | Done | ADR-0005; `blog/tests/migrations.rs` |
-| `makemigrations` / schema diffing | Planned | deliberately deferred (roadmap M3) |
+| Reviewable `makemigrations` / schema diffing | Done | emits files only; guarded manual review for destructive changes (ADR-0019) |
 | Schema-vs-metadata check (`check_schema`) | Partial | opt-in per model; cannot see CHECK constraints or triggers |
 | SQLite | Done | WAL for file databases |
 | PostgreSQL | Done | ADR-0011. The whole suite runs on PostgreSQL 17 (ORM, integration, smoke, browser) and in CI. Other versions untested |

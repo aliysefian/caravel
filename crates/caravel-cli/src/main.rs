@@ -40,6 +40,12 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Forwarded to the project: generate a reviewable migration file.
+    #[command(disable_help_flag = true)]
+    Makemigrations {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Forwarded to the project: start the server.
     #[command(disable_help_flag = true)]
     Runserver {
@@ -120,6 +126,7 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Migrate { args } => forward("migrate", args),
+        Cmd::Makemigrations { args } => forward("makemigrations", args),
         Cmd::Runserver { args } => forward("runserver", args),
         Cmd::Createsuperuser { args } => forward("createsuperuser", args),
         Cmd::Openapi { args } => forward("openapi", args),

@@ -9,8 +9,8 @@ use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbErr, EntityTrait, FromQueryResult, IntoActiveModel, Order, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, SqlErr, Value,
+    DatabaseTransaction, DbErr, EntityName, EntityTrait, FromQueryResult, IntoActiveModel, Order,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, Value,
 };
 
 use crate::AdminModel;
@@ -266,6 +266,10 @@ where
 {
     fn meta(&self) -> &'static ModelMeta {
         &M::META
+    }
+
+    fn table_name(&self) -> String {
+        M::Entity::default().table_name().to_owned()
     }
 
     async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError> {

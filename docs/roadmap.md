@@ -43,8 +43,8 @@ Goal: a team can run it on an internal network without reading the source first.
 
 Goal: most "CRUD over a few tables" applications need no custom code.
 
-* 🔧 Field types: dates/times/UTC date-times (chrono), decimals, enums (select), UUID primary keys, JSON are implemented;
-  SQLite and compile-time suites pass, with the new PostgreSQL fixture still pending
+* ✅ Field types: dates/times/UTC date-times (chrono), decimals, enums (select), UUID primary keys and JSON, including
+  compile-time, SQLite and PostgreSQL fixtures
 * ✅ Integer foreign keys: `#[admin(fk = "slug")]`, paginated select/search and related-record display for viewable targets
 * ✅ One-to-one and many-to-many through explicit SeaORM relations, unique constraints and junction models; schema checks for declared keys
 * ⬜ Validators: unique (DB-backed), ranges, regex, custom `fn` hooks; model-level `clean()`
@@ -53,7 +53,7 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 * ✅ Read caching: `If-None-Match` → 304 on admin and REST retrieve endpoints
 * ✅ REST limit/offset and primary-key cursor pagination, with boundary and OpenAPI coverage
 * ⬜ REST related-object serializers (nested read, id write)
-* ⬜ `makemigrations`: generate a migration *file* from the difference between models and the current schema for the
+* ✅ `makemigrations`: generate a migration *file* from the difference between models and the current schema for the
   developer to review and commit. Never applied automatically; never destructive without an explicit flag in the file
 * ⬜ Groups/roles; row-level permission hook
 

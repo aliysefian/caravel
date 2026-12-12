@@ -45,10 +45,57 @@ async fn runserver_refuses_to_start_with_pending_migrations() {
     assert_eq!(code, ExitCode::FAILURE);
 }
 
+fn generated_file(dir: &std::path::Path) -> std::path::PathBuf {
+    let files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .collect();
+    assert_eq!(files.len(), 1, "expected one generated migration: {files:?}");
+    files[0].clone()
+}
+
 #[tokio::test]
-async fn unknown_commands_fail() {
+async fn makemigrations_generates_an_initial_reviewable_file() {
     let t = TestDatabase::new().await;
-    assert_ne!(run_with::<Blog>(args(&t.url, &["makemigrations"])).await, ExitCode::SUCCESS);
+    let output = tempfile::tempdir().unwrap();
+    let command =
+        ["makemigrations", "--name", "initial_posts", "--output-dir", output.path().to_str().unwrap()];
+    assert_eq!(run_with::<Blog>(args(&t.url, &command)).await, ExitCode::SUCCESS);
+    let source = std::fs::read_to_string(generated_file(output.path())).unwrap();
+    assert!(source.contains("m.create_table"));
+    assert!(source.contains("blog_posts"));
+    assert!(source.contains("string_len(200)"));
+    assert!(!source.contains("ALLOW_DESTRUCTIVE"));
+}
+
+#[tokio::test]
+async fn makemigrations_is_a_noop_when_models_match_the_schema() {
+    let t = TestDatabase::new().await;
+    assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);
+    let output = tempfile::tempdir().unwrap();
+    let command = ["makemigrations", "--name", "no_changes", "--output-dir", output.path().to_str().unwrap()];
+    assert_eq!(run_with::<Blog>(args(&t.url, &command)).await, ExitCode::SUCCESS);
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn makemigrations_requires_two_explicit_steps_for_destructive_drift() {
+    let t = TestDatabase::new().await;
+    assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);
+    t.db.execute_unprepared("ALTER TABLE blog_posts ADD COLUMN legacy TEXT").await.unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let base = ["makemigrations", "--name", "remove_legacy", "--output-dir", output.path().to_str().unwrap()];
+    assert_eq!(run_with::<Blog>(args(&t.url, &base)).await, ExitCode::FAILURE);
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
+
+    let mut allowed = base.to_vec();
+    allowed.push("--allow-destructive");
+    assert_eq!(run_with::<Blog>(args(&t.url, &allowed)).await, ExitCode::SUCCESS);
+    let source = std::fs::read_to_string(generated_file(output.path())).unwrap();
+    assert!(source.contains("legacy"));
+    assert!(source.contains("const ALLOW_DESTRUCTIVE: bool = false"));
+    assert!(source.contains("replace this placeholder"));
 }
 
 #[tokio::test]
