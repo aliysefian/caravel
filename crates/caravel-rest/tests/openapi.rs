@@ -190,6 +190,18 @@ async fn document_describes_the_contract() {
     assert!(doc["paths"]["/api/v1/notes"]["post"]["responses"].get("201").is_some());
     assert!(doc["paths"]["/api/v1/notes/{id}"]["delete"]["responses"].get("204").is_some());
     assert_eq!(doc["paths"]["/api/v1/notes"]["post"]["operationId"], "notes_create");
+    let bulk_update = &doc["paths"]["/api/v1/notes/bulk"]["patch"];
+    assert_eq!(bulk_update["operationId"], "notes_bulk_update");
+    assert_eq!(
+        bulk_update["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/NoteOutBulkUpdate"
+    );
+    assert_eq!(schemas["NoteOutBulkUpdate"]["properties"]["items"]["maxItems"], 100);
+    assert_eq!(
+        schemas["NoteOutBulkUpdate"]["properties"]["changes"]["$ref"],
+        "#/components/schemas/NotePatch"
+    );
+    assert_eq!(doc["paths"]["/api/v1/notes/bulk"]["delete"]["operationId"], "notes_bulk_delete");
 }
 
 #[tokio::test]
@@ -210,7 +222,7 @@ async fn every_documented_operation_is_served() {
     let app = App::from_api(api, t, audit);
     let id = app.seed("root", "t", false, 1).await;
     let ops = operations(&doc);
-    assert_eq!(ops.len(), 6);
+    assert_eq!(ops.len(), 8);
     for (method, path, _) in ops {
         let uri = path.replace("{id}", &id.to_string());
         let m: Method = method.parse().unwrap();

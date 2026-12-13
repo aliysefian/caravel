@@ -29,15 +29,15 @@ framework in the Django/Rails/Laravel sense.
 
 ## What is needed, most important first
 
-1. **Finish the remaining M3 data operations.** Admin list range/multi-value filters, backend-specific full-text search and
-   the persisted column chooser are complete. Bulk actions and bounded export are the next vertical slices.
+1. **Finish the remaining M3 data operations.** Admin list range/multi-value filters, backend-specific full-text search,
+   the persisted column chooser and atomic bulk update/delete are complete. Bounded streaming export is next.
 2. **Authentication beyond the admin.** User-facing accounts, groups/roles, password change and reset, optional TOTP, and
    bearer/API-key tokens for REST (the `Authenticator` trait is the extension point). This likely needs its own crate, which
    requires an ADR and approval (AGENTS.md).
 3. **Migration ergonomics beyond the first generator.** `makemigrations` now writes reviewable files from model/schema
    differences and keeps destructive changes behind a non-runnable guard. Rename detection, defaults, backfills and
    foreign-key cycles intentionally remain manual (ADR-0019).
-4. **REST gaps.** Bulk operations, bearer/API-key authentication and a generated client remain. Related-object serializers,
+4. **REST gaps.** Bearer/API-key authentication and a generated client remain. Bulk update/delete, related-object serializers,
    CORS, per-operation rate limits, limit/offset and cursor pagination, official OpenAPI-schema validation, and initial
    authenticated/write benchmarks are implemented.
 5. **Application layer.** Templates and forms outside the admin, static files, email, cache, i18n, settings/environment
@@ -98,7 +98,7 @@ completed successfully on the corresponding GitHub-hosted runners; local Rust 1.
 | P1 | [x] REST: limit/offset and cursor pagination | `Pagination` trait impls; boundary tests; OpenAPI params |
 | P1 | [x] REST: related-object serializers (nested read, id write) | explicit read expansion and allowlisted id writes; hostile cases |
 | P1 | [x] Admin list features: range and multi-value filters, full-text search (SQLite FTS5 / PG tsvector), column chooser | allowlisted, parameterised; injection regressions |
-| P1 | Bulk delete/update with confirmation (admin + REST bulk endpoints) | permission-checked per row, audited, `If-Match` semantics defined |
+| P1 | [x] Bulk delete/update with confirmation (admin + REST bulk endpoints) | permission-checked per row, audited, `If-Match` semantics defined |
 | P2 | CSV/JSON export | streaming; permission-checked; size cap |
 | P2 | [x] Read caching: `If-None-Match` → 304 | admin and REST |
 | P2 | Groups/roles and a row-level permission hook | ADR; migrations with stable names |

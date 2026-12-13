@@ -4,6 +4,9 @@ use serde::Serialize;
 
 use crate::{AdapterError, JsonMap, ListQuery, ModelMeta};
 
+/// Maximum records accepted by one bulk mutation request.
+pub const MAX_BULK_ITEMS: usize = 100;
+
 /// A record rendered as a JSON object keyed by field name.
 pub type Record = JsonMap;
 
@@ -27,6 +30,8 @@ pub trait ModelAdapter: Send + Sync {
     fn table_name(&self) -> String;
     async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError>;
     async fn get(&self, id: &str) -> Result<Record, AdapterError>;
+    /// Read on a caller-owned transaction, used by atomic bulk mutations.
+    async fn get_in(&self, txn: &DatabaseTransaction, id: &str) -> Result<Record, AdapterError>;
     /// Fetch a bounded set of records by primary key for permission-checked admin relation display.
     async fn lookup(&self, ids: &[String]) -> Result<Vec<Record>, AdapterError> {
         let mut records = Vec::new();

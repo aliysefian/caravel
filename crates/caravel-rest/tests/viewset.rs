@@ -153,6 +153,138 @@ async fn object_level_permission_blocks_writes_but_not_reads() {
 }
 
 #[tokio::test]
+async fn bulk_update_and_delete_are_atomic_scoped_and_conditional() {
+    let app = App::new().await;
+    let first = app.seed("alice", "first", false, 1).await;
+    let second = app.seed("alice", "second", false, 2).await;
+    let locked = app.seed("alice", "locked", true, 3).await;
+    let first_uri = format!("{NOTES}/{first}");
+    let second_uri = format!("{NOTES}/{second}");
+    let locked_uri = format!("{NOTES}/{locked}");
+    let first_tag = app.etag(&first_uri, "alice").await;
+    let locked_tag = app.etag(&locked_uri, "alice").await;
+
+    let denied = app
+        .send(
+            Method::PATCH,
+            &format!("{NOTES}/bulk"),
+            Some("alice"),
+            Some(json!({
+                "items": [
+                    {"id": first, "etag": first_tag},
+                    {"id": locked, "etag": locked_tag},
+                ],
+                "changes": {"body": "must roll back"},
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{:?}", denied.body);
+    assert_eq!(app.get(&first_uri, Some("alice")).await.body["body"], "");
+
+    let first_tag = app.etag(&first_uri, "alice").await;
+    let second_tag = app.etag(&second_uri, "alice").await;
+    let updated = app
+        .send(
+            Method::PATCH,
+            &format!("{NOTES}/bulk"),
+            Some("alice"),
+            Some(json!({
+                "items": [
+                    {"id": first, "etag": first_tag},
+                    {"id": second, "etag": second_tag},
+                ],
+                "changes": {"rank": 7},
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK, "{:?}", updated.body);
+    assert_eq!(updated.body["updated"], 2);
+    assert_eq!(updated.body["results"].as_array().unwrap().len(), 2);
+
+    let first_tag = app.etag(&first_uri, "alice").await;
+    let stale_second = app.etag(&second_uri, "alice").await;
+    let changed = app
+        .send(
+            Method::PATCH,
+            &second_uri,
+            Some("alice"),
+            Some(json!({"title": "changed"})),
+            &[("if-match", &stale_second)],
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK);
+    let stale = app
+        .send(
+            Method::PATCH,
+            &format!("{NOTES}/bulk"),
+            Some("alice"),
+            Some(json!({
+                "items": [
+                    {"id": first, "etag": first_tag},
+                    {"id": second, "etag": stale_second},
+                ],
+                "changes": {"body": "not committed"},
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(app.get(&first_uri, Some("alice")).await.body["body"], "");
+
+    let first_tag = app.etag(&first_uri, "alice").await;
+    let second_tag = app.etag(&second_uri, "alice").await;
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{NOTES}/bulk"),
+            Some("alice"),
+            Some(json!({"items": [
+                {"id": first, "etag": first_tag},
+                {"id": second, "etag": second_tag},
+            ]})),
+            &[],
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.body);
+    assert_eq!(deleted.body["deleted"], 2);
+    assert_eq!(app.count().await, 1, "the locked row remains");
+}
+
+#[tokio::test]
+async fn bulk_requests_are_bounded_and_keep_patch_mass_assignment_closed() {
+    let app = App::new().await;
+    let id = app.seed("alice", "mine", false, 1).await;
+    let item = format!("{NOTES}/{id}");
+    let tag = app.etag(&item, "alice").await;
+    let bulk = format!("{NOTES}/bulk");
+
+    let hostile = app
+        .send(
+            Method::PATCH,
+            &bulk,
+            Some("alice"),
+            Some(json!({"items": [{"id": id, "etag": tag}], "changes": {"owner": "root"}})),
+            &[],
+        )
+        .await;
+    assert_eq!(hostile.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(app.get(&item, Some("alice")).await.body["owner"], "alice");
+
+    let too_many = (0..101)
+        .map(|id| json!({"id": id, "etag": "\"00000000000000000000000000000000\""}))
+        .collect::<Vec<_>>();
+    let response =
+        app.send(Method::DELETE, &bulk, Some("alice"), Some(json!({"items": too_many})), &[]).await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        app.send(Method::DELETE, &bulk, None, Some(json!({"items": []})), &[]).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
 async fn validation_errors_are_structured_problems() {
     let app = App::new().await;
     let r = app.send(Method::POST, NOTES, Some("alice"), Some(json!({"title": "   "})), &[]).await;

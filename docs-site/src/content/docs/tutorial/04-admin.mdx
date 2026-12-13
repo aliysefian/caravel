@@ -111,6 +111,10 @@ fingerprint can never both succeed, because the database decides, not applicatio
 
 Deleting follows the same rule. The confirmation dialog re-reads the article, names it, and deletes only that version.
 
+The list also supports selecting records on the current page for a confirmed bulk update or delete. Caravel refreshes every
+selected row first and sends its own ETag; the server checks permissions and validation per row, writes one audit entry per
+changed record, and rolls the entire transaction back if any target changed or fails.
+
 ## Delete
 
 Try to delete the topic **Rust**, which three articles still use. The dialog answers:

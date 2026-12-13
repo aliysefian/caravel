@@ -148,7 +148,8 @@ A resource is a type implementing `ModelResource` (add `#[caravel_rest::async_tr
 | `serialize_many(ctx, models, include)` | no | Batch response mapping for related expansion; called once for a list page or retrieve |
 | `before_create`, `before_update`, `before_destroy` | no | Async business-logic hooks (set the owner, enforce rules) |
 
-`ViewSet::new(resource, db)` exposes all six operations (a `ModelViewSet`); `.operations(Operations::LIST | Operations::RETRIEVE)`
+`ViewSet::new(resource, db)` exposes all six standard operations (a `ModelViewSet`) plus collection bulk update/delete
+when partial update/destroy are enabled; `.operations(Operations::LIST | Operations::RETRIEVE)`
 restricts them; `.if_match(IfMatch::Optional)` relaxes the precondition requirement; `.action(route)` adds a custom action.
 The generic views are the same thing with a fixed operation set:
 
@@ -174,8 +175,12 @@ Behaviour of the standard operations (all tested):
 | create | 201 + `Location` (relative) + `ETag` | audited (`create`) |
 | update / patch | 200 + new `ETag` | needs `If-Match` (428/412), conditional in SQL, audited (`update`, with a field diff); an empty PATCH writes nothing |
 | destroy | 204 | needs `If-Match`; audited (`delete`); a foreign-key block is a 409 |
+| bulk patch | `200 {updated,results}` | `PATCH /{r}/bulk`; 1–100 `{id,etag}` items plus one normal Patch DTO; scope, object permission, hooks, validation and audit per row; atomic |
+| bulk delete | `200 {deleted}` | `DELETE /{r}/bulk`; 1–100 `{id,etag}` items; destroy hook and audit per row; atomic |
 
 Unique/foreign-key violations caused by the client are 409 Problems; every other database failure is an opaque 500.
+Bulk IDs must be unique and each ETag is the quoted strong validator from an unexpanded object response. A stale ETag,
+out-of-scope object, object-permission denial, validation error, constraint failure or audit failure rolls back every row.
 
 ## Related objects
 
@@ -292,6 +297,6 @@ out-of-scope row is invisible to list, count and retrieve.
 
 * **Authentication:** only the admin's session cookie. No bearer tokens/API keys/OAuth (the `Authenticator` trait is the extension point).
 * Content negotiation other than JSON.
-* Nested relation writes, bulk operations, `HEAD`/`OPTIONS` handling beyond Axum's defaults.
+* Nested relation writes and `HEAD`/`OPTIONS` handling beyond Axum's defaults.
 * **Macros:** no `#[derive]` generating resources or DTOs ([ADR-0016](adr/0016-rest-macro-feasibility-spike.md)); DTOs and mappings are written by hand, `caravel startapp` writes the first copy.
 * Validation is hand-written (no Garde/Validator derive).

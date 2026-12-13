@@ -35,7 +35,8 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Mass-assignment and unknown-field rejection | Done | same |
 | Optimistic concurrency (ETag / If-Match, atomic) | Done | ADR-0009; `blog/tests/concurrency.rs` |
 | Safe error bodies (no SQL / internals) | Done | `errors_do_not_leak_internals` |
-| Bulk actions, export (CSV/JSON) | Planned | roadmap M3 |
+| Bulk update/delete | Done | 1–100 unique ids with per-row ETags; atomic permission, validation and audit pipeline; admin confirmation UI and REST ViewSet endpoints |
+| Export (CSV/JSON) | Planned | bounded streaming export is the next M3 slice |
 | Read caching (`If-None-Match` / 304) | Done | admin and REST retrieve tests; weak/list/wildcard matching |
 | OpenAPI 3.0 document, generated from model metadata, per user | Done | ADR-0014; `blog/tests/openapi.rs` (valid, refs resolve, every operation exists on the live router) |
 | Swagger UI (embedded, `/admin/api/docs/`) | Done | Playwright: loads with no CSP violations; *Try it out* returns 200. Application routes you add are not described |
@@ -72,7 +73,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
 | Related-object serializers | Done | explicit `include=` allowlist, one batch serializer call per page, scoped related queries, scalar-id writes and hostile-input coverage in `related.rs` |
-| Bulk operations | Planned | roadmap M3 |
+| Bulk update/delete | Done | generated `PATCH`/`DELETE /{resource}/bulk`; Patch DTO, scope/object permission, hooks, per-row ETags and audit; all-or-nothing transaction |
 | DTO/ViewSet derive macros | Rejected for now | ADR-0016 |
 | Garde / Validator integration | Not adopted | ADR-0015 (one validation vocabulary: `ValidationErrors`) |
 | Authenticated / write / PostgreSQL benchmarks | Planned | only the anonymous list endpoint is measured (`bench/README.md`) |
@@ -87,6 +88,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Dynamic create/edit forms from metadata | Done | one `RecordDialog` for every model |
 | Server validation shown per field (`aria-invalid`, `aria-describedby`) | Done | e2e |
 | Delete confirmation | Done | e2e |
+| Page selection and bulk update/delete confirmation | Done | fresh per-row ETags, atomic server operation; e2e `posts.spec.ts` |
 | Loading / empty / error states | Done | e2e, Skeleton + Alert components |
 | Conflict banner with "Load latest version" | Done | e2e `x-conflicts.spec.ts` (two real sessions) |
 | Permission-aware controls | Done | cosmetic; the server decides. e2e `x-permissions.spec.ts` |

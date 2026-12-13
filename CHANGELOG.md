@@ -30,6 +30,9 @@ Nothing has been released. Everything below is on `main`.
 * Admin model lists now support repeated exact values, typed inclusive range bounds, opt-in SQLite FTS5 / PostgreSQL
   `tsvector` phrase search, and a persisted per-model column chooser. Query fields and operators remain allowlisted, values
   are bound parameters, and full-text schema objects remain explicit application migrations.
+* Added bounded atomic bulk update/delete to the admin and REST ViewSets. Requests carry 1–100 unique IDs with a strong
+  ETag per row; model grants, REST scope/object permissions, hooks, Patch DTO allowlists, validation and per-row audit
+  entries all run inside one transaction. The admin UI adds page selection plus explicit update/delete confirmation.
 
 ### Changed — M2 hardening (2026-12-11)
 

@@ -17,14 +17,14 @@ use axum::extract::{OriginalUri, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
-use caravel_core::{FieldKind, JsonMap, ModelMeta, etag};
+use caravel_core::{FieldKind, JsonMap, MAX_BULK_ITEMS, ModelMeta, etag};
 use caravel_orm::{AdminModel, unchanged, validate_candidate};
 use sea_orm::{
-    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
-    FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, SqlErr,
-    TransactionTrait, Value as SeaValue,
+    ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
+    EntityTrait, FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    Select, SqlErr, TransactionTrait, Value as SeaValue,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 use utoipa::openapi::HttpMethod;
@@ -292,11 +292,21 @@ impl<R: ModelResource> Handle<R> {
 
     /// Load one row through the query scope, then apply the object-level permission.
     pub async fn load(&self, caller: &Caller, op: Operation, id: &str) -> Result<R::Model, RestError> {
+        self.load_on(caller, op, id, &self.db).await
+    }
+
+    async fn load_on<C: ConnectionTrait>(
+        &self,
+        caller: &Caller,
+        op: Operation,
+        id: &str,
+        db: &C,
+    ) -> Result<R::Model, RestError> {
         let pk: R::Pk = id.parse().map_err(|_| RestError::NotFound)?;
         let select = self.resource.scope(caller, <EntityOf<R>>::find());
         let model = select
             .filter(<R::Model as AdminModel>::pk_column().eq(pk_value(pk)))
-            .one(&self.db)
+            .one(db)
             .await
             .map_err(RestError::internal)?
             .ok_or(RestError::NotFound)?;
@@ -422,6 +432,58 @@ impl<R: ModelResource> Handle<R> {
             .map_err(RestError::internal)?;
         Ok(n > 0)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BulkTarget {
+    id: Value,
+    etag: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BulkUpdateRequest {
+    items: Vec<BulkTarget>,
+    changes: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BulkDeleteRequest {
+    items: Vec<BulkTarget>,
+}
+
+fn parse_bulk<T: DeserializeOwned>(value: Value) -> Result<T, RestError> {
+    serde_json::from_value(value).map_err(|_| RestError::invalid("The bulk request body is malformed."))
+}
+
+fn validate_bulk_targets(items: Vec<BulkTarget>) -> Result<Vec<(String, String)>, RestError> {
+    if items.is_empty() || items.len() > MAX_BULK_ITEMS {
+        return Err(RestError::invalid(format!(
+            "Bulk requests must contain between 1 and {MAX_BULK_ITEMS} records."
+        )));
+    }
+    let mut seen = BTreeSet::new();
+    let mut targets = Vec::with_capacity(items.len());
+    for item in items {
+        let id = match item.id {
+            Value::String(value) => value,
+            Value::Number(value) => value.to_string(),
+            _ => return Err(RestError::invalid("Bulk record ids must be strings or integers.")),
+        };
+        if id.is_empty() || id.chars().count() > 200 || !seen.insert(id.clone()) {
+            return Err(RestError::invalid("Bulk record ids must be non-empty and unique."));
+        }
+        let expected = item
+            .etag
+            .strip_prefix('"')
+            .and_then(|tag| tag.strip_suffix('"'))
+            .filter(|tag| tag.len() == 32 && tag.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or_else(|| RestError::invalid("Every bulk record needs a quoted strong ETag."))?;
+        targets.push((id, expected.to_owned()));
+    }
+    Ok(targets)
 }
 
 // ----- helpers ---------------------------------------------------------------
@@ -726,6 +788,108 @@ async fn destroy_h<R: ModelResource>(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+async fn bulk_update_h<R: ModelResource>(
+    State(h): State<Arc<Handle<R>>>,
+    Extension(services): Extension<RestServices>,
+    caller: Caller,
+    req: Request,
+) -> Result<Response, RestError> {
+    h.authorize(&caller, Operation::PartialUpdate)?;
+    let body: BulkUpdateRequest = parse_bulk(read_json(req).await?)?;
+    let targets = validate_bulk_targets(body.items)?;
+    if !body.changes.as_object().is_some_and(|changes| !changes.is_empty()) {
+        return Err(RestError::invalid("Bulk update changes must be a non-empty object."));
+    }
+    let txn = h.db.begin().await.map_err(RestError::internal)?;
+    let mut models = Vec::with_capacity(targets.len());
+    let mut updated = 0_usize;
+    for (id, expected) in targets {
+        let current = h.load_on(&caller, Operation::PartialUpdate, &id, &txn).await?;
+        let before = current.to_record();
+        if etag(&before) != expected {
+            return Err(RestError::PreconditionFailed);
+        }
+        let dto: R::Patch = parse_dto_with(body.changes.clone(), h.writable[2].as_ref())?;
+        let mut active: R::Active = current.clone().into_active_model();
+        h.resource.patch(&mut active, dto);
+        h.resource.before_update(&h.ctx(&caller), &current, &mut active).await?;
+        if !active.is_changed() {
+            models.push(current);
+            continue;
+        }
+        let candidate = R::Model::active_record(&active);
+        validate_candidate::<R::Model, _>(&txn, &candidate).await?;
+        let update = <EntityOf<R>>::update(active)
+            .validate()
+            .map_err(RestError::internal)?
+            .filter(unchanged::<R::Model>(&before));
+        let after = match update.exec(&txn).await {
+            Ok(model) => model,
+            Err(DbErr::RecordNotUpdated) => return Err(RestError::PreconditionFailed),
+            Err(error) => return Err(write_error(error)),
+        };
+        let after_record = after.to_record();
+        audit_in_transaction(
+            &services,
+            &caller,
+            &txn,
+            "update",
+            h.slug,
+            pk_of(h.meta, &after_record),
+            Some(json!({ "via": "rest", "bulk": true, "changes": diff(&before, &after_record) })),
+        )
+        .await?;
+        updated += 1;
+        models.push(after);
+    }
+    txn.commit().await.map_err(RestError::internal)?;
+    let results = h.render_many(&caller, &models, &IncludeSet::default()).await?;
+    Ok(Json(json!({ "updated": updated, "results": results })).into_response())
+}
+
+async fn bulk_delete_h<R: ModelResource>(
+    State(h): State<Arc<Handle<R>>>,
+    Extension(services): Extension<RestServices>,
+    caller: Caller,
+    req: Request,
+) -> Result<Response, RestError> {
+    h.authorize(&caller, Operation::Destroy)?;
+    let body: BulkDeleteRequest = parse_bulk(read_json(req).await?)?;
+    let targets = validate_bulk_targets(body.items)?;
+    let count = targets.len();
+    let txn = h.db.begin().await.map_err(RestError::internal)?;
+    for (id, expected) in targets {
+        let current = h.load_on(&caller, Operation::Destroy, &id, &txn).await?;
+        let before = current.to_record();
+        if etag(&before) != expected {
+            return Err(RestError::PreconditionFailed);
+        }
+        h.resource.before_destroy(&h.ctx(&caller), &current).await?;
+        let pk: R::Pk = id.parse().map_err(|_| RestError::NotFound)?;
+        let result = <EntityOf<R>>::delete_many()
+            .filter(<R::Model as AdminModel>::pk_column().eq(pk_value(pk)))
+            .filter(unchanged::<R::Model>(&before))
+            .exec(&txn)
+            .await
+            .map_err(delete_error)?;
+        if result.rows_affected == 0 {
+            return Err(RestError::PreconditionFailed);
+        }
+        audit_in_transaction(
+            &services,
+            &caller,
+            &txn,
+            "delete",
+            h.slug,
+            pk_of(h.meta, &before),
+            Some(json!({ "via": "rest", "bulk": true, "record": clip_record(&before) })),
+        )
+        .await?;
+    }
+    txn.commit().await.map_err(RestError::internal)?;
+    Ok(Json(json!({ "deleted": count })).into_response())
+}
+
 // ----- registration ---------------------------------------------------------------
 
 pub(crate) fn endpoint(
@@ -748,6 +912,27 @@ fn pk_schema(meta: &ModelMeta) -> Value {
     }
 }
 
+fn bulk_targets_schema(id: Value) -> Value {
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_BULK_ITEMS,
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "etag"],
+            "properties": {
+                "id": id,
+                "etag": {
+                    "type": "string",
+                    "description": "Quoted strong ETag from the current unexpanded object response.",
+                    "pattern": "^\\\"[0-9a-fA-F]{32}\\\"$",
+                },
+            },
+        },
+    })
+}
+
 impl<R: ModelResource> ViewSet<R> {
     /// Build the routes and their OpenAPI operations from the same values.
     pub(crate) fn endpoints_for(self) -> Result<Vec<UtoipaMethodRouter<()>>, BuildError> {
@@ -755,6 +940,7 @@ impl<R: ModelResource> ViewSet<R> {
         let meta = h.meta;
         let slug = h.slug;
         let collection = format!("/{slug}");
+        let bulk = format!("/{slug}/bulk");
         let detail = format!("/{slug}/{{id}}");
         let id_param = path_param("id", pk_schema(meta));
         let invalid = |m: String| BuildError::Invalid(format!("resource '{slug}': {m}"));
@@ -901,6 +1087,60 @@ impl<R: ModelResource> ViewSet<R> {
                 security: sec(Operation::PartialUpdate),
             })?;
             out.push(endpoint(&detail, HttpMethod::Patch, op, s, patch(patch_h::<R>).with_state(h.clone())));
+
+            let mut s = Schemas::new();
+            let changes = s.add::<R::Patch>();
+            let item = s.add::<R::Response>();
+            let request_name = format!("{}BulkUpdate", <R::Response as ToSchema>::name());
+            let response_name = format!("{}BulkUpdateResult", <R::Response as ToSchema>::name());
+            let body = s.add_json(
+                &request_name,
+                json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["items", "changes"],
+                    "properties": {
+                        "items": bulk_targets_schema(pk_schema(meta)),
+                        "changes": changes,
+                    },
+                }),
+            );
+            let ok = s.add_json(
+                &response_name,
+                json!({
+                    "type": "object",
+                    "required": ["updated", "results"],
+                    "properties": {
+                        "updated": { "type": "integer", "minimum": 0, "maximum": MAX_BULK_ITEMS },
+                        "results": { "type": "array", "items": item },
+                    },
+                }),
+            );
+            let op = build(OpDoc {
+                tag: slug.into(),
+                id: format!("{slug}_bulk_update"),
+                summary: format!("Update multiple {}", meta.verbose_name_plural),
+                description: format!(
+                    "Atomically applies one partial-update payload to 1–{MAX_BULK_ITEMS} records. Every item carries its own strong ETag; scope, object permission, hooks, validation and audit run per record. Any failure rolls back the whole request. {}",
+                    policy_note(Operation::PartialUpdate)
+                ),
+                params: vec![],
+                body: Some(body),
+                ok_status: 200,
+                ok_description: "The resulting objects and number of changed rows.".into(),
+                ok_schema: Some(ok),
+                ok_headers: None,
+                not_modified: false,
+                problems: vec![400, 401, 403, 404, 409, 412, 413, 415, 422],
+                security: sec(Operation::PartialUpdate),
+            })?;
+            out.push(endpoint(
+                &bulk,
+                HttpMethod::Patch,
+                op,
+                s,
+                patch(bulk_update_h::<R>).with_state(h.clone()),
+            ));
         }
         if ops.contains(Operations::DESTROY) {
             let op = build(OpDoc {
@@ -924,6 +1164,54 @@ impl<R: ModelResource> ViewSet<R> {
                 op,
                 Schemas::new(),
                 delete(destroy_h::<R>).with_state(h.clone()),
+            ));
+
+            let mut s = Schemas::new();
+            let request_name = format!("{}BulkDelete", <R::Response as ToSchema>::name());
+            let response_name = format!("{}BulkDeleteResult", <R::Response as ToSchema>::name());
+            let body = s.add_json(
+                &request_name,
+                json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["items"],
+                    "properties": { "items": bulk_targets_schema(pk_schema(meta)) },
+                }),
+            );
+            let ok = s.add_json(
+                &response_name,
+                json!({
+                    "type": "object",
+                    "required": ["deleted"],
+                    "properties": {
+                        "deleted": { "type": "integer", "minimum": 1, "maximum": MAX_BULK_ITEMS },
+                    },
+                }),
+            );
+            let op = build(OpDoc {
+                tag: slug.into(),
+                id: format!("{slug}_bulk_delete"),
+                summary: format!("Delete multiple {}", meta.verbose_name_plural),
+                description: format!(
+                    "Atomically deletes 1–{MAX_BULK_ITEMS} records. Every item carries its own strong ETag; scope, object permission, destroy hooks and audit run per record. Any failure rolls back the whole request. {}",
+                    policy_note(Operation::Destroy)
+                ),
+                params: vec![],
+                body: Some(body),
+                ok_status: 200,
+                ok_description: "The number of deleted rows.".into(),
+                ok_schema: Some(ok),
+                ok_headers: None,
+                not_modified: false,
+                problems: vec![400, 401, 403, 404, 409, 412, 413, 415],
+                security: sec(Operation::Destroy),
+            })?;
+            out.push(endpoint(
+                &bulk,
+                HttpMethod::Delete,
+                op,
+                s,
+                delete(bulk_delete_h::<R>).with_state(h.clone()),
             ));
         }
         for a in actions {

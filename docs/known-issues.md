@@ -45,6 +45,8 @@
   retain case-insensitive substring search. Admin filters support repeated exact values and inclusive ranges, but not
   arbitrary contains/regex operators.
 * The UI sends `PUT` with all editable fields on edit; a dirty-form warning protects closing the form, but there is no automatic merge after a conflict (the user reloads the latest version and re-applies their change).
+* Bulk update/delete is intentionally bounded to 100 unique targets and all-or-nothing. The admin UI selects records on
+  the current page and updates one field per operation; there is no cross-page "select all matching" action.
 * Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. No group or role policy exists.
 * Admin record deep links use hash routing (`#/posts/42`); server routes remain under `/admin/`.
 * **SQLite pool size.** SeaORM opens **one** connection to a SQLite file unless told otherwise, so every query in the process is

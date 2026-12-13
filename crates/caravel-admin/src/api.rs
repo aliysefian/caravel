@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
@@ -5,9 +6,9 @@ use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use caravel_core::{Filter, FilterOperator, JsonMap, ListQuery, ModelAdapter, SortDirection};
+use caravel_core::{Filter, FilterOperator, JsonMap, ListQuery, MAX_BULK_ITEMS, ModelAdapter, SortDirection};
 use caravel_http::{ApiError, ApiJson};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde::Deserialize;
@@ -31,6 +32,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .route("/models", get(list_models))
         .route("/models/{slug}", get(model_meta))
         .route("/models/{slug}/records", get(list_records).post(create_record))
+        .route("/models/{slug}/records/bulk", patch(bulk_update_records).delete(bulk_delete_records))
         .route("/models/{slug}/choices", get(related_choices))
         .route(
             "/models/{slug}/records/{id}",
@@ -325,6 +327,54 @@ fn record_id(record: &JsonMap, adapter: &Arc<dyn ModelAdapter>) -> Option<i64> {
     record.get(adapter.meta().primary_key().name).and_then(serde_json::Value::as_i64)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BulkTarget {
+    id: serde_json::Value,
+    etag: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BulkUpdateBody {
+    items: Vec<BulkTarget>,
+    changes: JsonMap,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BulkDeleteBody {
+    items: Vec<BulkTarget>,
+}
+
+fn bulk_targets(items: Vec<BulkTarget>) -> Result<Vec<(String, String)>, ApiError> {
+    if items.is_empty() || items.len() > MAX_BULK_ITEMS {
+        return Err(ApiError::BadRequest(format!(
+            "Bulk requests must contain between 1 and {MAX_BULK_ITEMS} records."
+        )));
+    }
+    let mut seen = BTreeSet::new();
+    let mut targets = Vec::with_capacity(items.len());
+    for item in items {
+        let id = match item.id {
+            serde_json::Value::String(value) => value,
+            serde_json::Value::Number(value) => value.to_string(),
+            _ => return Err(ApiError::BadRequest("Bulk record ids must be strings or integers.".into())),
+        };
+        if id.is_empty() || id.chars().count() > 200 || !seen.insert(id.clone()) {
+            return Err(ApiError::BadRequest("Bulk record ids must be non-empty and unique.".into()));
+        }
+        let etag = item
+            .etag
+            .strip_prefix('"')
+            .and_then(|tag| tag.strip_suffix('"'))
+            .filter(|tag| tag.len() == 32 && tag.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or_else(|| ApiError::BadRequest("Every bulk record needs a quoted strong ETag.".into()))?;
+        targets.push((id, etag.to_owned()));
+    }
+    Ok(targets)
+}
+
 async fn create_record(
     State(state): State<AdminState>,
     auth: Authed,
@@ -429,6 +479,78 @@ async fn delete_record(
         .map_err(account_db_error)?;
     txn.commit().await.map_err(account_db_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn bulk_update_records(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path(slug): Path<String>,
+    ApiJson(body): ApiJson<BulkUpdateBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let adapter = model(&state, &auth, &slug, Action::Change)?;
+    let targets = bulk_targets(body.items)?;
+    if body.changes.is_empty() {
+        return Err(ApiError::BadRequest("Bulk update changes must not be empty.".into()));
+    }
+    let txn = state.db.begin().await.map_err(account_db_error)?;
+    let mut records = Vec::with_capacity(targets.len());
+    let mut updated = 0_usize;
+    for (id, expected) in targets {
+        let before = adapter.get_in(&txn, &id).await?;
+        if caravel_core::etag(&before) != expected {
+            return Err(ApiError::PreconditionFailed);
+        }
+        let after = adapter.update_in(&txn, &id, body.changes.clone(), true, Some(&expected)).await?;
+        if after != before {
+            let detail = json!({ "bulk": true, "changes": audit::diff(&before, &after) });
+            audit::try_record(
+                &txn,
+                actor(&auth.user),
+                "update",
+                Some(&slug),
+                record_id(&after, adapter),
+                Some(detail),
+            )
+            .await
+            .map_err(account_db_error)?;
+            updated += 1;
+        }
+        records.push(after);
+    }
+    txn.commit().await.map_err(account_db_error)?;
+    Ok(Json(json!({ "updated": updated, "results": records })))
+}
+
+async fn bulk_delete_records(
+    State(state): State<AdminState>,
+    auth: Authed,
+    Path(slug): Path<String>,
+    ApiJson(body): ApiJson<BulkDeleteBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let adapter = model(&state, &auth, &slug, Action::Delete)?;
+    let targets = bulk_targets(body.items)?;
+    let count = targets.len();
+    let txn = state.db.begin().await.map_err(account_db_error)?;
+    for (id, expected) in targets {
+        let before = adapter.get_in(&txn, &id).await?;
+        if caravel_core::etag(&before) != expected {
+            return Err(ApiError::PreconditionFailed);
+        }
+        adapter.delete_in(&txn, &id, Some(&expected)).await?;
+        let detail = json!({ "bulk": true, "before": audit::clip_record(&before) });
+        audit::try_record(
+            &txn,
+            actor(&auth.user),
+            "delete",
+            Some(&slug),
+            record_id(&before, adapter),
+            Some(detail),
+        )
+        .await
+        .map_err(account_db_error)?;
+    }
+    txn.commit().await.map_err(account_db_error)?;
+    Ok(Json(json!({ "deleted": count })))
 }
 
 fn account_db_error(error: sea_orm::DbErr) -> ApiError {

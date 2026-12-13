@@ -36,6 +36,8 @@ async fn new_users_can_do_nothing_and_cannot_even_see_models_exist() {
         (Method::GET, item.clone(), None),
         (Method::PATCH, item.clone(), Some(json!({"title": "x"}))),
         (Method::DELETE, item.clone(), None),
+        (Method::PATCH, format!("{POSTS}/bulk"), Some(json!({"items": [], "changes": {"title": "x"}}))),
+        (Method::DELETE, format!("{POSTS}/bulk"), Some(json!({"items": []}))),
     ] {
         let r = app.send(m.clone(), &uri, body, Some(&u), &[("if-match", "\"00\"")]).await;
         assert_eq!(r.status, StatusCode::NOT_FOUND, "{m} {uri}");
@@ -60,6 +62,21 @@ async fn view_only_user_can_read_but_every_write_is_forbidden() {
     let r = app.send(Method::PUT, &item, Some(NEW()), Some(&u), &[("if-match", &tag)]).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     let r = app.send(Method::DELETE, &item, None, Some(&u), &[("if-match", &tag)]).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let target = json!({"id": item.rsplit('/').next().unwrap(), "etag": tag});
+    let r = app
+        .send(
+            Method::PATCH,
+            &format!("{POSTS}/bulk"),
+            Some(json!({"items": [target.clone()], "changes": {"title": "x"}})),
+            Some(&u),
+            &[],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = app
+        .send(Method::DELETE, &format!("{POSTS}/bulk"), Some(json!({"items": [target]})), Some(&u), &[])
+        .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 
     // Nothing was changed.

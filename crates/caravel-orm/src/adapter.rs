@@ -453,6 +453,10 @@ where
         Ok(self.find_on(&self.db, id).await?.to_record())
     }
 
+    async fn get_in(&self, txn: &DatabaseTransaction, id: &str) -> Result<Record, AdapterError> {
+        Ok(self.find_on(txn, id).await?.to_record())
+    }
+
     async fn lookup(&self, ids: &[String]) -> Result<Vec<Record>, AdapterError> {
         if ids.is_empty() {
             return Ok(vec![]);

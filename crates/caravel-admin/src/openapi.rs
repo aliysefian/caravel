@@ -5,7 +5,7 @@
 //! `PostPage`) derived from its [`ModelMeta`]. The document is built per request: a user only sees the
 //! models and operations their permissions allow, exactly like `GET /models`.
 
-use caravel_core::{FieldKind, FieldMeta, MAX_PER_PAGE, ModelMeta};
+use caravel_core::{FieldKind, FieldMeta, MAX_BULK_ITEMS, MAX_PER_PAGE, ModelMeta};
 use serde_json::{Map, Value, json};
 
 use crate::permissions::{Action, Permissions};
@@ -184,6 +184,77 @@ fn model_paths(
         }),
     );
 
+    if can(Action::Change) || can(Action::Delete) {
+        schemas.insert(
+            format!("{name}BulkTarget"),
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "etag"],
+                "properties": {
+                    "id": field_schema_plain(meta.primary_key()),
+                    "etag": {
+                        "type": "string",
+                        "description": "Quoted strong ETag returned by the current record response.",
+                        "pattern": "^\\\"[0-9a-fA-F]{32}\\\"$",
+                    },
+                },
+            }),
+        );
+    }
+    if can(Action::Change) {
+        schemas.insert(
+            format!("{name}BulkUpdate"),
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["items", "changes"],
+                "properties": {
+                    "items": {
+                        "type": "array", "minItems": 1, "maxItems": MAX_BULK_ITEMS,
+                        "items": { "$ref": format!("#/components/schemas/{name}BulkTarget") },
+                    },
+                    "changes": { "$ref": format!("#/components/schemas/{name}Patch") },
+                },
+            }),
+        );
+        schemas.insert(
+            format!("{name}BulkUpdateResult"),
+            json!({
+                "type": "object",
+                "required": ["updated", "results"],
+                "properties": {
+                    "updated": { "type": "integer", "minimum": 0, "maximum": MAX_BULK_ITEMS },
+                    "results": { "type": "array", "items": { "$ref": format!("#/components/schemas/{name}") } },
+                },
+            }),
+        );
+    }
+    if can(Action::Delete) {
+        schemas.insert(
+            format!("{name}BulkDelete"),
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["items"],
+                "properties": {
+                    "items": {
+                        "type": "array", "minItems": 1, "maxItems": MAX_BULK_ITEMS,
+                        "items": { "$ref": format!("#/components/schemas/{name}BulkTarget") },
+                    },
+                },
+            }),
+        );
+        schemas.insert(
+            format!("{name}BulkDeleteResult"),
+            json!({
+                "type": "object",
+                "required": ["deleted"],
+                "properties": { "deleted": { "type": "integer", "minimum": 1, "maximum": MAX_BULK_ITEMS } },
+            }),
+        );
+    }
+
     let record_ref = json!({ "$ref": format!("#/components/schemas/{name}") });
     let json_body = |schema: &str| json!({ "required": true, "content": { "application/json": { "schema": { "$ref": format!("#/components/schemas/{schema}") } } } });
     let record_response = |desc: &str| {
@@ -316,6 +387,41 @@ fn model_paths(
     }
     if !item.is_empty() {
         paths.insert(format!("/models/{slug}/records/{{id}}"), Value::Object(item));
+    }
+
+    let mut bulk = Map::new();
+    if can(Action::Change) {
+        bulk.insert(
+            "patch".into(),
+            json!({
+                "tags": [tag], "operationId": format!("{slug}_bulk_update"),
+                "summary": format!("Update multiple {}", meta.verbose_name_plural),
+                "description": format!("Atomically applies one partial update to 1–{MAX_BULK_ITEMS} records. Every item supplies its current ETag; any failure rolls back the entire request."),
+                "security": security(), "parameters": [param_ref("CsrfToken")],
+                "requestBody": json_body(&format!("{name}BulkUpdate")),
+                "responses": { "200": { "description": "Updated records", "content": { "application/json": { "schema": { "$ref": format!("#/components/schemas/{name}BulkUpdateResult") } } } },
+                    "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden"), "404": r("NotFound"),
+                    "412": r("PreconditionFailed"), "415": r("UnsupportedMediaType"), "422": r("ValidationFailed") },
+            }),
+        );
+    }
+    if can(Action::Delete) {
+        bulk.insert(
+            "delete".into(),
+            json!({
+                "tags": [tag], "operationId": format!("{slug}_bulk_delete"),
+                "summary": format!("Delete multiple {}", meta.verbose_name_plural),
+                "description": format!("Atomically deletes 1–{MAX_BULK_ITEMS} records. Every item supplies its current ETag; any failure rolls back the entire request."),
+                "security": security(), "parameters": [param_ref("CsrfToken")],
+                "requestBody": json_body(&format!("{name}BulkDelete")),
+                "responses": { "200": { "description": "Deleted count", "content": { "application/json": { "schema": { "$ref": format!("#/components/schemas/{name}BulkDeleteResult") } } } },
+                    "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden"), "404": r("NotFound"),
+                    "412": r("PreconditionFailed"), "415": r("UnsupportedMediaType") },
+            }),
+        );
+    }
+    if !bulk.is_empty() {
+        paths.insert(format!("/models/{slug}/records/bulk"), Value::Object(bulk));
     }
 }
 

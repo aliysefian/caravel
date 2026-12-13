@@ -49,6 +49,7 @@ Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md).
 | `GET /admin/api/openapi.json`, `GET /admin/api/docs/` | OpenAPI document (per user, needs a session) and Swagger UI |
 | `GET/POST /admin/api/models/{slug}/records` | list (`page`, `per_page`≤100, `sort=[-]field`, `q`, `filter.<field>`), create |
 | `GET/PUT/PATCH/DELETE /admin/api/models/{slug}/records/{id}` | retrieve (with `ETag`), replace, partial update, delete — the last three require `If-Match` |
+| `PATCH/DELETE /admin/api/models/{slug}/records/bulk` | atomic update/delete of 1–100 targets, each with its own ETag and audit row |
 | `GET /admin`, `/admin/`, `/admin/{*path}` | embedded UI (SPA fallback) |
 
 Errors: `{"error":{"code","message","fields?"}}` — 400 bad request, 401, 403 (CSRF/Origin), 404, 413, 415,
@@ -74,6 +75,7 @@ Swagger UI/`/openapi.json` → wrap with the base layers. Guide: [rest-framework
 |---|---|
 | `GET/POST /api/v1/posts` | list (page, page_size, ordering, search, filters), create |
 | `GET/PUT/PATCH/DELETE /api/v1/posts/{id}` | retrieve (ETag), replace, partial update, delete (`If-Match`) |
+| `PATCH/DELETE /api/v1/posts/bulk` | generated ViewSet bulk update/delete; scoped, object-checked, conditional and audited per row |
 | `POST /api/v1/posts/{id}/publish` | custom action |
 | `GET /api/v1/blog/summary` | function-based view in a nested router |
 | `GET /openapi.json`, `GET /docs/` | OpenAPI 3.1 document (policy-protected) and embedded Swagger UI |

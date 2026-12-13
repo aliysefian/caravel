@@ -123,6 +123,33 @@ test.describe('Post management', () => {
     await expect(titleHeader).toHaveAttribute('aria-sort', 'descending')
   })
 
+  test('bulk update and delete selected records with confirmation', async ({ page }) => {
+    const first = page.getByRole('row', { name: /Bulk 27/ })
+    const second = page.getByRole('row', { name: /Bulk 26/ })
+    await first.getByRole('checkbox').check()
+    await second.getByRole('checkbox').check()
+    await expect(page.getByText('2 selected')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Update selected' }).click()
+    const update = page.getByRole('dialog', { name: /Update 2 selected posts/ })
+    await update.getByLabel('Field').selectOption('published')
+    await update.getByLabel('New value').selectOption('true')
+    await update.getByRole('button', { name: 'Update 2' }).click()
+    await expect(update).toBeHidden()
+    await expect(first.getByText('Yes')).toBeVisible()
+    await expect(second.getByText('Yes')).toBeVisible()
+
+    await first.getByRole('checkbox').check()
+    await second.getByRole('checkbox').check()
+    await page.getByRole('button', { name: 'Delete selected' }).click()
+    const remove = page.getByRole('alertdialog', { name: /Delete 2 selected posts/ })
+    await expect(remove).toContainText('nothing is deleted')
+    await remove.getByRole('button', { name: 'Delete 2' }).click()
+    await expect(remove).toBeHidden()
+    await expect(page.getByRole('row', { name: /Bulk 27/ })).toHaveCount(0)
+    await expect(page.getByRole('row', { name: /Bulk 26/ })).toHaveCount(0)
+  })
+
   test('column chooser persists per model', async ({ page }) => {
     await page.getByRole('button', { name: 'Choose columns' }).click()
     const dialog = page.getByRole('dialog', { name: 'Visible columns' })

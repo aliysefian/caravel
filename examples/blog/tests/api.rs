@@ -175,6 +175,29 @@ async fn invalid_input_is_rejected_with_structured_errors() {
 }
 
 #[tokio::test]
+async fn bulk_requests_reject_unbounded_duplicate_and_hostile_targets() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    let bulk = format!("{POSTS}/bulk");
+    let invalid = [
+        json!({"items": [], "changes": {"published": true}}),
+        json!({"items": [
+            {"id": "1", "etag": "\"00000000000000000000000000000000\""},
+            {"id": "1", "etag": "\"00000000000000000000000000000000\""}
+        ], "changes": {"published": true}}),
+        json!({"items": [{"id": "1 OR 1=1", "etag": "not-an-etag"}], "changes": {"published": true}}),
+        json!({"items": (0..101).map(|id| json!({
+            "id": id.to_string(), "etag": "\"00000000000000000000000000000000\""
+        })).collect::<Vec<_>>(), "changes": {"published": true}}),
+    ];
+    for body in invalid {
+        let response = app.send(Method::PATCH, &bulk, Some(body), Some(&s), &[]).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{:?}", response.body);
+    }
+    assert_eq!(app.get(POSTS, Some(&s)).await.body["total"], 0);
+}
+
+#[tokio::test]
 async fn pagination_sorting_filtering_search() {
     let app = TestApp::new().await;
     let s = app.login().await;

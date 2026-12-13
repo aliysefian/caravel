@@ -147,3 +147,90 @@ async fn delete_with_current_etag_works_and_second_delete_is_404() {
     let r = app.send(Method::DELETE, &uri, None, Some(&s), &[("if-match", &tag)]).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn admin_bulk_writes_are_atomic_and_conditional_per_record() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    let (first_uri, first_tag) = make(&app, &s, "first").await;
+    let (second_uri, second_tag) = make(&app, &s, "second").await;
+    let first_id = first_uri.rsplit('/').next().unwrap();
+    let second_id = second_uri.rsplit('/').next().unwrap();
+    let bulk = format!("{POSTS}/bulk");
+
+    let updated = app
+        .send(
+            Method::PATCH,
+            &bulk,
+            Some(json!({
+                "items": [
+                    {"id": first_id.parse::<i64>().unwrap(), "etag": first_tag},
+                    {"id": second_id.parse::<i64>().unwrap(), "etag": second_tag},
+                ],
+                "changes": {"published": true},
+            })),
+            Some(&s),
+            &[],
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK, "{:?}", updated.body);
+    assert_eq!(updated.body["updated"], 2);
+    assert_eq!(app.get(&first_uri, Some(&s)).await.body["published"], true);
+    assert_eq!(app.get(&second_uri, Some(&s)).await.body["published"], true);
+    let audit = app.get("/admin/api/audit?per_page=100", Some(&s)).await;
+    let bulk_updates = audit.body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["event"] == "update" && entry["detail"]["bulk"] == true)
+        .count();
+    assert_eq!(bulk_updates, 2, "one audit row is written per changed record");
+
+    let first_current = app.etag(&first_uri, &s).await;
+    let second_stale = app.etag(&second_uri, &s).await;
+    let changed = app
+        .send(
+            Method::PATCH,
+            &second_uri,
+            Some(json!({"title": "changed elsewhere"})),
+            Some(&s),
+            &[("if-match", &second_stale)],
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK);
+    let failed = app
+        .send(
+            Method::PATCH,
+            &bulk,
+            Some(json!({
+                "items": [
+                    {"id": first_id, "etag": first_current},
+                    {"id": second_id, "etag": second_stale},
+                ],
+                "changes": {"content": "must roll back"},
+            })),
+            Some(&s),
+            &[],
+        )
+        .await;
+    assert_eq!(failed.status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(app.get(&first_uri, Some(&s)).await.body["content"], "c");
+
+    let first_current = app.etag(&first_uri, &s).await;
+    let second_current = app.etag(&second_uri, &s).await;
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &bulk,
+            Some(json!({"items": [
+                {"id": first_id, "etag": first_current},
+                {"id": second_id, "etag": second_current},
+            ]})),
+            Some(&s),
+            &[],
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.body);
+    assert_eq!(deleted.body["deleted"], 2);
+    assert_eq!(app.get(POSTS, Some(&s)).await.body["total"], 0);
+}

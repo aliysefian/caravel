@@ -3,6 +3,7 @@ import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ArrowUpDown, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type FieldMeta, type ModelMeta, type RecordData } from '@/api'
+import { BulkDeleteDialog, BulkUpdateDialog } from '@/components/BulkActions'
 import { ColumnChooser } from '@/components/ColumnChooser'
 import { DeleteDialog } from '@/components/DeleteDialog'
 import { RecordDialog } from '@/components/RecordDialog'
@@ -10,6 +11,7 @@ import { recordLabel } from '@/components/RelatedField'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -70,6 +72,8 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
   const [visibleColumns, setVisibleColumns] = useState<string[]>(() => initialColumns(model))
   const [editing, setEditing] = useState<'new' | null>(null)
   const [deleting, setDeleting] = useState<RecordData | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [bulkAction, setBulkAction] = useState<'update' | 'delete' | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   const searchable = model.fields.some((f) => f.searchable)
@@ -105,6 +109,14 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
   })
   const models = useQuery({ queryKey: ['models'], queryFn: api.models })
   const data = query.data
+  const selectable = can('change') || can('delete')
+  const pageIds = (data?.results ?? []).map((record) => String(record[pk.name])).join('\0')
+  useEffect(() => {
+    const visible = new Set(pageIds ? pageIds.split('\0') : [])
+    setSelectedIds((current) => new Set([...current].filter((id) => visible.has(id))))
+  }, [pageIds])
+  const selectedRows = (data?.results ?? []).filter((record) => selectedIds.has(String(record[pk.name])))
+  const allSelected = Boolean(data?.results.length) && selectedRows.length === data?.results.length
   const references = visibleFields.filter((f) => f.foreign_key && models.data?.models.some((m) => m.slug === f.foreign_key?.model))
   const relatedQueries = useQueries({
     queries: references.map((f) => {
@@ -162,6 +174,13 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
           {model.verbose_name_plural}
         </h2>
         {data && <Badge variant="secondary">{data.total}</Badge>}
+        {selectedRows.length > 0 && (
+          <div className="flex items-center gap-2" role="toolbar" aria-label="Selected records">
+            <span className="text-sm text-muted-foreground">{selectedRows.length} selected</span>
+            {can('change') && <Button variant="outline" size="sm" onClick={() => setBulkAction('update')}>Update selected</Button>}
+            {can('delete') && <Button variant="destructive" size="sm" onClick={() => setBulkAction('delete')}>Delete selected</Button>}
+          </div>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <ColumnChooser fields={model.fields} visible={visibleColumns} onChange={setVisibleColumns} />
           {can('add') && (
@@ -273,6 +292,19 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
         <Table aria-busy={query.isFetching}>
           <TableHeader>
             <TableRow>
+              {selectable && (
+                <TableHead className="w-10">
+                  <Checkbox
+                    aria-label="Select all records on this page"
+                    checked={allSelected ? true : selectedRows.length > 0 ? 'indeterminate' : false}
+                    onCheckedChange={(checked) => {
+                      setSelectedIds(checked === true
+                        ? new Set((data?.results ?? []).map((record) => String(record[pk.name])))
+                        : new Set())
+                    }}
+                  />
+                </TableHead>
+              )}
               {table.getHeaderGroups()[0]?.headers.map((h) => {
                 const f = fieldByName(h.column.id)
                 return (
@@ -295,14 +327,14 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
             {query.isPending ? (
               Array.from({ length: 5 }, (_, i) => (
                 <TableRow key={i}>
-                  <TableCell colSpan={visibleFields.length + 1}>
+                  <TableCell colSpan={visibleFields.length + 1 + (selectable ? 1 : 0)}>
                     <Skeleton className="h-6 w-full" />
                   </TableCell>
                 </TableRow>
               ))
             ) : data && data.results.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={visibleFields.length + 1} className="h-32 text-center text-muted-foreground">
+                <TableCell colSpan={visibleFields.length + 1 + (selectable ? 1 : 0)} className="h-32 text-center text-muted-foreground">
                   {isFiltered ? (
                     <>No {model.verbose_name_plural.toLowerCase()} match your search or filters.</>
                   ) : (
@@ -319,7 +351,21 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
               </TableRow>
             ) : (
               table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id} data-testid={`row-${row.id}`}>
+                <TableRow key={row.id} data-testid={`row-${row.id}`} data-state={selectedIds.has(row.id) ? 'selected' : undefined}>
+                  {selectable && (
+                    <TableCell>
+                      <Checkbox
+                        aria-label={`Select ${model.verbose_name} ${row.id}`}
+                        checked={selectedIds.has(row.id)}
+                        onCheckedChange={(checked) => setSelectedIds((current) => {
+                          const next = new Set(current)
+                          if (checked === true) next.add(row.id)
+                          else next.delete(row.id)
+                          return next
+                        })}
+                      />
+                    </TableCell>
+                  )}
                   {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id}>
                       <CellValue
@@ -381,6 +427,29 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
           onClose={(deleted) => {
             setDeleting(null)
             if (deleted && data && data.results.length === 1 && page > 1) setPage(page - 1)
+          }}
+        />
+      )}
+      {bulkAction === 'update' && selectedRows.length > 0 && (
+        <BulkUpdateDialog
+          model={model}
+          rows={selectedRows}
+          onClose={(updated) => {
+            setBulkAction(null)
+            if (updated) setSelectedIds(new Set())
+          }}
+        />
+      )}
+      {bulkAction === 'delete' && selectedRows.length > 0 && (
+        <BulkDeleteDialog
+          model={model}
+          rows={selectedRows}
+          onClose={(deleted) => {
+            setBulkAction(null)
+            if (deleted) {
+              setSelectedIds(new Set())
+              if (data && data.results.length === selectedRows.length && page > 1) setPage(page - 1)
+            }
           }}
         />
       )}

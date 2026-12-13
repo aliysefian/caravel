@@ -35,8 +35,8 @@ Goal: a team can run it on an internal network without reading the source first.
 
 * ✅ `caravel-rest`: DTOs, function-based views, generic views, ViewSet, custom actions, `RestRouter`, Problem Details, pagination/filter/order/search,
   OpenAPI 3.1 + embedded Swagger UI, `startapp`, `openapi export`
-* ⬜ Not done, proposed: bearer/API-key authentication behind the existing `Authenticator` trait; bulk operations and
-  generating a client (limit/offset and cursor pagination, related-object serializers, official OpenAPI schema validation and opt-in CORS / per-operation rate limits are implemented);
+* ⬜ Not done, proposed: bearer/API-key authentication behind the existing `Authenticator` trait and generating a client
+  (bulk update/delete, limit/offset and cursor pagination, related-object serializers, official OpenAPI schema validation and opt-in CORS / per-operation rate limits are implemented);
   cross-framework authenticated/write benchmarks (short Caravel-only samples now exist); the SQLite pool default is retained by ADR-0017
 
 ## M3 — Richer models 🔧
@@ -50,7 +50,8 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 * ✅ Validators: unique (DB-backed), ranges, regex, custom `fn` hooks; model-level `clean()`
 * ✅ List features: range and multi-value filters, full-text search (SQLite FTS5 / PostgreSQL `tsvector`) and a persisted
   column chooser
-* ⬜ CSV/JSON export and bulk delete/update with confirmation (permission-checked, audited)
+* ✅ Bulk delete/update with confirmation (admin + REST; per-row permission/ETag/audit, atomic and bounded)
+* ⬜ Bounded streaming CSV/JSON export
 * ✅ Read caching: `If-None-Match` → 304 on admin and REST retrieve endpoints
 * ✅ REST limit/offset and primary-key cursor pagination, with boundary and OpenAPI coverage
 * ✅ REST related-object serializers: explicit `include=` expansion, batched loading and scalar-id writes

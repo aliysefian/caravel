@@ -15,7 +15,7 @@ mod meta;
 mod query;
 mod validate;
 
-pub use adapter::{ModelAdapter, Page, Record};
+pub use adapter::{MAX_BULK_ITEMS, ModelAdapter, Page, Record};
 pub use error::{AdapterError, ValidationErrors};
 pub use etag::etag;
 pub use meta::{ChoiceMeta, FieldKind, FieldMeta, ForeignKeyMeta, ModelMeta};

@@ -100,6 +100,11 @@ export interface Versioned {
   etag: string
 }
 
+export interface BulkTarget {
+  id: unknown
+  etag: string
+}
+
 export const NON_FIELD = '__all__'
 
 export class ApiRequestError extends Error {
@@ -224,6 +229,14 @@ export const api = {
   },
   remove: (slug: string, id: unknown, etag: string) =>
     request<void>('DELETE', recordPath(slug, id), undefined, etag),
+  bulkUpdate: (slug: string, items: BulkTarget[], changes: RecordData) =>
+    request<{ updated: number; results: RecordData[] }>(
+      'PATCH',
+      `/models/${encodeURIComponent(slug)}/records/bulk`,
+      { items, changes },
+    ),
+  bulkDelete: (slug: string, items: BulkTarget[]) =>
+    request<{ deleted: number }>('DELETE', `/models/${encodeURIComponent(slug)}/records/bulk`, { items }),
   audit: (page: number) => request<AuditPage>('GET', `/audit?page=${page}&per_page=25`),
   users: () => request<{ results: AdminUser[] }>('GET', '/users'),
   createUser: (username: string, password: string) => request<AdminUser>('POST', '/users', { username, password }),

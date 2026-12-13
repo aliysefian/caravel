@@ -47,7 +47,7 @@ pub struct Model {
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
 **Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md)): REST bearer-token
-auth, bulk operations, groups and roles, MySQL, TLS to
+auth, bounded CSV/JSON export, groups and roles, MySQL, TLS to
 Redis, account-recovery flows and MFA, plugin system, templates/forms outside the admin, and publication to crates.io.
 DTO/ViewSet derive macros are rejected for now by ADR-0016. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.

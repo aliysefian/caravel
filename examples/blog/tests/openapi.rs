@@ -95,6 +95,10 @@ async fn schemas_are_derived_from_the_model_metadata() {
         "unknown fields are rejected by the server, so the schema says so"
     );
     assert!(schemas["PostPatch"].get("required").is_none(), "PATCH has no required fields");
+    assert_eq!(schemas["PostBulkUpdate"]["properties"]["items"]["maxItems"], 100);
+    assert_eq!(schemas["PostBulkUpdate"]["properties"]["changes"]["$ref"], "#/components/schemas/PostPatch");
+    assert_eq!(doc["paths"]["/models/posts/records/bulk"]["patch"]["operationId"], "posts_bulk_update");
+    assert_eq!(doc["paths"]["/models/posts/records/bulk"]["delete"]["operationId"], "posts_bulk_delete");
 
     // List parameters reflect the allowlists.
     let list = &doc["paths"]["/models/posts/records"]["get"];
@@ -167,6 +171,8 @@ async fn each_user_sees_only_what_they_may_do() {
         "PUT /models/posts/records/{id}",
         "PATCH /models/posts/records/{id}",
         "DELETE /models/posts/records/{id}",
+        "PATCH /models/posts/records/bulk",
+        "DELETE /models/posts/records/bulk",
         "GET /audit",
     ] {
         assert!(!ops.contains(hidden), "{hidden} must not be documented for a view-only user");

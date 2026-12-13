@@ -208,6 +208,27 @@ async fn failed_audit_insert_rolls_back_admin_and_rest_mutations() {
         assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {:?}", failed.body);
         assert_eq!(app.get(&admin_url, Some(&admin)).await.body["title"], "Original");
     }
+    for bulk in [format!("{POSTS}/bulk"), "/api/v1/posts/bulk".to_owned()] {
+        let tag = app.etag(&admin_url, &admin).await;
+        let failed = app
+            .send(
+                Method::PATCH,
+                &bulk,
+                Some(json!({"items": [{"id": id, "etag": tag}], "changes": {"title": "Bulk changed"}})),
+                Some(&admin),
+                &[],
+            )
+            .await;
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{bulk}: {:?}", failed.body);
+        assert_eq!(app.get(&admin_url, Some(&admin)).await.body["title"], "Original");
+
+        let tag = app.etag(&admin_url, &admin).await;
+        let failed = app
+            .send(Method::DELETE, &bulk, Some(json!({"items": [{"id": id, "etag": tag}]})), Some(&admin), &[])
+            .await;
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{bulk}: {:?}", failed.body);
+        assert_eq!(app.get(&admin_url, Some(&admin)).await.body["title"], "Original");
+    }
 }
 
 #[tokio::test]

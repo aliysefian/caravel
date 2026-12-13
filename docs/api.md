@@ -60,6 +60,14 @@ sortable, filterable, searchable, foreign_key, unique`.
 | `PUT /models/{slug}/records/{id}` | change | `If-Match` **required** | `200` record + new `ETag`; full replacement, all required fields |
 | `PATCH /models/{slug}/records/{id}` | change | `If-Match` **required** | `200` record + new `ETag`; only supplied fields |
 | `DELETE /models/{slug}/records/{id}` | delete | `If-Match` **required** | `204` |
+| `PATCH /models/{slug}/records/bulk` | change | body: `{items:[{id,etag}],changes:{…}}` | `200 {updated,results}`; atomic partial update of 1–100 records |
+| `DELETE /models/{slug}/records/bulk` | delete | body: `{items:[{id,etag}]}` | `200 {deleted}`; atomic deletion of 1–100 records |
+
+Each bulk item carries the quoted strong ETag returned by its current record response. IDs must be unique. Permission,
+validation, conditional SQL and an audit row run for every target inside one transaction; any missing, stale, invalid or
+undeletable target rolls back the entire request. The admin UI refreshes selected rows before showing its update/delete
+confirmation. Bulk update changes only one UI-selected field, while direct API clients may submit any normal allowlisted
+PATCH body.
 
 ### List query parameters
 
