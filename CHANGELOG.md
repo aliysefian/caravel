@@ -8,6 +8,18 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — group management in the admin (2026-12-13)
+
+* Superuser-only `GET/POST /admin/api/groups` and `GET/PUT/DELETE /admin/api/groups/{id}` (task M4-30, the ADR-0020
+  follow-up). `PUT` replaces a group's grants and members together under `If-Match`; grants must name a registered
+  model and a known action, members must be existing accounts; `DELETE` removes memberships and grants explicitly in
+  the same transaction. Every write commits its audit row (`group_created`, `group_updated`, `group_deleted`) in the
+  same transaction. The admin UI gains a *Groups* page (`#/_/groups`). Covered by the 401/403/404 matrix with hostile
+  names and bodies on SQLite and PostgreSQL, the OpenAPI route check, and a Playwright spec.
+* Fixed the accounts browser test, which had been failing since the `notes` model arrived (two models made the plain
+  `view` checkbox label ambiguous): each model's permission block is now a labelled fieldset in the user and group
+  dialogs, and the tests scope their locators to it.
+
 ### Fixed — CI workflow (2026-12-13)
 
 * `.github/workflows/ci.yml` was not valid YAML since 2026-12-09 (an unquoted `: ` inside a step name), so GitHub

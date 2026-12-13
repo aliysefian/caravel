@@ -16,6 +16,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde_json::{Value, json};
+
 use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveValue::Set, DatabaseConnection, QueryFilter, TransactionTrait};
 
@@ -39,7 +41,7 @@ pub enum GroupError {
 
 // The three tables are separate `DeriveEntityModel` structs; each needs its own
 // module because the derive generates a `Column` enum named after the module.
-mod group_entity {
+pub(crate) mod group_entity {
     use super::*;
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -57,7 +59,7 @@ mod group_entity {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-mod group_permission_entity {
+pub(crate) mod group_permission_entity {
     use super::*;
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -75,7 +77,7 @@ mod group_permission_entity {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-mod user_group_entity {
+pub(crate) mod user_group_entity {
     use super::*;
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -115,18 +117,30 @@ async fn find_user(db: &impl ConnectionTrait, username: &str) -> Result<user::Mo
 /// Create a group. The name must follow the model-slug rule; a duplicate name is
 /// rejected (the unique index is the final authority).
 pub async fn create_group(db: &DatabaseConnection, name: &str) -> Result<(), GroupError> {
+    create_group_in(db, name).await.map(|_| ())
+}
+
+/// [`create_group`] on any connection or transaction, returning the row.
+pub(crate) async fn create_group_in(
+    db: &impl ConnectionTrait,
+    name: &str,
+) -> Result<group_entity::Model, GroupError> {
     check_name(name)?;
     if find_group(db, name).await.is_ok() {
         return Err(GroupError::Duplicate(name.to_owned()));
     }
-    group_entity::ActiveModel {
+    let row = group_entity::ActiveModel {
         name: Set(name.to_owned()),
         created_at: Set(auth::now()),
         ..Default::default()
     }
     .insert(db)
-    .await?;
-    Ok(())
+    .await
+    .map_err(|e| match e.sql_err() {
+        Some(sea_orm::SqlErr::UniqueConstraintViolation(_)) => GroupError::Duplicate(name.to_owned()),
+        _ => GroupError::Db(e),
+    })?;
+    Ok(row)
 }
 
 /// Delete a group with its memberships and its grant rows, explicitly, in one
@@ -135,16 +149,118 @@ pub async fn create_group(db: &DatabaseConnection, name: &str) -> Result<(), Gro
 pub async fn delete_group(db: &DatabaseConnection, name: &str) -> Result<(), GroupError> {
     let g = find_group(db, name).await?;
     let txn = db.begin().await?;
+    delete_group_in(&txn, g.id).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+/// Delete a group's memberships, grant rows and the group itself on the given
+/// transaction (the caller commits). Explicit, cascade-free (see module docs).
+pub(crate) async fn delete_group_in(txn: &impl ConnectionTrait, group_id: i32) -> Result<(), DbErr> {
     user_group_entity::Entity::delete_many()
-        .filter(user_group_entity::Column::GroupId.eq(g.id))
-        .exec(&txn)
+        .filter(user_group_entity::Column::GroupId.eq(group_id))
+        .exec(txn)
         .await?;
     group_permission_entity::Entity::delete_many()
-        .filter(group_permission_entity::Column::GroupId.eq(g.id))
-        .exec(&txn)
+        .filter(group_permission_entity::Column::GroupId.eq(group_id))
+        .exec(txn)
         .await?;
-    group_entity::Entity::delete_by_id(g.id).exec(&txn).await?;
-    txn.commit().await?;
+    group_entity::Entity::delete_by_id(group_id).exec(txn).await?;
+    Ok(())
+}
+
+/// All groups, oldest first.
+pub(crate) async fn list_groups(db: &impl ConnectionTrait) -> Result<Vec<group_entity::Model>, DbErr> {
+    use sea_orm::QueryOrder;
+    group_entity::Entity::find().order_by_asc(group_entity::Column::Id).all(db).await
+}
+
+pub(crate) async fn group_by_id(
+    db: &impl ConnectionTrait,
+    id: i32,
+) -> Result<Option<group_entity::Model>, DbErr> {
+    group_entity::Entity::find_by_id(id).one(db).await
+}
+
+/// The JSON view of a group used by the admin API: identity, grants (sorted by
+/// model then action) and members (sorted by id). The ETag is computed over it,
+/// so any grant or membership change invalidates a previously fetched version.
+pub(crate) async fn group_details(
+    db: &impl ConnectionTrait,
+    g: &group_entity::Model,
+) -> Result<Value, DbErr> {
+    let mut grants: Vec<(String, String)> = group_permission_entity::Entity::find()
+        .filter(group_permission_entity::Column::GroupId.eq(g.id))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|r| (r.model_slug, r.action))
+        .collect();
+    grants.sort();
+    let member_ids: Vec<i32> = user_group_entity::Entity::find()
+        .filter(user_group_entity::Column::GroupId.eq(g.id))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|m| m.user_id)
+        .collect();
+    let mut members: Vec<(i32, String)> = if member_ids.is_empty() {
+        vec![]
+    } else {
+        user::Entity::find()
+            .filter(user::Column::Id.is_in(member_ids))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|u| (u.id, u.username))
+            .collect()
+    };
+    members.sort();
+    Ok(json!({
+        "id": g.id,
+        "name": g.name,
+        "created_at": g.created_at,
+        "grants": grants.into_iter().map(|(m, a)| json!({"model": m, "action": a})).collect::<Vec<_>>(),
+        "members": members.into_iter().map(|(id, u)| json!({"id": id, "username": u})).collect::<Vec<_>>(),
+    }))
+}
+
+/// Replace a group's grants and memberships atomically on the given transaction.
+/// The caller validates the vocabulary (registered models, known actions, existing
+/// users) and commits.
+pub(crate) async fn replace_grants_and_members(
+    txn: &impl ConnectionTrait,
+    group_id: i32,
+    grants: &BTreeSet<(String, Action)>,
+    members: &BTreeSet<i32>,
+) -> Result<(), DbErr> {
+    group_permission_entity::Entity::delete_many()
+        .filter(group_permission_entity::Column::GroupId.eq(group_id))
+        .exec(txn)
+        .await?;
+    for (slug, action) in grants {
+        group_permission_entity::ActiveModel {
+            group_id: Set(group_id),
+            model_slug: Set(slug.clone()),
+            action: Set(action.as_str().to_owned()),
+            ..Default::default()
+        }
+        .insert(txn)
+        .await?;
+    }
+    user_group_entity::Entity::delete_many()
+        .filter(user_group_entity::Column::GroupId.eq(group_id))
+        .exec(txn)
+        .await?;
+    for user_id in members {
+        user_group_entity::ActiveModel {
+            user_id: Set(*user_id),
+            group_id: Set(group_id),
+            ..Default::default()
+        }
+        .insert(txn)
+        .await?;
+    }
     Ok(())
 }
 

@@ -38,6 +38,24 @@ Account changes require a single strong `If-Match` (**428** if absent, **412** i
 your own account. Passwords never appear in account responses or audit details. Account mutations and their audit
 entries share a transaction; login/logout and CLI changes are still logged best-effort.
 
+## Groups
+
+Groups bundle `(model, action)` grants; a member's effective permissions are their direct grants plus every grant of
+each group they belong to (ADR-0020), merged on every request. Superusers only; the CLI commands (`creategroup` …)
+manage the same tables.
+
+| Method & path | Body / headers | Response |
+|---|---|---|
+| `GET /groups` | session | `{"results":[{id,name,created_at,grants:[{model,action}],members:[{id,username}]}]}` |
+| `POST /groups` | `{name}` + CSRF | **201** + `ETag`; empty group. Names are 1–100 characters of `[a-z0-9_-]`; duplicates are **400** |
+| `GET /groups/{id}` | session | group + current `ETag`; **404** when missing |
+| `PUT /groups/{id}` | `{grants:[{model,action}],members:[account ids]}` + CSRF + `If-Match` | **200** + new `ETag`; replaces grants and members atomically; unknown model, action or account is **400** |
+| `DELETE /groups/{id}` | CSRF + `If-Match` | **204**; removes memberships and grants explicitly in the same transaction |
+
+The `ETag` covers the group's grants and members, so a concurrent change to either invalidates a fetched version
+(**412**). Members may be superusers (the grants add nothing for them) or inactive accounts. Group mutations write
+`group_created`, `group_updated` (`detail.before` / `detail.after`) or `group_deleted` in the same transaction.
+
 ## Models
 
 | Method & path | Response |
@@ -109,8 +127,9 @@ newest first. Any other parameter is **400**; non-superusers get **403**.
 
 Events: `login`, `login_failed`, `logout`, `create` (`detail.after`), `update` (`detail.changes = {field: {from, to}}`),
 `delete` (`detail.before`), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`,
-`group_created`, `group_deleted`, `group_permission_granted` (`detail.actions`), `group_permission_revoked`
-(`detail.actions`), `group_joined`, `group_left`.
+`group_created`, `group_deleted`, `group_updated` (admin API: `detail.before` / `detail.after`),
+`group_permission_granted` (`detail.actions`), `group_permission_revoked` (`detail.actions`), `group_joined`,
+`group_left` (CLI).
 Long string values are clipped to 1000 characters. Passwords and tokens are never recorded.
 
 ## OpenAPI and Swagger UI

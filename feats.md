@@ -16,7 +16,7 @@ framework in the Django/Rails/Laravel sense.
 | ORM / models | own, rich field types, relations | own, rich | SeaORM | SeaORM plus Caravel metadata for dates/times, decimals, enums, UUIDs, JSON and explicit relations |
 | Migrations | `makemigrations` diffs models | generators | SeaORM CLI | explicit Rust migrations; `makemigrations` writes reviewable files and never applies them |
 | Authentication | users, groups, sessions, password reset | built in | partial | admin accounts, sessions, management UI and password change/reset; no recovery flow or bearer tokens |
-| Authorization | per-model and object permissions, groups | policies/gates | hand-written | per-model `view/add/change/delete`, superusers, CLI-managed groups; row-level `RowPolicy` on both surfaces; REST query scoping and object-level hooks |
+| Authorization | per-model and object permissions, groups | policies/gates | hand-written | per-model `view/add/change/delete`, superusers, groups (CLI and admin UI); row-level `RowPolicy` on both surfaces; REST query scoping and object-level hooks |
 | REST API | DRF (add-on) | API resources | hand-written | `caravel-rest`: DTOs, generic views, ViewSets, actions, pagination/filter/order/search, Problem Details, OpenAPI 3.1 + Swagger UI |
 | Templates and forms | yes | yes | partial | none (ADR-0024 proposed) |
 | Background jobs | Celery (add-on) | Sidekiq / queues | partial | apalis (Redis) with `worker`; no scheduler or dashboard (ADR-0023 proposed) |

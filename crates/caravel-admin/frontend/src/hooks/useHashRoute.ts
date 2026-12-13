@@ -5,11 +5,14 @@ export interface AdminRoute {
   recordId: string | null
 }
 
+/** Superuser pages that are not models. */
+const SPECIAL_ROUTES = new Set(['_/audit', '_/users', '_/groups'])
+
 /** Hash URLs remain readable and work on a static embedded admin page. */
 export function useHashRoute(): [AdminRoute, (slug: string, recordId?: string | null) => void] {
   const read = (): AdminRoute => {
     const raw = window.location.hash.replace(/^#\/?/, '')
-    if (raw === '_/audit' || raw === '_/users') return { slug: raw, recordId: null }
+    if (SPECIAL_ROUTES.has(raw)) return { slug: raw, recordId: null }
     const parts = raw.split('/')
     if (parts.length > 2) return { slug: '', recordId: null }
     try {
@@ -25,7 +28,7 @@ export function useHashRoute(): [AdminRoute, (slug: string, recordId?: string | 
     return () => window.removeEventListener('hashchange', on)
   }, [])
   return [route, (slug, recordId) => {
-    window.location.hash = slug === '_/audit' || slug === '_/users'
+    window.location.hash = SPECIAL_ROUTES.has(slug)
       ? `#/${slug}`
       : `#/${encodeURIComponent(slug)}${recordId == null ? '' : `/${encodeURIComponent(recordId)}`}`
   }]

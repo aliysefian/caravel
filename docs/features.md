@@ -95,6 +95,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Audit log page (superusers) | Done | e2e |
 | Deep links to a record, dirty-form warning | Done | `m2-admin-ui.spec.ts` |
 | User / permission management screens | Done | `m2-accounts.spec.ts`; superusers only |
+| Group management screen | Done | `m4-groups.spec.ts`; superusers only; grants and members replaced together under `If-Match` |
 | Dark mode | Done | persisted theme toggle; `m2-admin-ui.spec.ts` |
 | Internationalisation | Planned | roadmap M5 (task M5-08) |
 | Embedded in the binary, no Node at runtime | Done | ADR-0007; `admin/tests/assets.rs`, `scripts/smoke.sh` |
@@ -118,7 +119,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | TLS in-process | Planned (maybe never) | a reverse proxy is the intended design |
 | Password change / reset | Done | current-password self change and superuser reset; old sessions revoked |
 | MFA | Planned | roadmap M4 (ADR-0021 proposed, task M4-06) |
-| Groups; row-level permission hook | Done | ADR-0020: CLI-managed groups merged in `Permissions::load`; application-supplied `RowPolicy` enforced at the `ModelAdapter` boundary (hidden rows are 404, never 412). Field-level rules: no |
+| Groups; row-level permission hook | Done | ADR-0020: groups merged in `Permissions::load`, managed by CLI and by the superuser-only admin API/UI (`/groups`, `If-Match`, transactional audit; `security.rs` matrix on both databases, Playwright `m4-groups.spec.ts`); application-supplied `RowPolicy` enforced at the `ModelAdapter` boundary (hidden rows are 404, never 412). Field-level rules: no |
 | `cargo audit` / `npm audit` in CI | Implemented | CI audits the Rust lockfile and both npm lockfiles; documented build-time exceptions for the docs site |
 
 ## Tooling

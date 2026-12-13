@@ -49,7 +49,8 @@ framework must behave identically on both backends without a per-connection prag
 --username` (which grants are direct, which come from a group). Group changes are audited (`group_created`,
 `group_deleted`, `group_permission_granted`, `group_permission_revoked`, `group_joined`, `group_left`). The admin
 UI's user page already shows the merged effective permissions (it renders `Permissions`), so group-derived grants
-are visible there immediately; managing groups in the UI is a follow-up (known issues).
+are visible there immediately. *Follow-up done 2026-12-13:* the superuser-only admin API (`/admin/api/groups`,
+`If-Match`, transactional audit) and a Groups page in the UI manage groups too; both go through this module.
 
 **Relation to M4.** When the `caravel-auth` crate arrives it may adopt these tables or front them with an
 abstraction; the enforcement seam (`Permissions::load`) stays the same, so nothing in the API layer changes.
@@ -100,7 +101,7 @@ rejected derive-generated policies; row rules stay explicit code).
 
 ## Consequences
 
-* Group management is CLI-only until the UI follow-up; the UI already shows merged permissions.
+* Group management is available from the CLI and from the admin API/UI (follow-up done); the UI's user screens still show direct grants only.
 * `Permissions::load` costs one extra query per authenticated request when the user belongs to no group is
   avoided (membership is loaded first; group grants are queried only when membership is non-empty).
 * Row-invisible rows answer 404 (never 403), including on writes with a stale `If-Match`: existence is not revealed,

@@ -97,10 +97,10 @@ function ManageUser({ id, models, currentUser, onClose, onSaved }: {
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={u.is_active}
           disabled={u.username === currentUser} onChange={(e) => setDraft({ ...u, is_active: e.target.checked })} /> Active</label>
         {!u.is_superuser && <fieldset className="grid gap-3"><legend className="text-sm font-semibold">Model permissions</legend>
-          {models.map((m) => <div key={m.slug} className="border-t pt-2"><p className="mb-2 text-sm font-medium">{m.verbose_name_plural}</p>
+          {models.map((m) => <fieldset key={m.slug} className="border-t pt-2"><legend className="mb-2 text-sm font-medium">{m.verbose_name_plural}</legend>
             <div className="flex flex-wrap gap-3">{actions.map((a) => <label key={a} className="flex items-center gap-1 text-sm capitalize">
               <input type="checkbox" checked={u.grants.some((g) => g.model === m.slug && g.action === a)}
-                onChange={(e) => toggle(m.slug, a, e.target.checked)} />{a}</label>)}</div></div>)}
+                onChange={(e) => toggle(m.slug, a, e.target.checked)} />{a}</label>)}</div></fieldset>)}
         </fieldset>}
         {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
         <Button onClick={() => save.mutate()} disabled={save.isPending}>Save permissions</Button>

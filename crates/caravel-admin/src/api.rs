@@ -28,6 +28,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .route("/logout", post(logout))
         .route("/session", get(current_session))
         .merge(accounts::router())
+        .merge(crate::group_api::router())
         .route("/audit", get(audit_log))
         .route("/openapi.json", get(openapi_json))
         .route("/models", get(list_models))

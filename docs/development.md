@@ -77,10 +77,11 @@ run accept `SMOKE_DATABASE_URL` / `SMOKE_REDIS_URL` / `E2E_DATABASE_URL` for the
 
 ### Last verified run (2026-12-13)
 
-Locally (aarch64 Linux, Rust stable, PostgreSQL 17, Redis 7) on the committed tree plus the CI fix: **251 Rust tests pass
-on SQLite and the same 251 on PostgreSQL** (6 ignored: illustrative doctests and the scaffold test), nothing skipped;
-`fmt --check` and `clippy -D warnings` are clean. Playwright, the release smoke and the scaffold test were last run for
-the groups/row-level change on 2026-12-13 and were not repeated for this documentation change.
+Locally (aarch64 Linux, Rust stable, PostgreSQL 17, Redis 7), with group management (M4-30) included: **252 Rust tests
+pass on SQLite and the same 252 on PostgreSQL** (6 ignored: illustrative doctests and the scaffold test), nothing skipped;
+`fmt --check` and `clippy -D warnings` are clean; the scaffold test and the benchmark baseline's query-count test pass;
+**28 Playwright tests pass on SQLite and on PostgreSQL** against the release binary. The release smoke script was not
+rerun locally (CI runs it on both databases).
 
 **GitHub Actions did not execute the workflow between 2026-12-09 and 2026-12-13**: `ci.yml` was unparsable (an unquoted
 `: ` in a step name), which GitHub shows as a zero-job *failure* run. Run `python3 scripts/check-workflows.py` before

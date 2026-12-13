@@ -94,6 +94,14 @@ export interface AdminUser {
   grants: { model: string; action: string }[]
 }
 
+export interface AdminGroup {
+  id: number
+  name: string
+  created_at: number
+  grants: { model: string; action: string }[]
+  members: { id: number; username: string }[]
+}
+
 /** A record together with the ETag that must accompany any update or delete of it. */
 export interface Versioned {
   record: RecordData
@@ -295,6 +303,15 @@ export const api = {
     request<AdminUser>('PUT', `/users/${id}`, user, etag),
   resetPassword: (id: number, new_password: string, etag: string) =>
     request<void>('PUT', `/users/${id}/password`, { new_password }, etag),
+  groups: () => request<{ results: AdminGroup[] }>('GET', '/groups'),
+  createGroup: (name: string) => request<AdminGroup>('POST', '/groups', { name }),
+  async group(id: number): Promise<{ group: AdminGroup; etag: string }> {
+    const r = await requestRaw<AdminGroup>('GET', `/groups/${id}`)
+    return { group: r.data, etag: r.etag }
+  },
+  updateGroup: (id: number, body: { grants: AdminGroup['grants']; members: number[] }, etag: string) =>
+    request<AdminGroup>('PUT', `/groups/${id}`, body, etag),
+  deleteGroup: (id: number, etag: string) => request<void>('DELETE', `/groups/${id}`, undefined, etag),
   async account(): Promise<string> {
     return (await requestRaw<AdminUser>('GET', '/account')).etag
   },

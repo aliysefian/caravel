@@ -3,6 +3,7 @@ import { KeyRound, LogOut, Menu, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '@/api'
 import { AuditPage } from '@/components/AuditPage'
+import { GroupsPage } from '@/components/GroupsPage'
 import { ModelPage } from '@/components/ModelPage'
 import { PasswordDialog } from '@/components/PasswordDialog'
 import { UsersPage } from '@/components/UsersPage'
@@ -17,6 +18,7 @@ import type { ModelMeta } from '@/api'
 
 const AUDIT_ROUTE = '_/audit'
 const USERS_ROUTE = '_/users'
+const GROUPS_ROUTE = '_/groups'
 
 function Nav({
   models,
@@ -33,6 +35,7 @@ function Nav({
     ...models.map((m) => ({ key: m.slug, label: m.verbose_name_plural })),
     ...(showAudit ? [{ key: AUDIT_ROUTE, label: 'Audit log' }] : []),
     ...(showAudit ? [{ key: USERS_ROUTE, label: 'Users and permissions' }] : []),
+    ...(showAudit ? [{ key: GROUPS_ROUTE, label: 'Groups' }] : []),
   ]
   return (
     <nav aria-label="Models" className="grid gap-1">
@@ -79,8 +82,10 @@ export function Shell({ username }: { username: string }) {
   const isSuper = perms?.is_superuser ?? false
   const auditActive = isSuper && route.slug === AUDIT_ROUTE
   const usersActive = isSuper && route.slug === USERS_ROUTE
-  const active = auditActive || usersActive ? undefined : (list.find((m) => m.slug === route.slug) ?? list[0])
-  const activeKey = auditActive ? AUDIT_ROUTE : usersActive ? USERS_ROUTE : (active?.slug ?? '')
+  const groupsActive = isSuper && route.slug === GROUPS_ROUTE
+  const special = auditActive || usersActive || groupsActive
+  const active = special ? undefined : (list.find((m) => m.slug === route.slug) ?? list[0])
+  const activeKey = auditActive ? AUDIT_ROUTE : usersActive ? USERS_ROUTE : groupsActive ? GROUPS_ROUTE : (active?.slug ?? '')
 
   const select = (slug: string) => {
     navigate(slug)
@@ -142,6 +147,8 @@ export function Shell({ username }: { username: string }) {
             <AuditPage />
           ) : usersActive ? (
             <UsersPage models={list} currentUser={username} />
+          ) : groupsActive ? (
+            <GroupsPage models={list} />
           ) : active ? (
             <ModelPage
               key={active.slug}

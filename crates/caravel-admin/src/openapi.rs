@@ -519,6 +519,22 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
         paths.insert("/users/{id}/password".into(),json!({"put":{"tags":["Accounts"],"operationId":"users_reset_password","summary":"Reset account password","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["new_password"],"properties":{"new_password":{"type":"string","format":"password"}}}}}},
             "responses":{"204":{"description":"Password reset; target sessions revoked"},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}}));
+        paths.insert("/groups".into(), json!({
+            "get": {"tags":["Groups"],"operationId":"groups_list","summary":"List groups with grants and members","security":security(),
+                "responses":{"200":{"description":"Groups","content":{"application/json":{"schema":{"type":"object","properties":{"results":{"type":"array","items":{"$ref":"#/components/schemas/Group"}}}}}}},"401":r("Unauthorized"),"403":r("Forbidden")}},
+            "post": {"tags":["Groups"],"operationId":"groups_create","summary":"Create an empty group","security":security(),"parameters":[param_ref("CsrfToken")],
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["name"],"properties":{"name":{"type":"string","pattern":"^[a-z0-9_-]{1,100}$"}}}}}},
+                "responses":{"201":{"description":"Created group","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Group"}}}},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden")}}
+        }));
+        paths.insert("/groups/{id}".into(), json!({
+            "get":{"tags":["Groups"],"operationId":"groups_get","summary":"Get group and ETag","security":security(),"parameters":[param_ref("Id")],
+                "responses":{"200":{"description":"Group","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Group"}}}},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound")}},
+            "put":{"tags":["Groups"],"operationId":"groups_update","summary":"Replace the group's grants and members","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["grants","members"],"properties":{"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}},"members":{"type":"array","items":{"type":"integer"},"description":"Account ids"}}}}}},
+                "responses":{"200":{"description":"Updated group","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Group"}}}},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}},
+            "delete":{"tags":["Groups"],"operationId":"groups_delete","summary":"Delete the group, its grants and memberships","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
+                "responses":{"204":{"description":"Deleted"},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}
+        }));
         paths.insert(
             "/audit".into(),
             json!({ "get": { "tags": ["Audit"], "operationId": "audit_list", "summary": "Audit log (superusers)",
@@ -547,6 +563,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "permissions": { "type": "object", "properties": { "is_superuser": { "type": "boolean" },
                 "models": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string", "enum": ["view", "add", "change", "delete"] } } } } } } }));
     all_schemas.insert("Grant".into(),json!({"type":"object","required":["model","action"],"properties":{"model":{"type":"string"},"action":{"type":"string","enum":["view","add","change","delete"]}}}));
+    all_schemas.insert("Group".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}},"members":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"}}}}}}));
     all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
     let mut model_meta_schema = json!({
         "type": "object", "properties": {

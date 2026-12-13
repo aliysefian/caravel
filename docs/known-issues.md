@@ -53,7 +53,7 @@
   sqlx buffers query results, and sea-orm's cursor `stream` feature is not enabled. Truncation is signalled with
   `X-Caravel-Truncated`. Exports are read operations and write no audit entries (like list). True server-side row cursors
   would need a sea-orm streaming decision of their own.
-* Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are CLI-managed only in this slice — the admin UI shows the merged effective permissions but does not manage groups yet. Row-level rules are application-supplied (`RowPolicy`); `create` is not row-filtered, so deriving ownership server-side needs a future request-context create hook.
+* Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are managed by the CLI and by the superuser-only admin API/UI; the user screens show direct grants only, not the grants a user receives through groups (the CLI's `permissions --username` shows provenance). Row-level rules are application-supplied (`RowPolicy`); `create` is not row-filtered, so deriving ownership server-side needs a future request-context create hook.
 * Admin record deep links use hash routing (`#/posts/42`); server routes remain under `/admin/`.
 * **SQLite pool size.** SeaORM opens **one** connection to a SQLite file unless told otherwise, so every query in the process is
   serialized. This is what made the Rust targets slower than Django in the first harness runs (explained 2026-12-08: with 4 connections the

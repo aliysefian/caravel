@@ -87,7 +87,7 @@ can be picked up at any time.
 
 | ID | P | Status | Task | Done when | Needs |
 |---|---|---|---|---|---|
-| M4-30 | P1 | ⬜ | Group management in the admin UI (create, delete, grant/revoke, membership) | superuser-only; `If-Match`; audit; 401/403/404 matrix; Playwright | — |
+| M4-30 | P1 | ✅ | Group management in the admin UI (create, delete, grant/revoke, membership) | superuser-only `/groups` API with `If-Match` and transactional audit; 401/403/404 matrix and hostile cases in `security.rs` on both databases; Playwright `m4-groups.spec.ts` | — |
 | M4-31 | P1 | ⬜ | Request-context create hook (derive ownership server-side; `RowPolicy` on create) | a client that sets another `owner_id` gets 422 or the value is overridden, per the hook; both surfaces | — |
 | M4-32 | P2 | ⬜ | Nested relation writes (explicit allowlist per resource; never implicit) | hostile nested bodies rejected; audit per row; both databases | — |
 | M4-33 | P2 | ⬜ | `HEAD`/`OPTIONS` and content negotiation beyond JSON for REST | documented in OpenAPI; 406 for unsupported `Accept` | — |

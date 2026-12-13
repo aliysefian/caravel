@@ -72,8 +72,8 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 * ✅ REST limit/offset and cursor pagination; explicit `include=` expansion
 * ✅ Reviewable `makemigrations` (ADR-0019)
 * ✅ Groups and the row-level permission hook (ADR-0020)
-* Follow-ups carried into M4 (small, no new crate): group management in the admin UI, a request-context create hook so
-  ownership can be derived server-side, nested relation writes.
+* Follow-ups carried into M4 (small, no new crate): ✅ group management in the admin UI (2026-12-13); a request-context
+  create hook so ownership can be derived server-side; nested relation writes.
 
 ## M4 — Beyond one box: identity, distribution, operations ⏸
 
@@ -94,7 +94,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   `is_staff` gates the admin; REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
   rate-limited issuance) behind the existing `Authenticator` trait; optional TOTP; admin-issued single-use recovery links
   (email-based recovery waits for M5's email backend)
-* ⬜ **M3 follow-ups**: group management UI; request-context create hook for ownership; nested relation writes (explicit, allowlisted)
+* 🔧 **M3 follow-ups**: ✅ group management UI; request-context create hook for ownership; nested relation writes (explicit, allowlisted)
 * ⏸ **Distribution** (ADR-0022): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`
   works without `--framework-path`; `v0.1.0` tagged with changelog, provenance attestations and a security-advisory process
 * ⏸ **Operations** (ADR-0023): declared cron-style schedules with single-enqueuer locking; read-only jobs dashboard in the

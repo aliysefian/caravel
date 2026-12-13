@@ -598,3 +598,123 @@ async fn huge_usernames_cannot_bloat_the_rate_limiter() {
     let r = app.login_as(&format!("{base}x"), "wrong password!!", "10.9.2.1:1").await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn groups_are_private_conditional_audited_and_effective_immediately() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let viewer = app.restricted_session("reader").await;
+    let reader_id = app.user_id("reader").await;
+    let path = "/admin/api/groups";
+    // 401 / 403 / 404 matrix.
+    assert_eq!(app.get(path, None).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.get(path, Some(&viewer)).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get("/admin/api/groups/999999", Some(&admin)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get("/admin/api/groups/999999", Some(&viewer)).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.post(path, json!({"name":"editors"}), Some(&viewer)).await.status, StatusCode::FORBIDDEN);
+    // Hostile and invalid names.
+    for bad in ["", "Editors", "ed itors", "../etc", &"x".repeat(101)] {
+        assert_eq!(
+            app.post(path, json!({"name": bad}), Some(&admin)).await.status,
+            StatusCode::BAD_REQUEST,
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        app.post(path, json!({"name":"editors","extra":1}), Some(&admin)).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let created = app.post(path, json!({"name":"editors"}), Some(&admin)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    assert!(created.headers.contains_key(header::ETAG));
+    assert_eq!(created.body["grants"], json!([]));
+    assert_eq!(created.body["members"], json!([]));
+    assert_eq!(
+        app.post(path, json!({"name":"editors"}), Some(&admin)).await.status,
+        StatusCode::BAD_REQUEST,
+        "dup"
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    let url = format!("{path}/{id}");
+    let etag = app.etag(&url, &admin).await;
+    let edit = json!({"grants":[{"model":"posts","action":"view"}],"members":[reader_id]});
+    // Conditional writes.
+    assert_eq!(
+        app.send(Method::PUT, &url, Some(edit.clone()), Some(&admin), &[]).await.status,
+        StatusCode::PRECONDITION_REQUIRED
+    );
+    assert_eq!(
+        app.send(Method::PUT, &url, Some(edit.clone()), Some(&viewer), &[("if-match", &etag)]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    for hostile in [
+        json!({"grants":[{"model":"secret","action":"view"}],"members":[]}),
+        json!({"grants":[{"model":"posts","action":"own"}],"members":[]}),
+        json!({"grants":[{"model":"posts; DROP TABLE posts","action":"view"}],"members":[]}),
+        json!({"grants":[],"members":[999999]}),
+        json!({"grants":[],"members":["reader"]}),
+    ] {
+        let r =
+            app.send(Method::PUT, &url, Some(hostile.clone()), Some(&admin), &[("if-match", &etag)]).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{hostile}");
+    }
+    // Before: the reader cannot even see the model.
+    assert_eq!(app.get(POSTS, Some(&viewer)).await.status, StatusCode::NOT_FOUND);
+    let updated = app.send(Method::PUT, &url, Some(edit.clone()), Some(&admin), &[("if-match", &etag)]).await;
+    assert_eq!(updated.status, StatusCode::OK, "{:?}", updated.body);
+    assert_eq!(updated.body["grants"], json!([{"model":"posts","action":"view"}]));
+    assert_eq!(updated.body["members"][0]["username"], "reader");
+    // Stale version is refused; the group grant is effective on the member's next request.
+    assert_eq!(
+        app.send(Method::PUT, &url, Some(edit), Some(&admin), &[("if-match", &etag)]).await.status,
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(app.get(POSTS, Some(&viewer)).await.status, StatusCode::OK);
+    assert_eq!(
+        app.post(POSTS, json!({"title":"x","content":"y"}), Some(&viewer)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // Listing shows grants and members.
+    let list = app.get(path, Some(&admin)).await;
+    assert_eq!(list.body["results"][0]["name"], "editors");
+    assert_eq!(list.body["results"][0]["members"].as_array().unwrap().len(), 1);
+    // Delete: 428 without a version, 403 for the viewer, 204, then everything is gone.
+    assert_eq!(
+        app.send(Method::DELETE, &url, None, Some(&admin), &[]).await.status,
+        StatusCode::PRECONDITION_REQUIRED
+    );
+    let fresh = app.etag(&url, &admin).await;
+    assert_eq!(
+        app.send(Method::DELETE, &url, None, Some(&viewer), &[("if-match", &fresh)]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.send(Method::DELETE, &url, None, Some(&admin), &[("if-match", &etag)]).await.status,
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(
+        app.send(Method::DELETE, &url, None, Some(&admin), &[("if-match", &fresh)]).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(app.get(&url, Some(&admin)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.get(POSTS, Some(&viewer)).await.status,
+        StatusCode::NOT_FOUND,
+        "grant gone with the group"
+    );
+    assert!(app.get(path, Some(&admin)).await.body["results"].as_array().unwrap().is_empty());
+    let audit = app.get("/admin/api/audit", Some(&admin)).await;
+    let events: Vec<&str> =
+        audit.body["results"].as_array().unwrap().iter().filter_map(|e| e["event"].as_str()).collect();
+    for expected in ["group_created", "group_updated", "group_deleted"] {
+        assert!(events.contains(&expected), "{expected} missing from {events:?}");
+    }
+    let detail = audit.body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["event"] == "group_updated")
+        .map(|e| e["detail"].to_string())
+        .unwrap();
+    assert!(detail.contains("\"reader\"") && !detail.contains("password"), "{detail}");
+}
