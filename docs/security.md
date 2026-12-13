@@ -67,8 +67,10 @@ manage their own audit transaction. See [rest-security.md](rest-security.md) and
    to the per-process limiter, and anyone who can write to your Redis can reset the limits: keep it private and password-protected. Behind a proxy the
    peer address is the proxy's, so the per-IP limit degrades to a global one (forwarded headers are deliberately not
    trusted). The per-user limit also allows an attacker to lock a known username out for 15 minutes (a DoS trade-off).
-3. **Coarse permission model.** Four actions per model, per user; no field-level or row-level rules, no groups/roles,
-   no time-limited grants. Superusers manage accounts in the admin UI; the CLI also supports grants. Password change/reset exist, but no MFA.
+3. **Coarse permission model.** Four actions per model, per user; groups bundle those grants (ADR-0020, CLI-managed)
+   and row-level rules are application-supplied (`RowPolicy`, enforced at the adapter boundary — hidden rows are 404,
+   never 412), but there are no field-level rules and no time-limited grants. Superusers manage accounts in the admin
+   UI; the CLI also supports grants and groups. Password change/reset exist, but no MFA.
    A user with `change` but not `view` can still modify records they cannot list. Superuser is all-or-nothing.
    **Audit log:** model CRUD and account changes are transactional; login/logout, CLI grants and custom SQL actions remain
    best-effort. The log is *not* tamper-proof: anyone with database write access can alter it, denied attempts are not logged, and retention is opt-in (`worker

@@ -108,7 +108,9 @@ Any other parameter, unsupported operator, duplicated range bound, malformed val
 newest first. Any other parameter is **400**; non-superusers get **403**.
 
 Events: `login`, `login_failed`, `logout`, `create` (`detail.after`), `update` (`detail.changes = {field: {from, to}}`),
-`delete` (`detail.before`), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`.
+`delete` (`detail.before`), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`,
+`group_created`, `group_deleted`, `group_permission_granted` (`detail.actions`), `group_permission_revoked`
+(`detail.actions`), `group_joined`, `group_left`.
 Long string values are clipped to 1000 characters. Passwords and tokens are never recorded.
 
 ## OpenAPI and Swagger UI

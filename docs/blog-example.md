@@ -8,7 +8,9 @@
 | File | Role |
 |---|---|
 | `src/post.rs` | `Post` model: `id` (auto-increment), `title` (≤ 200), `content` (text), `published` (bool) |
+| `src/note.rs` | `Note` model: the row-level permissions demo (ADR-0020) — `owner_id` + owner-only `NoteOwnerPolicy` |
 | `src/migrator/m20260101_000001_create_post.rs` | explicit migration creating `blog_posts` |
+| `src/migrator/m20260104_000000_create_note.rs` | explicit migration creating `blog_notes` |
 | `src/migrator.rs` | admin migrations first, then the app's |
 | `src/lib.rs` | `admin_site()` registers `Post`; `router()` adds `/` → `/admin/` and a public read endpoint |
 | `src/main.rs` | `caravel_cli::run::<Blog>()` |
@@ -48,10 +50,10 @@ Laid out like a Django app. Guide: [rest-framework.md](rest-framework.md).
 
 | File | Role |
 |---|---|
-| `src/rest/serializers.rs` | `PostCreate`, `PostUpdate`, `PostPatch` (with `Patch<T>`), `PostResponse`; **`published` is in none of the write DTOs** |
+| `src/rest/serializers.rs` | `PostCreate`, `PostUpdate`, `PostPatch` (with `Patch<T>`), `PostResponse`; **`published` is in none of the write DTOs**; the note DTOs (`owner_id` writable at create only) |
 | `src/rest/permissions.rs` | `PublicReadGrantedWrite`: reads open, writes need the admin's `add`/`change`/`delete` grants |
 | `src/rest/services.rs` | `check_publishable` (already published → 409, blank content → 422) |
-| `src/rest/views.rs` | `PostResource` (`ModelResource`: explicit mappings, `scope` = published-only unless the caller holds `view`), the `publish` action, and the function-based `summary` view |
+| `src/rest/views.rs` | `PostResource` (`ModelResource`: explicit mappings, `scope` = published-only unless the caller holds `view`), `NoteResource` (default `ModelPermissions`, owner-only `scope`), the `publish` action, and the function-based `summary` view |
 | `src/rest/urls.rs` | `RestRouter` registration: the ViewSet with its action, and `summary` in a nested router at `/blog` |
 | `src/lib.rs` | `rest_api(site)` builds the API from `site.authenticator()`/`site.audit_sink()`; `router()` merges it next to the admin, sets `session_cookie_path = "/"`, `docs_config()` reads `BLOG_API_DOCS` |
 
@@ -67,4 +69,15 @@ curl -s -b jar localhost:8000/openapi.json                              # OpenAP
 target/release/blog openapi export -o openapi.json                      # no database needed
 ```
 REST and the admin read and write the same `blog_posts` rows (tested both ways, including each other's ETags and the audit log).
+
+## Notes: the row-level permissions demo (ADR-0020)
+
+`Note` (`/api/v1/notes` and the admin's `notes` model) is owner-only: a caller sees — and may write — only the notes
+whose `owner_id` is theirs; superusers see everything. One definition, `note::owner_condition`, backs both surfaces:
+the admin adapter enforces it through `SeaAdapter::with_row_policy` (`note::NoteOwnerPolicy`), and `NoteResource::scope`
+applies the same condition to REST lists and lookups. A hidden row is indistinguishable from a missing one on every
+verb — 404, never 412 — and anonymous callers match no row (fail closed). `owner_id` is writable at creation only
+(REST: `NoteCreate` validates ≥ 1; the admin's create form too), so ownership cannot be transferred through the REST
+API; staff can reassign it through the admin, after which the former owner loses sight of the note. Tested by
+`examples/blog/tests/row_policy.rs` on both databases.
 

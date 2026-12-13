@@ -158,10 +158,53 @@ pub enum Command {
         #[arg(long)]
         actions: String,
     },
-    /// Show a user's privileges.
+    /// Show a user's privileges: direct grants and which come from groups.
     Permissions {
         #[arg(long)]
         username: String,
+    },
+    /// Create a group: a named bundle of grants that its members inherit.
+    Creategroup {
+        #[arg(long)]
+        name: String,
+    },
+    /// Delete a group, its memberships and its grants (one transaction).
+    Deletegroup {
+        #[arg(long)]
+        name: String,
+    },
+    /// Grant actions on a model to a group.
+    Groupgrant {
+        #[arg(long)]
+        group: String,
+        /// Model slug, e.g. `posts`; must be registered in the project's admin.
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        actions: String,
+    },
+    /// Remove actions on a model from a group.
+    Grouprevoke {
+        #[arg(long)]
+        group: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        actions: String,
+    },
+    /// Add a user to a group: the member inherits the group's grants.
+    Addgroup {
+        #[arg(long)]
+        username: String,
+        #[arg(long)]
+        group: String,
+    },
+    /// Remove a user from a group.
+    Removegroup {
+        #[arg(long)]
+        username: String,
+        #[arg(long)]
+        group: String,
     },
 }
 

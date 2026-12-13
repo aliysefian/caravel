@@ -118,7 +118,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | TLS in-process | Planned (maybe never) | a reverse proxy is the intended design |
 | Password change / reset | Done | current-password self change and superuser reset; old sessions revoked |
 | MFA | Planned | roadmap M2 |
-| Groups / roles, row- or field-level permissions | Planned | roadmap M3 |
+| Groups; row-level permission hook | Done | ADR-0020: CLI-managed groups merged in `Permissions::load`; application-supplied `RowPolicy` enforced at the `ModelAdapter` boundary (hidden rows are 404, never 412). Field-level rules: no |
 | `cargo audit` / `npm audit` in CI | Implemented | CI audits the Rust lockfile and both npm lockfiles; documented build-time exceptions for the docs site |
 
 ## Tooling

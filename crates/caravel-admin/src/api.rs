@@ -299,7 +299,8 @@ async fn list_records(
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> Result<Json<caravel_core::Page>, ApiError> {
     let query = parse_list_query(pairs)?;
-    Ok(Json(model(&state, &auth, &slug, Action::View)?.list(&query).await?))
+    let caller = auth.row_caller();
+    Ok(Json(model(&state, &auth, &slug, Action::View)?.list(&caller, &query).await?))
 }
 
 /// A bounded batch of target records for foreign-key labels. The target model's
@@ -322,7 +323,8 @@ async fn related_choices(
         return Err(ApiError::BadRequest("At most 100 ids are allowed.".into()));
     }
     let ids = values.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
-    Ok(Json(adapter.lookup(&ids).await?))
+    let caller = auth.row_caller();
+    Ok(Json(adapter.lookup(&caller, &ids).await?))
 }
 
 fn record_id(record: &JsonMap, adapter: &Arc<dyn ModelAdapter>) -> Option<i64> {
@@ -401,7 +403,7 @@ async fn get_record(
     Path((slug, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let record = model(&state, &auth, &slug, Action::View)?.get(&id).await?;
+    let record = model(&state, &auth, &slug, Action::View)?.get(&auth.row_caller(), &id).await?;
     let tag = quoted_etag(&record);
     if caravel_http::if_none_match(&headers, &tag) {
         let mut response = StatusCode::NOT_MODIFIED.into_response();
@@ -441,15 +443,16 @@ async fn update_record(
 ) -> Result<Response, ApiError> {
     let adapter = model(&state, &auth, &slug, Action::Change)?;
     let expected = if_match(&headers)?;
+    let caller = auth.row_caller();
     // Read the "before" image for the audit diff. The write below is conditional on
     // `expected`, so if this read differs from it we stop here rather than log a
     // diff that would not describe the actual change.
-    let before = adapter.get(&id).await?;
+    let before = adapter.get(&caller, &id).await?;
     if caravel_core::etag(&before) != expected {
         return Err(ApiError::PreconditionFailed);
     }
     let txn = state.db.begin().await.map_err(account_db_error)?;
-    let after = adapter.update_in(&txn, &id, payload, partial, Some(&expected)).await?;
+    let after = adapter.update_in(&caller, &txn, &id, payload, partial, Some(&expected)).await?;
     if after == before {
         return Ok(record_response(StatusCode::OK, after));
     }
@@ -469,12 +472,13 @@ async fn delete_record(
 ) -> Result<StatusCode, ApiError> {
     let adapter = model(&state, &auth, &slug, Action::Delete)?;
     let expected = if_match(&headers)?;
-    let before = adapter.get(&id).await?;
+    let caller = auth.row_caller();
+    let before = adapter.get(&caller, &id).await?;
     if caravel_core::etag(&before) != expected {
         return Err(ApiError::PreconditionFailed);
     }
     let txn = state.db.begin().await.map_err(account_db_error)?;
-    adapter.delete_in(&txn, &id, Some(&expected)).await?;
+    adapter.delete_in(&caller, &txn, &id, Some(&expected)).await?;
     let detail = json!({ "before": audit::clip_record(&before) });
     audit::try_record(&txn, actor(&auth.user), "delete", Some(&slug), id.parse().ok(), Some(detail))
         .await
@@ -494,15 +498,17 @@ async fn bulk_update_records(
     if body.changes.is_empty() {
         return Err(ApiError::BadRequest("Bulk update changes must not be empty.".into()));
     }
+    let caller = auth.row_caller();
     let txn = state.db.begin().await.map_err(account_db_error)?;
     let mut records = Vec::with_capacity(targets.len());
     let mut updated = 0_usize;
     for (id, expected) in targets {
-        let before = adapter.get_in(&txn, &id).await?;
+        let before = adapter.get_in(&caller, &txn, &id).await?;
         if caravel_core::etag(&before) != expected {
             return Err(ApiError::PreconditionFailed);
         }
-        let after = adapter.update_in(&txn, &id, body.changes.clone(), true, Some(&expected)).await?;
+        let after =
+            adapter.update_in(&caller, &txn, &id, body.changes.clone(), true, Some(&expected)).await?;
         if after != before {
             let detail = json!({ "bulk": true, "changes": audit::diff(&before, &after) });
             audit::try_record(
@@ -532,13 +538,14 @@ async fn bulk_delete_records(
     let adapter = model(&state, &auth, &slug, Action::Delete)?;
     let targets = bulk_targets(body.items)?;
     let count = targets.len();
+    let caller = auth.row_caller();
     let txn = state.db.begin().await.map_err(account_db_error)?;
     for (id, expected) in targets {
-        let before = adapter.get_in(&txn, &id).await?;
+        let before = adapter.get_in(&caller, &txn, &id).await?;
         if caravel_core::etag(&before) != expected {
             return Err(ApiError::PreconditionFailed);
         }
-        adapter.delete_in(&txn, &id, Some(&expected)).await?;
+        adapter.delete_in(&caller, &txn, &id, Some(&expected)).await?;
         let detail = json!({ "bulk": true, "before": audit::clip_record(&before) });
         audit::try_record(
             &txn,

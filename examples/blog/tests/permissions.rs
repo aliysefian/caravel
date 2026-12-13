@@ -3,6 +3,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
+use caravel_admin::groups::{self, GroupError};
 use caravel_admin::permissions::{self, Action};
 use common::{PASSWORD, TestApp};
 use serde_json::{Value, json};
@@ -287,4 +288,171 @@ async fn audit_log_paginates_newest_first_and_rejects_other_parameters() {
             "{bad}"
         );
     }
+}
+
+// ----- groups (ADR-0020) -----
+
+fn slug_action_via(rows: &[(String, Action, Option<String>)]) -> Vec<(&str, &str, Option<&str>)> {
+    rows.iter().map(|(s, a, v)| (s.as_str(), a.as_str(), v.as_deref())).collect()
+}
+
+#[tokio::test]
+async fn group_grants_merge_with_direct_grants_and_revoke_immediately() {
+    let app = TestApp::new().await;
+    seeded(&app).await;
+    let u = app.restricted_session("carol").await;
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::NOT_FOUND);
+
+    groups::create_group(&app.db, "editors").await.unwrap();
+    let added = groups::grant(&app.db, "editors", "posts", &[Action::View, Action::Change]).await.unwrap();
+    assert_eq!(added.len(), 2);
+    assert_eq!(
+        groups::grant(&app.db, "editors", "posts", &[Action::View]).await.unwrap().len(),
+        0,
+        "idempotent"
+    );
+
+    // A group's grants mean nothing until the user joins it.
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::NOT_FOUND);
+    assert!(groups::add_member(&app.db, "carol", "editors").await.unwrap());
+    assert!(!groups::add_member(&app.db, "carol", "editors").await.unwrap(), "idempotent");
+
+    // The group grant takes effect on the member's very next request.
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::OK);
+    let s = app.get("/admin/api/session", Some(&u)).await;
+    let mut actions: Vec<_> = s.body["permissions"]["models"]["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_owned())
+        .collect();
+    actions.sort();
+    assert_eq!(actions, ["change", "view"]);
+
+    // Provenance: group grants show their source group; a direct grant wins.
+    permissions::grant(&app.db, "carol", "posts", &[Action::Delete]).await.unwrap();
+    permissions::grant(&app.db, "carol", "notes", &[Action::View]).await.unwrap();
+    let (_, rows) = permissions::describe(&app.db, "carol").await.unwrap();
+    let mut want = slug_action_via(&rows);
+    want.sort();
+    assert_eq!(
+        want,
+        [
+            ("notes", "view", None),
+            ("posts", "change", Some("editors")),
+            ("posts", "delete", None),
+            ("posts", "view", Some("editors"))
+        ]
+    );
+
+    // Revoking from the group takes effect immediately; the direct grant stays.
+    assert_eq!(
+        groups::revoke(&app.db, "editors", "posts", &[Action::View, Action::Change]).await.unwrap(),
+        2
+    );
+    assert_eq!(groups::revoke(&app.db, "editors", "posts", &[Action::View]).await.unwrap(), 0, "idempotent");
+    // Without `view` the model is invisible again — even though `delete` remains.
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::NOT_FOUND);
+    let (_, rows) = permissions::describe(&app.db, "carol").await.unwrap();
+    assert_eq!(slug_action_via(&rows), [("notes", "view", None), ("posts", "delete", None)]);
+
+    // Leaving the group is equally immediate.
+    assert_eq!(groups::remove_member(&app.db, "carol", "editors").await.unwrap(), 1);
+    assert_eq!(groups::remove_member(&app.db, "carol", "editors").await.unwrap(), 0, "idempotent");
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn deletegroup_removes_memberships_and_grants_without_cascades() {
+    let app = TestApp::new().await;
+    let u = app.restricted_session("carol").await;
+    groups::create_group(&app.db, "readers").await.unwrap();
+    groups::create_group(&app.db, "writers").await.unwrap();
+    groups::grant(&app.db, "readers", "posts", &[Action::View]).await.unwrap();
+    groups::grant(&app.db, "writers", "posts", &[Action::Change]).await.unwrap();
+    groups::add_member(&app.db, "carol", "readers").await.unwrap();
+    groups::add_member(&app.db, "carol", "writers").await.unwrap();
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::OK);
+
+    // Deleting one group leaves the other intact: carol keeps `change` but loses `view`.
+    groups::delete_group(&app.db, "readers").await.unwrap();
+    let (_, rows) = permissions::describe(&app.db, "carol").await.unwrap();
+    assert_eq!(slug_action_via(&rows), [("posts", "change", Some("writers"))]);
+    // The deleted group is gone: re-joining fails, and so does deleting it again.
+    assert!(matches!(groups::add_member(&app.db, "carol", "readers").await, Err(GroupError::NoSuchGroup(_))));
+    assert!(matches!(groups::delete_group(&app.db, "readers").await, Err(GroupError::NoSuchGroup(_))));
+    assert!(matches!(
+        groups::grant(&app.db, "readers", "posts", &[Action::View]).await,
+        Err(GroupError::NoSuchGroup(_))
+    ));
+
+    // Deleting the last group leaves the member with no group-derived grants.
+    groups::delete_group(&app.db, "writers").await.unwrap();
+    let (_, rows) = permissions::describe(&app.db, "carol").await.unwrap();
+    assert!(rows.is_empty());
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn groups_cannot_grant_unknown_actions_or_bypass_the_slug_rule() {
+    let app = TestApp::new().await;
+    // Hostile group names follow the model-slug rule.
+    for bad in ["", "Bad Name", "ed itors", "éditors", &"x".repeat(101), "posts'; DROP TABLE admin_users;--"]
+    {
+        assert!(matches!(groups::create_group(&app.db, bad).await, Err(GroupError::BadName)), "{bad:?}");
+    }
+    groups::create_group(&app.db, "ok-group_1").await.unwrap();
+    assert!(matches!(groups::create_group(&app.db, "ok-group_1").await, Err(GroupError::Duplicate(_))));
+
+    // Unknown users and groups are rejected, not silently stored.
+    assert!(matches!(
+        groups::grant(&app.db, "ghost", "posts", &[Action::View]).await,
+        Err(GroupError::NoSuchGroup(_))
+    ));
+    assert!(matches!(
+        groups::add_member(&app.db, "ghost", "ok-group_1").await,
+        Err(GroupError::NoSuchUser(_))
+    ));
+    assert!(matches!(
+        groups::add_member(&app.db, "carol-unknown", "ok-group_1").await,
+        Err(GroupError::NoSuchUser(_))
+    ));
+    assert!(matches!(
+        groups::remove_member(&app.db, "carol-unknown", "ok-group_1").await,
+        Err(GroupError::NoSuchUser(_))
+    ));
+    // A grant on a malformed model slug is rejected even for a real group.
+    assert!(matches!(
+        groups::grant(&app.db, "ok-group_1", "Bad Slug", &[Action::View]).await,
+        Err(GroupError::BadName)
+    ));
+}
+
+#[tokio::test]
+async fn two_groups_union_and_membership_loss_is_immediate() {
+    let app = TestApp::new().await;
+    let u = app.restricted_session("carol").await;
+    groups::create_group(&app.db, "readers").await.unwrap();
+    groups::create_group(&app.db, "writers").await.unwrap();
+    groups::grant(&app.db, "readers", "posts", &[Action::View]).await.unwrap();
+    groups::grant(&app.db, "writers", "posts", &[Action::Change]).await.unwrap();
+    // Both groups grant `view` on posts: the same pair lists both sources.
+    groups::grant(&app.db, "writers", "posts", &[Action::View]).await.unwrap();
+    groups::add_member(&app.db, "carol", "readers").await.unwrap();
+    groups::add_member(&app.db, "carol", "writers").await.unwrap();
+
+    let (_, rows) = permissions::describe(&app.db, "carol").await.unwrap();
+    assert_eq!(
+        slug_action_via(&rows),
+        [("posts", "view", Some("readers, writers")), ("posts", "change", Some("writers"))]
+    );
+
+    // Losing one membership removes only that group's exclusive grants.
+    groups::remove_member(&app.db, "carol", "readers").await.unwrap();
+    let (_, rows) = permissions::describe(&app.db, "carol").await.unwrap();
+    assert_eq!(
+        slug_action_via(&rows),
+        [("posts", "view", Some("writers")), ("posts", "change", Some("writers"))]
+    );
+    assert_eq!(app.get(POSTS, Some(&u)).await.status, StatusCode::OK);
 }

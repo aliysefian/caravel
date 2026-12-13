@@ -88,7 +88,27 @@ project's admin (typos are rejected). Idempotent; prints how many actions were n
 Removes grants; prints how many were removed. Audited.
 
 ### `permissions --username <NAME>`
-Prints `superuser`, `no permissions`, or one `slug: action` line per grant.
+Prints `superuser`, `no permissions`, or one `slug: action` line per grant. Group-derived grants are marked with their
+source: `(direct)` or `(via editors)` (ADR-0020).
+
+### `creategroup --name <NAME>`
+Creates a group: a named bundle of `(model, action)` grants its members inherit. Names follow the model-slug rule
+(1–100 characters of `[a-z0-9_-]`); duplicates are rejected. Audited as `group_created`.
+
+### `deletegroup --name <NAME>`
+Deletes the group, its memberships and its grants, explicitly in one transaction (no reliance on foreign-key cascades,
+which SQLite does not enforce by default). Audited as `group_deleted`.
+
+### `groupgrant --group <NAME> --model <SLUG> --actions <LIST>`
+Grants actions on a model to a group; `SLUG` must be a registered model, `LIST` follows the `grant` rule. Idempotent;
+audited as `group_permission_granted` when anything changed.
+
+### `grouprevoke --group <NAME> --model <SLUG> --actions <LIST>`
+Removes the grants; prints how many were removed. Audited as `group_permission_revoked`.
+
+### `addgroup --username <NAME> --group <NAME>` / `removegroup --username <NAME> --group <NAME>`
+Membership changes take effect on the member's very next request (permissions are loaded per request). Audited as
+`group_joined` / `group_left`.
 
 ## Exit codes
 

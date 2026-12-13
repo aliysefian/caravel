@@ -2,7 +2,7 @@
 
 use caravel_core::etag;
 use caravel_orm::{
-    AdapterError, AdminModel, ModelAdapter, SeaAdapter,
+    AdapterError, AdminModel, ModelAdapter, RowCaller, SeaAdapter,
     sea_orm::{ConnectionTrait, QueryFilter, entity::prelude::*},
     serde_json::{Value, json},
     testing::TestDatabase,
@@ -101,11 +101,21 @@ async fn unique_violation_on_create_and_update() {
     assert_eq!(message(e), "A record with the same unique value already exists.");
 
     let e = authors
-        .update(grace["id"].as_i64().unwrap(), obj(json!({"name": "Ada"})), true, Some(&etag(&grace)))
+        .update(
+            &RowCaller::anonymous(),
+            grace["id"].as_i64().unwrap(),
+            obj(json!({"name": "Ada"})),
+            true,
+            Some(&etag(&grace)),
+        )
         .await
         .unwrap_err();
     assert!(message(e).contains("unique"));
-    assert_eq!(authors.get(grace["id"].as_i64().unwrap()).await.unwrap()["name"], "Grace", "nothing changed");
+    assert_eq!(
+        authors.get(&RowCaller::anonymous(), grace["id"].as_i64().unwrap()).await.unwrap()["name"],
+        "Grace",
+        "nothing changed"
+    );
 }
 
 #[tokio::test]
@@ -169,8 +179,16 @@ async fn declared_relations_load_both_directions_and_keep_fk_writable() {
         .unwrap();
     assert_eq!(joined.1.unwrap().name, "Ada");
 
-    let moved =
-        books.update(book_id, obj(json!({"author_id": grace_id})), true, Some(&etag(&first))).await.unwrap();
+    let moved = books
+        .update(
+            &RowCaller::anonymous(),
+            book_id,
+            obj(json!({"author_id": grace_id})),
+            true,
+            Some(&etag(&first)),
+        )
+        .await
+        .unwrap();
     assert_eq!(moved["author_id"], grace_id);
     assert_eq!(
         book::Entity::find()
@@ -208,15 +226,18 @@ async fn foreign_keys(on_delete: &str) {
     // (A failed insert may still consume a sequence value on PostgreSQL, so never assume ids.)
     let book = books.create(obj(json!({"title": "Notes", "author_id": author_id}))).await.unwrap();
     let book_id = book["id"].as_i64().unwrap();
-    let e = books.update(book_id, obj(json!({"author_id": 99})), true, Some(&etag(&book))).await.unwrap_err();
+    let e = books
+        .update(&RowCaller::anonymous(), book_id, obj(json!({"author_id": 99})), true, Some(&etag(&book)))
+        .await
+        .unwrap_err();
     assert_eq!(message(e), "A related record does not exist.");
 
     // Deleting a parent that is still referenced.
-    let e = authors.delete(author_id, None).await.unwrap_err();
+    let e = authors.delete(&RowCaller::anonymous(), author_id, None).await.unwrap_err();
     assert!(message(e).contains("still referenced"));
-    assert_eq!(authors.get(author_id).await.unwrap()["name"], "Ada");
+    assert_eq!(authors.get(&RowCaller::anonymous(), author_id).await.unwrap()["name"], "Ada");
 
     // Once the child is gone the parent can go too.
-    books.delete(book_id, None).await.unwrap();
-    authors.delete(author_id, None).await.unwrap();
+    books.delete(&RowCaller::anonymous(), book_id, None).await.unwrap();
+    authors.delete(&RowCaller::anonymous(), author_id, None).await.unwrap();
 }

@@ -20,8 +20,10 @@ async fn model_discovery_and_metadata() {
     let r = app.get("/admin/api/models", Some(&s)).await;
     assert_eq!(r.status, StatusCode::OK);
     let models = r.body["models"].as_array().unwrap();
-    assert_eq!(models.len(), 1, "only registered models are exposed");
-    assert_eq!(models[0]["slug"], "posts");
+    assert_eq!(models.len(), 2, "only registered models are exposed");
+    let mut slugs: Vec<_> = models.iter().map(|m| m["slug"].as_str().unwrap()).collect();
+    slugs.sort();
+    assert_eq!(slugs, ["notes", "posts"]);
 
     let r = app.get("/admin/api/models/posts", Some(&s)).await;
     assert_eq!(r.status, StatusCode::OK);

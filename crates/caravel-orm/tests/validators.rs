@@ -1,5 +1,5 @@
 use caravel_orm::{
-    AdapterError, AdminModel, ModelAdapter, SeaAdapter, ValidationErrors,
+    AdapterError, AdminModel, ModelAdapter, RowCaller, SeaAdapter, ValidationErrors,
     sea_orm::{ConnectionTrait, entity::prelude::*},
     serde_json::{Value, json},
     testing::TestDatabase,
@@ -91,7 +91,7 @@ async fn declarative_custom_and_model_validation_are_field_keyed() {
         let errors = validation(adapter.create(input).await.unwrap_err());
         assert!(errors.get(field).unwrap().iter().any(|item| item.contains(message)), "{errors:?}");
     }
-    assert_eq!(adapter.list(&Default::default()).await.unwrap().total, 0);
+    assert_eq!(adapter.list(&RowCaller::anonymous(), &Default::default()).await.unwrap().total, 0);
 }
 
 #[tokio::test]
@@ -107,10 +107,17 @@ async fn uniqueness_is_checked_before_create_and_update() {
     assert!(errors.get(ValidationErrors::NON_FIELD).unwrap()[0].contains("category, serial"));
 
     let second_id = second["id"].as_i64().unwrap();
-    adapter.update(second_id, obj(json!({"rank": 4})), true, None).await.unwrap();
-    let errors =
-        validation(adapter.update(second_id, obj(json!({"slug": "first"})), true, None).await.unwrap_err());
+    adapter.update(&RowCaller::anonymous(), second_id, obj(json!({"rank": 4})), true, None).await.unwrap();
+    let errors = validation(
+        adapter
+            .update(&RowCaller::anonymous(), second_id, obj(json!({"slug": "first"})), true, None)
+            .await
+            .unwrap_err(),
+    );
     assert!(errors.get("slug").is_some());
-    assert_eq!(adapter.get(second_id).await.unwrap()["slug"], "second");
-    assert_eq!(adapter.get(first["id"].as_i64().unwrap()).await.unwrap()["slug"], "first");
+    assert_eq!(adapter.get(&RowCaller::anonymous(), second_id).await.unwrap()["slug"], "second");
+    assert_eq!(
+        adapter.get(&RowCaller::anonymous(), first["id"].as_i64().unwrap()).await.unwrap()["slug"],
+        "first"
+    );
 }

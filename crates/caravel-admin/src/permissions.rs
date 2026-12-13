@@ -108,12 +108,28 @@ impl Permissions {
     }
 }
 
+/// The single seam where permissions are assembled (ADR-0020): superuser flag,
+/// direct grants and the union of the member groups' grants are merged here, so
+/// every enforcement point inherits group grants unchanged. Permissions are loaded
+/// per request, so a group change takes effect on the caller's very next request.
 pub(crate) async fn load(db: &DatabaseConnection, u: &user::Model) -> Result<Permissions, DbErr> {
-    let rows = entity::Entity::find().filter(entity::Column::UserId.eq(u.id)).all(db).await?;
-    Ok(Permissions::from_parts(
-        u.is_superuser,
-        rows.into_iter().filter_map(|r| Action::parse(&r.action).map(|a| (r.model_slug, a))),
-    ))
+    let mut grants: Vec<(String, Action)> = entity::Entity::find()
+        .filter(entity::Column::UserId.eq(u.id))
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|r| Action::parse(&r.action).map(|a| (r.model_slug, a)))
+        .collect();
+    // Group grants are queried only when membership is non-empty (inside
+    // `provenance_for_member`), so a user with no groups costs one extra query
+    // at most.
+    grants.extend(
+        crate::groups::provenance_for_member(db, u.id)
+            .await?
+            .into_iter()
+            .map(|(slug, _group, action)| (slug, action)),
+    );
+    Ok(Permissions::from_parts(u.is_superuser, grants))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -134,7 +150,7 @@ async fn find_user(db: &impl ConnectionTrait, username: &str) -> Result<user::Mo
         .ok_or_else(|| PermissionError::NoSuchUser(username.to_owned()))
 }
 
-fn check_slug(slug: &str) -> Result<(), PermissionError> {
+pub(crate) fn check_slug(slug: &str) -> Result<(), PermissionError> {
     let ok = !slug.is_empty()
         && slug.len() <= 100
         && slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
@@ -196,19 +212,37 @@ pub async fn revoke(
     Ok(res.rows_affected)
 }
 
-/// `(is_superuser, [(slug, action)])` for display.
+/// `(is_superuser, [(slug, action, via)])` for display. `via: None` is a direct
+/// grant; `Some(names)` comes from group membership (several groups grant the same
+/// pair only when more than one does — names joined with `", "`).
 pub async fn describe(
     db: &DatabaseConnection,
     username: &str,
-) -> Result<(bool, Vec<(String, Action)>), PermissionError> {
+) -> Result<(bool, Vec<(String, Action, Option<String>)>), PermissionError> {
     let u = find_user(db, username).await?;
-    let mut rows: Vec<_> = entity::Entity::find()
+    let direct: BTreeSet<(String, Action)> = entity::Entity::find()
         .filter(entity::Column::UserId.eq(u.id))
         .all(db)
         .await?
         .into_iter()
         .filter_map(|r| Action::parse(&r.action).map(|a| (r.model_slug, a)))
         .collect();
+    let mut via: BTreeMap<(String, Action), BTreeSet<String>> = BTreeMap::new();
+    for (slug, group, action) in crate::groups::provenance_for_member(db, u.id).await? {
+        via.entry((slug, action)).or_default().insert(group);
+    }
+    // A pair granted directly and through a group shows as direct: it would hold
+    // without the group, so the group is not its source.
+    let mut rows: Vec<(String, Action, Option<String>)> =
+        direct.into_iter().map(|(slug, action)| (slug, action, None)).collect();
+    for ((slug, action), groups) in via {
+        if rows.iter().any(|(s, a, _)| s == &slug && a == &action) {
+            continue;
+        }
+        let mut names: Vec<String> = groups.into_iter().collect();
+        names.sort();
+        rows.push((slug, action, Some(names.join(", "))));
+    }
     rows.sort();
     Ok((u.is_superuser, rows))
 }

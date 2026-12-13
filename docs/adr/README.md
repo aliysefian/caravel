@@ -24,3 +24,4 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 | [0017](0017-sqlite-pool-default.md) | Keep one SQLite connection by default | Accepted |
 | [0018](0018-transactional-audit.md) | Transactional audit for managed writes | Accepted |
 | [0019](0019-reviewable-makemigrations.md) | Reviewable `makemigrations`, never automatic schema mutation | Accepted |
+| [0020](0020-groups-and-row-level-permissions.md) | Groups and row-level permission hooks | Accepted |

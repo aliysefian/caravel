@@ -5,6 +5,7 @@
 
 pub mod jobs;
 pub mod migrator;
+pub mod note;
 pub mod post;
 pub mod rest;
 
@@ -21,8 +22,15 @@ use caravel_tasks::apalis::prelude::*;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 /// The admin site with exactly the models this application chooses to expose.
+///
+/// Notes carry a row-level policy (ADR-0020): every row-touching adapter call
+/// is filtered to the caller's own notes; superusers bypass the policy.
 pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
-    AdminSite::new(db.clone(), config).register(SeaAdapter::<post::Model>::new(db)).expect("slugs are unique")
+    AdminSite::new(db.clone(), config)
+        .register(SeaAdapter::<post::Model>::new(db.clone()))
+        .expect("slugs are unique")
+        .register(SeaAdapter::<note::Model>::new(db).with_row_policy(note::NoteOwnerPolicy))
+        .expect("slugs are unique")
 }
 
 /// Documentation policy from `BLOG_API_DOCS`: `off`, `public`, `authenticated` (default) or `admin`.

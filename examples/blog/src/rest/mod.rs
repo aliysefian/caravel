@@ -1,7 +1,8 @@
-//! The Post REST API, laid out like a Django app:
-//! `serializers` (DTOs), `permissions`, `services` (business rules), `views` (the resource and its
-//! `publish` action), `urls` (registration). The model is `crate::post`; the admin registration is
-//! `crate::admin_site`. REST and the admin read and write the same `blog_posts` table.
+//! The Post and Note REST APIs, laid out like a Django app:
+//! `serializers` (DTOs), `permissions`, `services` (business rules), `views` (the resources and their
+//! actions), `urls` (registration). The models are `crate::post` and `crate::note`; the admin registration is
+//! `crate::admin_site`. REST and the admin read and write the same tables. Notes are the row-level
+//! permissions demo (ADR-0020): owner-only rows in both APIs.
 
 pub mod permissions;
 pub mod serializers;

@@ -59,7 +59,8 @@ pub(crate) async fn export_records(
     query.per_page = DEFAULT_PER_PAGE;
 
     let adapter = model(&state, &auth, &slug, Action::View)?;
-    let export = adapter.export(&query, MAX_EXPORT_ROWS).await?;
+    let caller = auth.row_caller();
+    let export = adapter.export(&caller, &query, MAX_EXPORT_ROWS).await?;
 
     let (content_type, extension) = match format {
         ExportFormat::Csv => ("text/csv; charset=utf-8", "csv"),

@@ -1,9 +1,11 @@
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use caravel_core::{
     AdapterError, Export, FieldKind, Filter, FilterOperator, JsonMap, ListQuery, ModelAdapter, ModelMeta,
-    Page, PayloadMode, Record, SortDirection, ValidationErrors, etag, validate_payload, validate_record,
+    Page, PayloadMode, Record, RowCaller, RowOp, RowPolicy, SortDirection, ValidationErrors, etag,
+    validate_payload, validate_record,
 };
 use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
@@ -23,23 +25,48 @@ type ActiveOf<M> = <<M as AdminModel>::Entity as EntityTrait>::ActiveModel;
 /// [`AdminModel::column_by_name`] after passing the metadata allowlists.
 pub struct SeaAdapter<M> {
     db: DatabaseConnection,
+    row_policy: Option<Arc<dyn RowPolicy>>,
     _model: PhantomData<fn() -> M>,
 }
 
 impl<M> SeaAdapter<M> {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db, _model: PhantomData }
+        Self { db, row_policy: None, _model: PhantomData }
+    }
+
+    /// Attach a row-level policy (ADR-0020). Rows the policy hides are
+    /// indistinguishable from missing ones (404, never 403); superuser callers
+    /// bypass it. The same policy type can back a REST resource's `scope`.
+    pub fn with_row_policy(mut self, policy: impl RowPolicy) -> Self {
+        self.row_policy = Some(Arc::new(policy));
+        self
+    }
+
+    /// The policy condition for this caller and operation, or `None` when
+    /// unrestricted. Superusers bypass every policy, exactly as at model level.
+    fn policy_condition(&self, caller: &RowCaller, op: RowOp) -> Option<Condition> {
+        if caller.is_superuser {
+            return None;
+        }
+        self.row_policy.as_ref().and_then(|policy| policy.condition(caller, op))
     }
 
     /// The SELECT shared by [`ModelAdapter::list`] and [`ModelAdapter::export`]:
-    /// validated filters, search and the deterministic order (query sort, tie-broken
-    /// on the primary key). No pagination is applied.
-    fn build_select(&self, query: &ListQuery) -> Result<sea_orm::query::Select<M::Entity>, AdapterError>
+    /// validated filters, search, the row-policy condition and the deterministic
+    /// order (query sort, tie-broken on the primary key). No pagination is applied.
+    fn build_select(
+        &self,
+        query: &ListQuery,
+        policy: Option<Condition>,
+    ) -> Result<sea_orm::query::Select<M::Entity>, AdapterError>
     where
         M: AdminModel,
     {
         query.validate(&M::META)?;
         let mut select = M::Entity::find();
+        if let Some(policy) = policy {
+            select = select.filter(policy);
+        }
 
         for filter in &query.filters {
             // validate() guarantees the field exists and is filterable.
@@ -317,39 +344,61 @@ where
 {
     /// Typed adapters accept any displayable id for ergonomic direct use. The
     /// type-erased admin interface uses the string form from the URL.
-    pub async fn get(&self, id: impl ToString) -> Result<Record, AdapterError> {
-        self.find_on(&self.db, &id.to_string()).await.map(|model| model.to_record())
+    pub async fn get(&self, caller: &RowCaller, id: impl ToString) -> Result<Record, AdapterError> {
+        let policy = self.policy_condition(caller, RowOp::Read);
+        self.find_on(&self.db, &id.to_string(), policy.as_ref()).await.map(|model| model.to_record())
     }
 
     pub async fn update(
         &self,
+        caller: &RowCaller,
         id: impl ToString,
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
     ) -> Result<Record, AdapterError> {
-        self.update_on(&self.db, &id.to_string(), payload, partial, expected_etag).await
+        let policy = self.policy_condition(caller, RowOp::Write);
+        self.update_on(&self.db, &id.to_string(), payload, partial, expected_etag, policy.as_ref()).await
     }
 
-    pub async fn delete(&self, id: impl ToString, expected_etag: Option<&str>) -> Result<(), AdapterError> {
-        self.delete_on(&self.db, &id.to_string(), expected_etag).await
+    pub async fn delete(
+        &self,
+        caller: &RowCaller,
+        id: impl ToString,
+        expected_etag: Option<&str>,
+    ) -> Result<(), AdapterError> {
+        let policy = self.policy_condition(caller, RowOp::Write);
+        self.delete_on(&self.db, &id.to_string(), expected_etag, policy.as_ref()).await
     }
 
     fn pk(raw: &str) -> Result<Value, AdapterError> {
         M::parse_pk(raw).ok_or(AdapterError::NotFound)
     }
 
-    async fn exists_on(&self, db: &impl ConnectionTrait, id: &str) -> Result<bool, AdapterError> {
-        Ok(M::Entity::find().filter(M::pk_column().eq(Self::pk(id)?)).count(db).await.map_err(internal)? > 0)
+    async fn exists_on(
+        &self,
+        db: &impl ConnectionTrait,
+        id: &str,
+        policy: Option<&Condition>,
+    ) -> Result<bool, AdapterError> {
+        let mut select = M::Entity::find().filter(M::pk_column().eq(Self::pk(id)?));
+        if let Some(policy) = policy {
+            select = select.filter(policy.clone());
+        }
+        Ok(select.count(db).await.map_err(internal)? > 0)
     }
 
-    async fn find_on(&self, db: &impl ConnectionTrait, id: &str) -> Result<M, AdapterError> {
-        M::Entity::find()
-            .filter(M::pk_column().eq(Self::pk(id)?))
-            .one(db)
-            .await
-            .map_err(internal)?
-            .ok_or(AdapterError::NotFound)
+    async fn find_on(
+        &self,
+        db: &impl ConnectionTrait,
+        id: &str,
+        policy: Option<&Condition>,
+    ) -> Result<M, AdapterError> {
+        let mut select = M::Entity::find().filter(M::pk_column().eq(Self::pk(id)?));
+        if let Some(policy) = policy {
+            select = select.filter(policy.clone());
+        }
+        select.one(db).await.map_err(internal)?.ok_or(AdapterError::NotFound)
     }
 
     async fn create_on(&self, db: &impl ConnectionTrait, payload: JsonMap) -> Result<Record, AdapterError> {
@@ -370,10 +419,13 @@ where
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
+        policy: Option<&Condition>,
     ) -> Result<Record, AdapterError> {
         let mode = if partial { PayloadMode::Partial } else { PayloadMode::Full };
         let clean = validate_payload(&M::META, &payload, mode)?;
-        let existing = self.find_on(db, id).await?;
+        // A row the policy hides is NotFound here, before any etag check: its
+        // existence is not revealed (a stale If-Match cannot probe past it).
+        let existing = self.find_on(db, id, policy).await?;
         let before = existing.to_record();
         if expected_etag.is_some_and(|e| e != etag(&before)) {
             return Err(AdapterError::Conflict);
@@ -386,13 +438,16 @@ where
         let candidate = M::active_record(&active);
         validate_candidate::<M, _>(db, &candidate).await?;
         let mut update = M::Entity::update(active).validate().map_err(internal)?;
+        if let Some(policy) = policy {
+            update = update.filter(policy.clone());
+        }
         if expected_etag.is_some() {
             update = update.filter(unchanged::<M>(&before));
         }
         match update.exec(db).await {
             Ok(model) => Ok(model.to_record()),
             Err(DbErr::RecordNotUpdated) => {
-                if self.exists_on(db, id).await? {
+                if self.exists_on(db, id, policy).await? {
                     Err(AdapterError::Conflict)
                 } else {
                     Err(AdapterError::NotFound)
@@ -407,10 +462,15 @@ where
         db: &impl ConnectionTrait,
         id: &str,
         expected_etag: Option<&str>,
+        policy: Option<&Condition>,
     ) -> Result<(), AdapterError> {
         let mut del = M::Entity::delete_many().filter(M::pk_column().eq(Self::pk(id)?));
+        if let Some(policy) = policy {
+            del = del.filter(policy.clone());
+        }
         if let Some(expected) = expected_etag {
-            let existing = self.find_on(db, id).await?;
+            // Same rule as updates: a policy-hidden row is NotFound, not Conflict.
+            let existing = self.find_on(db, id, policy).await?;
             let before = existing.to_record();
             if etag(&before) != expected {
                 return Err(AdapterError::Conflict);
@@ -420,7 +480,7 @@ where
         let res = del.exec(db).await.map_err(delete_error)?;
         if res.rows_affected > 0 {
             Ok(())
-        } else if self.exists_on(db, id).await? {
+        } else if self.exists_on(db, id, policy).await? {
             Err(AdapterError::Conflict)
         } else {
             Err(AdapterError::NotFound)
@@ -442,8 +502,8 @@ where
         M::Entity::default().table_name().to_owned()
     }
 
-    async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError> {
-        let select = self.build_select(query)?;
+    async fn list(&self, caller: &RowCaller, query: &ListQuery) -> Result<Page, AdapterError> {
+        let select = self.build_select(query, self.policy_condition(caller, RowOp::Read))?;
         let total = select.clone().count(&self.db).await.map_err(internal)?;
         let offset = (query.page - 1)
             .checked_mul(query.per_page)
@@ -458,8 +518,8 @@ where
         })
     }
 
-    async fn export(&self, query: &ListQuery, max: u64) -> Result<Export, AdapterError> {
-        let select = self.build_select(query)?;
+    async fn export(&self, caller: &RowCaller, query: &ListQuery, max: u64) -> Result<Export, AdapterError> {
+        let select = self.build_select(query, self.policy_condition(caller, RowOp::Read))?;
         // Fetch one extra row to detect truncation without a second COUNT query.
         let rows = select.limit(max.saturating_add(1)).all(&self.db).await.map_err(internal)?;
         let truncated = rows.len() as u64 > max;
@@ -468,15 +528,22 @@ where
         Ok(Export { records, truncated })
     }
 
-    async fn get(&self, id: &str) -> Result<Record, AdapterError> {
-        Ok(self.find_on(&self.db, id).await?.to_record())
+    async fn get(&self, caller: &RowCaller, id: &str) -> Result<Record, AdapterError> {
+        let policy = self.policy_condition(caller, RowOp::Read);
+        Ok(self.find_on(&self.db, id, policy.as_ref()).await?.to_record())
     }
 
-    async fn get_in(&self, txn: &DatabaseTransaction, id: &str) -> Result<Record, AdapterError> {
-        Ok(self.find_on(txn, id).await?.to_record())
+    async fn get_in(
+        &self,
+        caller: &RowCaller,
+        txn: &DatabaseTransaction,
+        id: &str,
+    ) -> Result<Record, AdapterError> {
+        let policy = self.policy_condition(caller, RowOp::Read);
+        Ok(self.find_on(txn, id, policy.as_ref()).await?.to_record())
     }
 
-    async fn lookup(&self, ids: &[String]) -> Result<Vec<Record>, AdapterError> {
+    async fn lookup(&self, caller: &RowCaller, ids: &[String]) -> Result<Vec<Record>, AdapterError> {
         if ids.is_empty() {
             return Ok(vec![]);
         }
@@ -489,8 +556,11 @@ where
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let rows =
-            M::Entity::find().filter(M::pk_column().is_in(values)).all(&self.db).await.map_err(internal)?;
+        let mut select = M::Entity::find().filter(M::pk_column().is_in(values));
+        if let Some(policy) = self.policy_condition(caller, RowOp::Read) {
+            select = select.filter(policy);
+        }
+        let rows = select.all(&self.db).await.map_err(internal)?;
         Ok(rows.iter().map(M::to_record).collect())
     }
 
@@ -504,35 +574,47 @@ where
 
     async fn update(
         &self,
+        caller: &RowCaller,
         id: &str,
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
     ) -> Result<Record, AdapterError> {
-        self.update_on(&self.db, id, payload, partial, expected_etag).await
+        let policy = self.policy_condition(caller, RowOp::Write);
+        self.update_on(&self.db, id, payload, partial, expected_etag, policy.as_ref()).await
     }
 
     async fn update_in(
         &self,
+        caller: &RowCaller,
         txn: &DatabaseTransaction,
         id: &str,
         payload: JsonMap,
         partial: bool,
         expected_etag: Option<&str>,
     ) -> Result<Record, AdapterError> {
-        self.update_on(txn, id, payload, partial, expected_etag).await
+        let policy = self.policy_condition(caller, RowOp::Write);
+        self.update_on(txn, id, payload, partial, expected_etag, policy.as_ref()).await
     }
 
-    async fn delete(&self, id: &str, expected_etag: Option<&str>) -> Result<(), AdapterError> {
-        self.delete_on(&self.db, id, expected_etag).await
+    async fn delete(
+        &self,
+        caller: &RowCaller,
+        id: &str,
+        expected_etag: Option<&str>,
+    ) -> Result<(), AdapterError> {
+        let policy = self.policy_condition(caller, RowOp::Write);
+        self.delete_on(&self.db, id, expected_etag, policy.as_ref()).await
     }
 
     async fn delete_in(
         &self,
+        caller: &RowCaller,
         txn: &DatabaseTransaction,
         id: &str,
         expected_etag: Option<&str>,
     ) -> Result<(), AdapterError> {
-        self.delete_on(txn, id, expected_etag).await
+        let policy = self.policy_condition(caller, RowOp::Write);
+        self.delete_on(txn, id, expected_etag, policy.as_ref()).await
     }
 }

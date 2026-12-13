@@ -1,6 +1,7 @@
 use std::io::{BufRead, IsTerminal};
 
 use caravel_admin::audit::{self, Actor};
+use caravel_admin::groups::{self, GroupError};
 use caravel_admin::permissions::{self, Action, PermissionError};
 use caravel_admin::{AdminConfig, auth};
 use sea_orm::DatabaseConnection;
@@ -16,6 +17,8 @@ pub enum CliError {
     Auth(#[from] auth::AuthError),
     #[error("{0}")]
     Permission(#[from] PermissionError),
+    #[error("{0}")]
+    Group(#[from] GroupError),
     #[error("{0}")]
     Bind(#[from] caravel_http::BindError),
     #[error("{0}")]
@@ -120,9 +123,75 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
                 println!("{username}: no permissions");
             } else {
                 println!("{username}:");
-                for (slug, action) in grants {
-                    println!("  {slug}: {}", action.as_str());
+                for (slug, action, via) in grants {
+                    match via {
+                        Some(names) => println!("  {slug}: {} (via {names})", action.as_str()),
+                        None => println!("  {slug}: {} (direct)", action.as_str()),
+                    }
                 }
+            }
+            Ok(())
+        }
+        Command::Creategroup { name } => {
+            groups::create_group(&db, &name).await?;
+            group_audit(&db, "group_created", serde_json::json!({ "group": name })).await;
+            println!("Group '{name}' created.");
+            Ok(())
+        }
+        Command::Deletegroup { name } => {
+            groups::delete_group(&db, &name).await?;
+            group_audit(&db, "group_deleted", serde_json::json!({ "group": name })).await;
+            println!("Group '{name}' deleted (memberships and grants removed).");
+            Ok(())
+        }
+        Command::Groupgrant { group, model, actions } => {
+            let actions = parse_actions(&actions)?;
+            check_model::<P>(&db, &model)?;
+            let added = groups::grant(&db, &group, &model, &actions).await?;
+            if !added.is_empty() {
+                let names: Vec<_> = added.iter().map(|a| a.as_str()).collect();
+                group_audit(
+                    &db,
+                    "group_permission_granted",
+                    serde_json::json!({ "group": group, "actions": names }),
+                )
+                .await;
+            }
+            println!("Granted {} new action(s) on '{model}' to group '{group}'.", added.len());
+            Ok(())
+        }
+        Command::Grouprevoke { group, model, actions } => {
+            let actions = parse_actions(&actions)?;
+            let removed = groups::revoke(&db, &group, &model, &actions).await?;
+            if removed > 0 {
+                let names: Vec<_> = actions.iter().map(|a| a.as_str()).collect();
+                group_audit(
+                    &db,
+                    "group_permission_revoked",
+                    serde_json::json!({ "group": group, "actions": names }),
+                )
+                .await;
+            }
+            println!("Revoked {removed} grant(s) on '{model}' from group '{group}'.");
+            Ok(())
+        }
+        Command::Addgroup { username, group } => {
+            if groups::add_member(&db, &username, &group).await? {
+                group_audit(&db, "group_joined", serde_json::json!({ "username": username, "group": group }))
+                    .await;
+                println!("Added '{username}' to group '{group}'.");
+            } else {
+                println!("'{username}' is already in group '{group}'.");
+            }
+            Ok(())
+        }
+        Command::Removegroup { username, group } => {
+            if groups::remove_member(&db, &username, &group).await? > 0 {
+                group_audit(&db, "group_left", serde_json::json!({ "username": username, "group": group }))
+                    .await;
+                println!("Removed '{username}' from group '{group}'.");
+            } else {
+                println!("'{username}' was not in group '{group}'.");
             }
             Ok(())
         }
@@ -195,6 +264,10 @@ fn check_model<P: Project>(db: &DatabaseConnection, slug: &str) -> Result<(), Cl
 async fn cli_audit(db: &DatabaseConnection, event: &str, target: &str, model: &str, actions: &[&str]) {
     let detail = serde_json::json!({ "username": target, "actions": actions });
     audit::record(db, Actor { user_id: None, username: "cli" }, event, Some(model), None, Some(detail)).await;
+}
+
+async fn group_audit(db: &DatabaseConnection, event: &str, detail: serde_json::Value) {
+    audit::record(db, Actor { user_id: None, username: "cli" }, event, None, None, Some(detail)).await;
 }
 
 fn export_openapi<P: Project>(output: Option<&std::path::Path>) -> Result<(), CliError> {

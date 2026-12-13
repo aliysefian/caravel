@@ -8,6 +8,20 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — groups and row-level permissions (2026-12-13)
+
+* Added groups (ADR-0020): named bundles of `(model, action)` grants in admin-owned tables
+  (`m20260103_000000_caravel_admin_groups`). Effective permissions are superuser ∪ direct ∪ the union of member
+  groups' grants, merged in the single `Permissions::load` seam, so grants take effect on the member's very next
+  request. CLI-managed (`creategroup`, `deletegroup`, `groupgrant`, `grouprevoke`, `addgroup`, `removegroup`, all
+  audited); `permissions --username` now shows provenance (`(direct)` / `(via groups)`). `deletegroup` removes
+  memberships and grants explicitly in one transaction rather than relying on foreign-key cascades.
+* Added the row-level permission hook: `caravel-core` gains `RowPolicy`/`RowCaller`/`RowOp`, every `ModelAdapter`
+  method that touches existing rows takes a `RowCaller`, and `SeaAdapter::with_row_policy` enforces the policy — reads
+  AND the condition into the SELECT (pagination and `total` stay correct), mutations add it to the WHERE clause, so a
+  hidden row answers 404 everywhere including a stale `If-Match` (never 412). Superusers bypass. The blog example's
+  `notes` model demos owner-only rows on both the admin API and REST, sharing one policy between the two.
+
 ### Added — bounded admin export (2026-12-13)
 
 * Added `GET /admin/api/models/{slug}/export`: bounded CSV/JSON export of a model list. The response streams lazily

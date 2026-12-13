@@ -1,7 +1,7 @@
 //! Migration tests against real databases: SQLite by default, PostgreSQL when
 //! `CARAVEL_TEST_DATABASE_URL` is set (see `caravel_orm::testing`).
 
-use blog::{migrator::Migrator, post};
+use blog::{migrator::Migrator, note, post};
 use caravel_orm::testing::TestDatabase;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, PaginatorTrait, Statement};
 use sea_orm_migration::MigratorTrait;
@@ -32,8 +32,14 @@ async fn creates_expected_schema_sqlite() {
     assert!(cols.iter().all(|c| c.2 == 1), "all columns NOT NULL: {cols:?}");
     assert!(cols[1].1.to_lowercase().contains("varchar(200)"), "{:?}", cols[1]);
 
-    for table in ["admin_users", "admin_sessions", "admin_permissions", "admin_audit_log", "seaql_migrations"]
-    {
+    for table in [
+        "admin_users",
+        "admin_sessions",
+        "admin_permissions",
+        "admin_audit_log",
+        "blog_notes",
+        "seaql_migrations",
+    ] {
         db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.unwrap();
     }
 }
@@ -44,6 +50,7 @@ async fn creates_all_tables() {
     Migrator::up(&t.db, None).await.unwrap();
     for table in [
         "blog_posts",
+        "blog_notes",
         "admin_users",
         "admin_sessions",
         "admin_permissions",
@@ -131,7 +138,7 @@ async fn partial_state_resumes_without_data_loss_and_existing_admins_stay_superu
     // Simulate a deployment from before permissions existed: only the first admin
     // migration applied, one account created with the old schema.
     Migrator::up(db, Some(1)).await.unwrap();
-    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 2);
+    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 4);
     db.execute_unprepared(
         "INSERT INTO admin_users (username, password_hash, is_active, created_at) VALUES ('old','h',TRUE,0)",
     )
@@ -157,6 +164,8 @@ async fn model_metadata_matches_the_migrated_schema() {
     Migrator::up(&t.db, None).await.unwrap();
     let problems = caravel_orm::check_schema::<post::Model>(&t.db).await.unwrap();
     assert!(problems.is_empty(), "admin metadata drifted from the migration: {problems:#?}");
+    let problems = caravel_orm::check_schema::<note::Model>(&t.db).await.unwrap();
+    assert!(problems.is_empty(), "admin metadata drifted from the migration: {problems:#?}");
 }
 
 #[tokio::test]
@@ -165,7 +174,9 @@ async fn down_migrations_remove_what_up_created() {
     let db = &t.db;
     Migrator::up(db, None).await.unwrap();
     Migrator::down(db, None).await.unwrap();
-    for table in ["blog_posts", "admin_users", "admin_sessions", "admin_permissions", "admin_audit_log"] {
+    for table in
+        ["blog_posts", "blog_notes", "admin_users", "admin_sessions", "admin_permissions", "admin_audit_log"]
+    {
         assert!(
             db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.is_err(),
             "{table} still exists"

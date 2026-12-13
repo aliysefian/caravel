@@ -1,0 +1,328 @@
+//! Row-level permissions on the blog's `notes` model (ADR-0020).
+//!
+//! Notes are owner-only rows: an admin user may see and write only the notes
+//! they own; a superuser sees everything. A hidden row is indistinguishable
+//! from a missing one — every surface answers 404, never 412.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use caravel_admin::permissions::{self, Action};
+use common::TestApp;
+use serde_json::{Value, json};
+
+const NOTES: &str = "/admin/api/models/notes/records";
+const EXPORT: &str = "/admin/api/models/notes/export";
+const REST_NOTES: &str = "/api/v1/notes";
+
+/// A well-formed (32 hex digits) but wrong ETag: the shape bulk targets demand.
+fn bogus_etag() -> String {
+    format!("\"{}\"", "0".repeat(32))
+}
+
+async fn grant_all_users(app: &TestApp, names: &[&str]) {
+    for name in names {
+        permissions::grant(
+            &app.db,
+            name,
+            "notes",
+            &[Action::View, Action::Add, Action::Change, Action::Delete],
+        )
+        .await
+        .unwrap();
+    }
+}
+
+async fn create_note(app: &TestApp, s: &common::Session, owner_id: i32, body: &str) -> i64 {
+    let r = app.post(NOTES, json!({"owner_id": owner_id, "body": body}), Some(s)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    r.body["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn admin_surface_hides_foreign_notes_and_the_superuser_sees_all() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let carol = app.restricted_session("carol").await;
+    let dave = app.restricted_session("dave").await;
+    grant_all_users(&app, &["carol", "dave"]).await;
+    let carol_id = app.user_id("carol").await;
+    let dave_id = app.user_id("dave").await;
+
+    create_note(&app, &carol, carol_id, "carol's note").await;
+    create_note(&app, &dave, dave_id, "dave's note").await;
+
+    // Each owner sees exactly their own note; the superuser sees both.
+    let r = app.get(NOTES, Some(&carol)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["total"], 1);
+    assert_eq!(r.body["results"][0]["body"], "carol's note");
+    assert_eq!(app.get(NOTES, Some(&dave)).await.body["total"], 1);
+    assert_eq!(app.get(NOTES, Some(&dave)).await.body["results"][0]["body"], "dave's note");
+    assert_eq!(app.get(NOTES, Some(&admin)).await.body["total"], 2);
+
+    // Fetching a foreign row by id: 404, the same as a row that does not exist.
+    let dave_note = format!("{NOTES}/{}", app.get(NOTES, Some(&dave)).await.body["results"][0]["id"]);
+    assert_eq!(app.get(&dave_note, Some(&carol)).await.status, StatusCode::NOT_FOUND);
+
+    // A filter aimed at another user's id reveals nothing: the row policy hides
+    // the row before the filter can matter.
+    assert_eq!(app.get(&format!("{NOTES}?filter.owner_id={dave_id}"), Some(&carol)).await.body["total"], 0);
+
+    // The export endpoint is scoped exactly like the list.
+    let r = app.get(EXPORT, Some(&carol)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let csv = r.body.as_str().expect("CSV body").to_owned();
+    assert!(csv.contains("carol's note"));
+    assert!(!csv.contains("dave's note"));
+    let r = app.get(EXPORT, Some(&admin)).await;
+    let csv = r.body.as_str().expect("CSV body");
+    assert!(csv.contains("carol's note") && csv.contains("dave's note"));
+}
+
+#[tokio::test]
+async fn foreign_notes_are_404_never_412_even_with_a_well_formed_if_match() {
+    let app = TestApp::new().await;
+    let carol = app.restricted_session("carol").await;
+    let dave = app.restricted_session("dave").await;
+    grant_all_users(&app, &["carol", "dave"]).await;
+    let carol_id = app.user_id("carol").await;
+    let dave_id = app.user_id("dave").await;
+    let carol_note = create_note(&app, &carol, carol_id, "carol's").await;
+    let dave_note = create_note(&app, &dave, dave_id, "dave's").await;
+
+    // dave targets carol's row on every verb. A hidden row answers 404 whether
+    // the If-Match is garbage or well-formed but wrong — never 412: a stale
+    // ETag must not confirm that the row exists.
+    let item = format!("{NOTES}/{carol_note}");
+    for (m, body) in [
+        (Method::PUT, json!({"owner_id": carol_id, "body": "hijacked"})),
+        (Method::PATCH, json!({"body": "hijacked"})),
+        (Method::DELETE, Value::Null),
+    ] {
+        for tag in ["\"00\"".to_owned(), bogus_etag()] {
+            let r = app.send(m.clone(), &item, Some(body.clone()), Some(&dave), &[("if-match", &tag)]).await;
+            assert_eq!(r.status, StatusCode::NOT_FOUND, "{m} {item}");
+        }
+    }
+    // GET is 404 too, and leaks no ETag header.
+    let r = app.get(&item, Some(&dave)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert!(r.headers.get(axum::http::header::ETAG).is_none());
+
+    // Bulk writes are no different: the per-record read happens before the ETag
+    // check, so a hidden row is 404 even with a perfectly formatted ETag.
+    let targets = json!({"items": [{"id": carol_note, "etag": bogus_etag()}]});
+    let r = app
+        .send(
+            Method::PATCH,
+            &format!("{NOTES}/bulk"),
+            Some(json!({"items": targets["items"], "changes": {"body": "x"}})),
+            Some(&dave),
+            &[],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.body);
+    let r = app.send(Method::DELETE, &format!("{NOTES}/bulk"), Some(targets), Some(&dave), &[]).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.body);
+
+    // dave can still manage his own row: the policy hides foreign rows, not all
+    // rows. (His own write without If-Match is 428 — the requirement applies
+    // uniformly, hidden rows included.)
+    let r = app
+        .send(
+            Method::PATCH,
+            &format!("{NOTES}/{dave_note}"),
+            Some(json!({"body": "edited"})),
+            Some(&dave),
+            &[],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::PRECONDITION_REQUIRED);
+    let tag = app.etag(&format!("{NOTES}/{dave_note}"), &dave).await;
+    let r = app
+        .send(
+            Method::PATCH,
+            &format!("{NOTES}/{dave_note}"),
+            Some(json!({"body": "edited"})),
+            Some(&dave),
+            &[("if-match", &tag)],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+}
+
+#[tokio::test]
+async fn anonymous_callers_are_unauthorized_on_both_surfaces() {
+    let app = TestApp::new().await;
+    for uri in [NOTES, EXPORT] {
+        assert_eq!(app.get(uri, None).await.status, StatusCode::UNAUTHORIZED, "GET {uri}");
+    }
+    for uri in [NOTES, REST_NOTES] {
+        assert_eq!(
+            app.post(uri, json!({"owner_id": 1, "body": "x"}), None).await.status,
+            StatusCode::UNAUTHORIZED,
+            "POST {uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rest_notes_are_owner_scoped_and_cannot_be_transferred() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let carol = app.restricted_session("carol").await;
+    let dave = app.restricted_session("dave").await;
+    let nobody = app.restricted_session("nobody").await;
+    grant_all_users(&app, &["carol", "dave"]).await;
+    let carol_id = app.user_id("carol").await;
+    let dave_id = app.user_id("dave").await;
+
+    // The model is closed until granted: an authenticated caller without the
+    // grant is 403 (anonymous is 401, tested above).
+    assert_eq!(app.get(REST_NOTES, Some(&nobody)).await.status, StatusCode::FORBIDDEN);
+
+    // carol creates her own note; `owner_id` must be a real user id (>= 1).
+    let r = app.post(REST_NOTES, json!({"owner_id": carol_id, "body": "mine"}), Some(&carol)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["owner_id"], carol_id);
+    let mine = r.body["id"].as_i64().unwrap();
+    for bad in [json!({"owner_id": 0, "body": "x"}), json!({"owner_id": -1, "body": "x"})] {
+        assert_eq!(app.post(REST_NOTES, bad, Some(&carol)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // dave creates his own.
+    let r = app.post(REST_NOTES, json!({"owner_id": dave_id, "body": "his"}), Some(&dave)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let his = r.body["id"].as_i64().unwrap();
+
+    // Lists are scoped: each owner sees only their own; the superuser sees both.
+    assert_eq!(app.get(REST_NOTES, Some(&carol)).await.body["count"], 1);
+    assert_eq!(app.get(REST_NOTES, Some(&carol)).await.body["results"][0]["body"], "mine");
+    assert_eq!(app.get(REST_NOTES, Some(&dave)).await.body["count"], 1);
+    assert_eq!(app.get(REST_NOTES, Some(&admin)).await.body["count"], 2);
+
+    // dave's row is invisible to carol on every verb — 404, never 412.
+    let item = format!("{REST_NOTES}/{his}");
+    for (m, body) in [
+        (Method::PUT, json!({"body": "hijacked"})),
+        (Method::PATCH, json!({"body": "hijacked"})),
+        (Method::DELETE, Value::Null),
+    ] {
+        let r = app.send(m.clone(), &item, Some(body), Some(&carol), &[("if-match", &bogus_etag())]).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{m} {item}");
+    }
+
+    // Ownership cannot be transferred through REST: `owner_id` is absent from
+    // the update/patch DTOs, so an attempt is a 422 unknown field.
+    let tag = app.etag(&format!("{REST_NOTES}/{mine}"), &carol).await;
+    for m in [Method::PUT, Method::PATCH] {
+        let r = app
+            .send(
+                m.clone(),
+                &format!("{REST_NOTES}/{mine}"),
+                Some(json!({"body": "x", "owner_id": dave_id})),
+                Some(&carol),
+                &[("if-match", &tag)],
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{m}: {:?}", r.body);
+    }
+
+    // carol can still edit and delete her own row through REST.
+    let tag = app.etag(&format!("{REST_NOTES}/{mine}"), &carol).await;
+    let r = app
+        .send(
+            Method::PATCH,
+            &format!("{REST_NOTES}/{mine}"),
+            Some(json!({"body": "edited"})),
+            Some(&carol),
+            &[("if-match", &tag)],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(app.get(&format!("{NOTES}/{mine}"), Some(&carol)).await.body["body"], "edited");
+    let tag = app.etag(&format!("{REST_NOTES}/{mine}"), &carol).await;
+    assert_eq!(
+        app.send(Method::DELETE, &format!("{REST_NOTES}/{mine}"), None, Some(&carol), &[("if-match", &tag)])
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(app.get(REST_NOTES, Some(&carol)).await.body["count"], 0);
+}
+
+#[tokio::test]
+async fn admin_write_and_filter_validation_rejects_hostile_owner_ids() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+
+    // Create: `owner_id` is required, must be an integer and must be >= 1.
+    for bad in [
+        json!({"owner_id": 0, "body": "x"}),
+        json!({"owner_id": -1, "body": "x"}),
+        json!({"owner_id": "abc", "body": "x"}),
+        json!({"owner_id": 0.5, "body": "x"}),
+        json!({"body": "x"}),
+        json!({"owner_id": 1, "body": "x", "owner_idd": 2}),
+    ] {
+        assert_eq!(
+            app.post(NOTES, bad.clone(), Some(&admin)).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}"
+        );
+    }
+
+    // List: filters and sorts are allowlisted from the model metadata.
+    for q in ["filter.owner_id=abc", "filter.body=x", "filter.owner_id__gte=abc", "sort=body"] {
+        assert_eq!(
+            app.get(&format!("{NOTES}?{q}"), Some(&admin)).await.status,
+            StatusCode::BAD_REQUEST,
+            "{q}"
+        );
+    }
+    // `owner_id` is a sortable integer (unlike the text `body`), and a
+    // well-formed but meaningless filter simply matches nothing.
+    assert_eq!(app.get(&format!("{NOTES}?sort=owner_id"), Some(&admin)).await.status, StatusCode::OK);
+    assert_eq!(app.get(&format!("{NOTES}?filter.owner_id=0"), Some(&admin)).await.body["total"], 0);
+}
+
+#[tokio::test]
+async fn ownership_can_be_transferred_through_the_admin_only() {
+    let app = TestApp::new().await;
+    let carol = app.restricted_session("carol").await;
+    let dave = app.restricted_session("dave").await;
+    grant_all_users(&app, &["carol", "dave"]).await;
+    let carol_id = app.user_id("carol").await;
+    let dave_id = app.user_id("dave").await;
+    let note = create_note(&app, &carol, carol_id, "first").await;
+
+    // Staff may reassign ownership through the admin: the row follows the owner.
+    let tag = app.etag(&format!("{NOTES}/{note}"), &carol).await;
+    let r = app
+        .send(
+            Method::PATCH,
+            &format!("{NOTES}/{note}"),
+            Some(json!({"owner_id": dave_id})),
+            Some(&carol),
+            &[("if-match", &tag)],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // carol has lost sight of it; dave now owns exactly one note.
+    assert_eq!(app.get(NOTES, Some(&carol)).await.body["total"], 0);
+    assert_eq!(app.get(NOTES, Some(&dave)).await.body["total"], 1);
+    // Even a well-formed If-Match cannot resurrect carol's view of the row.
+    assert_eq!(
+        app.send(
+            Method::DELETE,
+            &format!("{NOTES}/{note}"),
+            None,
+            Some(&carol),
+            &[("if-match", &bogus_etag())]
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+}

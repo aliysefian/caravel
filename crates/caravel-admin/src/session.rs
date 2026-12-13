@@ -24,6 +24,14 @@ pub struct Authed {
     pub(crate) token_hash: String,
 }
 
+impl Authed {
+    /// The identity row-level policies see (ADR-0020). Superuser callers bypass
+    /// every policy inside the adapter, exactly as at model level.
+    pub fn row_caller(&self) -> caravel_core::RowCaller {
+        caravel_core::RowCaller::new(self.user.is_superuser, self.user.id as i64, &self.user.username)
+    }
+}
+
 pub(crate) fn set_cookie(token: &str, cfg: &AdminConfig) -> String {
     format!(
         "{COOKIE_NAME}={token}; Path={}; HttpOnly; SameSite=Strict; Max-Age={}{}",

@@ -183,6 +183,18 @@ impl TestApp {
         self.session_for(username).await
     }
 
+    /// The database id of a user (row policies and `owner_id` filter on it).
+    pub async fn user_id(&self, username: &str) -> i32 {
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        auth::user::Entity::find()
+            .filter(auth::user::Column::Username.eq(username))
+            .one(&self.db)
+            .await
+            .unwrap()
+            .map(|u| u.id)
+            .unwrap_or_else(|| panic!("no user {username:?}"))
+    }
+
     pub async fn session_for(&self, username: &str) -> Session {
         let r = self.login_as(username, PASSWORD, "127.0.0.1:5556").await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);

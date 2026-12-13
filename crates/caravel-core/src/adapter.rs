@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 
-use crate::{AdapterError, JsonMap, ListQuery, ModelMeta};
+use crate::{AdapterError, JsonMap, ListQuery, ModelMeta, RowCaller};
 
 /// Maximum records accepted by one bulk mutation request.
 pub const MAX_BULK_ITEMS: usize = 100;
@@ -35,12 +35,18 @@ pub struct Page {
 ///
 /// Implementations must validate payloads and list queries themselves; callers
 /// are not trusted to have done so.
+///
+/// Row-level policies (ADR-0020): the methods that touch existing rows take the
+/// [`RowCaller`] the call is on behalf of; implementations apply the model's
+/// row policy so that a row the policy hides is indistinguishable from a
+/// missing one (404, never 403). [`create`](ModelAdapter::create) takes no
+/// caller: a row that does not exist yet has no row-level identity.
 #[async_trait]
 pub trait ModelAdapter: Send + Sync {
     fn meta(&self) -> &'static ModelMeta;
     /// Physical database table owned by this model.
     fn table_name(&self) -> String;
-    async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError>;
+    async fn list(&self, caller: &RowCaller, query: &ListQuery) -> Result<Page, AdapterError>;
     /// Export the records matching `query`: the same allowlisted filters, sort
     /// and search as [`list`](ModelAdapter::list), without pagination.
     ///
@@ -48,15 +54,20 @@ pub trait ModelAdapter: Send + Sync {
     /// and return at most `max` records in a deterministic order (the query's
     /// sort, tie-broken on the primary key). [`Export::truncated`] reports
     /// whether the query matched more records than the cap allowed.
-    async fn export(&self, query: &ListQuery, max: u64) -> Result<Export, AdapterError>;
-    async fn get(&self, id: &str) -> Result<Record, AdapterError>;
+    async fn export(&self, caller: &RowCaller, query: &ListQuery, max: u64) -> Result<Export, AdapterError>;
+    async fn get(&self, caller: &RowCaller, id: &str) -> Result<Record, AdapterError>;
     /// Read on a caller-owned transaction, used by atomic bulk mutations.
-    async fn get_in(&self, txn: &DatabaseTransaction, id: &str) -> Result<Record, AdapterError>;
+    async fn get_in(
+        &self,
+        caller: &RowCaller,
+        txn: &DatabaseTransaction,
+        id: &str,
+    ) -> Result<Record, AdapterError>;
     /// Fetch a bounded set of records by primary key for permission-checked admin relation display.
-    async fn lookup(&self, ids: &[String]) -> Result<Vec<Record>, AdapterError> {
+    async fn lookup(&self, caller: &RowCaller, ids: &[String]) -> Result<Vec<Record>, AdapterError> {
         let mut records = Vec::new();
         for id in ids {
-            match self.get(id).await {
+            match self.get(caller, id).await {
                 Ok(record) => records.push(record),
                 Err(AdapterError::NotFound) => {}
                 Err(error) => return Err(error),
@@ -76,6 +87,7 @@ pub trait ModelAdapter: Send + Sync {
     /// requires a precondition).
     async fn update(
         &self,
+        caller: &RowCaller,
         id: &str,
         payload: JsonMap,
         partial: bool,
@@ -83,6 +95,7 @@ pub trait ModelAdapter: Send + Sync {
     ) -> Result<Record, AdapterError>;
     async fn update_in(
         &self,
+        caller: &RowCaller,
         txn: &DatabaseTransaction,
         id: &str,
         payload: JsonMap,
@@ -90,9 +103,15 @@ pub trait ModelAdapter: Send + Sync {
         expected_etag: Option<&str>,
     ) -> Result<Record, AdapterError>;
     /// Conditional on `expected_etag` exactly like [`ModelAdapter::update`].
-    async fn delete(&self, id: &str, expected_etag: Option<&str>) -> Result<(), AdapterError>;
+    async fn delete(
+        &self,
+        caller: &RowCaller,
+        id: &str,
+        expected_etag: Option<&str>,
+    ) -> Result<(), AdapterError>;
     async fn delete_in(
         &self,
+        caller: &RowCaller,
         txn: &DatabaseTransaction,
         id: &str,
         expected_etag: Option<&str>,

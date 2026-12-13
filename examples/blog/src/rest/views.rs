@@ -12,8 +12,11 @@ use sea_orm::{
 };
 
 use super::permissions::PublicReadGrantedWrite;
-use super::serializers::{PostCreate, PostPatch, PostResponse, PostUpdate};
+use super::serializers::{
+    NoteCreate, NotePatch, NoteResponse, NoteUpdate, PostCreate, PostPatch, PostResponse, PostUpdate,
+};
 use super::services;
+use crate::note;
 use crate::post;
 
 pub struct PostResource;
@@ -70,6 +73,59 @@ impl ModelResource for PostResource {
     fn query_spec(&self) -> QuerySpec {
         // Defaults from the model's flags: filter by `published` (exact), search `title`, order by sortable fields.
         QuerySpec::from_meta(&<post::Model as AdminModel>::META)
+    }
+}
+
+/// Notes through REST: the row-level permissions demo (ADR-0020).
+///
+/// Model-level access is the default (`ModelPermissions`: closed until granted),
+/// and `scope` applies the same owner-only rule the admin adapter enforces via
+/// [`note::NoteOwnerPolicy`]: a caller sees — and may write — only their own
+/// notes; superusers see everything. Out-of-scope rows are 404, never 403.
+pub struct NoteResource;
+
+impl ModelResource for NoteResource {
+    type Model = note::Model;
+    type Active = note::ActiveModel;
+    type Pk = i32;
+    type Create = NoteCreate;
+    type Update = NoteUpdate;
+    type Patch = NotePatch;
+    type Response = NoteResponse;
+
+    fn to_response(&self, m: &note::Model) -> NoteResponse {
+        NoteResponse::from(m)
+    }
+
+    fn create(&self, dto: NoteCreate) -> note::ActiveModel {
+        // `owner_id` is validated (>= 1) by the DTO; the row policy then decides
+        // who can see the row, so a client assigning ownership elsewhere is not
+        // a privilege: it simply loses sight of the note.
+        note::ActiveModel { owner_id: Set(dto.owner_id), body: Set(dto.body), ..Default::default() }
+    }
+
+    fn update(&self, a: &mut note::ActiveModel, dto: NoteUpdate) {
+        a.body = Set(dto.body);
+    }
+
+    fn patch(&self, a: &mut note::ActiveModel, dto: NotePatch) {
+        if let Some(b) = dto.body.value() {
+            a.body = Set(b.clone());
+        }
+    }
+
+    /// Row-level scoping: the owner-only condition, shared with the admin's
+    /// adapter policy. Anonymous callers match no row (fail closed).
+    fn scope(&self, caller: &Caller, select: Select<note::Entity>) -> Select<note::Entity> {
+        match caller.principal() {
+            Some(p) if p.is_superuser => select,
+            Some(p) => select.filter(note::owner_condition(p.id)),
+            None => select.filter(note::owner_condition(-1)),
+        }
+    }
+
+    fn query_spec(&self) -> QuerySpec {
+        QuerySpec::from_meta(&<note::Model as AdminModel>::META)
     }
 }
 

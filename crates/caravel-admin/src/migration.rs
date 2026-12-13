@@ -12,7 +12,7 @@ use sea_orm_migration::prelude::*;
 /// }
 /// ```
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-    vec![Box::new(CreateAdminAuth), Box::new(PermissionsAndAudit)]
+    vec![Box::new(CreateAdminAuth), Box::new(PermissionsAndAudit), Box::new(Groups)]
 }
 
 struct CreateAdminAuth;
@@ -187,3 +187,112 @@ impl MigrationTrait for PermissionsAndAudit {
 
 #[derive(DeriveIden)]
 struct IsSuperuser;
+
+// ---- 3: groups (ADR-0020) ---------------------------------------------------------------------
+
+struct Groups;
+
+impl MigrationName for Groups {
+    fn name(&self) -> &str {
+        "m20260103_000000_caravel_admin_groups"
+    }
+}
+
+#[derive(DeriveIden)]
+enum AdminGroups {
+    Table,
+    Id,
+    Name,
+    CreatedAt,
+}
+
+#[derive(DeriveIden)]
+enum AdminGroupPermissions {
+    Table,
+    Id,
+    GroupId,
+    ModelSlug,
+    Action,
+}
+
+#[derive(DeriveIden)]
+enum AdminUserGroups {
+    Table,
+    Id,
+    UserId,
+    GroupId,
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Groups {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table(AdminGroups::Table)
+                .col(ColumnDef::new(AdminGroups::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(AdminGroups::Name).string_len(100).not_null().unique_key())
+                .col(ColumnDef::new(AdminGroups::CreatedAt).big_integer().not_null())
+                .to_owned(),
+        )
+        .await?;
+        // Foreign keys are declared for PostgreSQL but not relied on: SQLite does not enforce
+        // them unless a connection enables them, so deletes are explicit and transactional.
+        m.create_table(
+            Table::create()
+                .table(AdminGroupPermissions::Table)
+                .col(
+                    ColumnDef::new(AdminGroupPermissions::Id)
+                        .integer()
+                        .not_null()
+                        .auto_increment()
+                        .primary_key(),
+                )
+                .col(ColumnDef::new(AdminGroupPermissions::GroupId).integer().not_null())
+                .col(ColumnDef::new(AdminGroupPermissions::ModelSlug).string_len(100).not_null())
+                .col(ColumnDef::new(AdminGroupPermissions::Action).string_len(10).not_null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AdminGroupPermissions::Table, AdminGroupPermissions::GroupId)
+                        .to(AdminGroups::Table, AdminGroups::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .index(
+                    Index::create()
+                        .col(AdminGroupPermissions::GroupId)
+                        .col(AdminGroupPermissions::ModelSlug)
+                        .col(AdminGroupPermissions::Action)
+                        .unique(),
+                )
+                .to_owned(),
+        )
+        .await?;
+        m.create_table(
+            Table::create()
+                .table(AdminUserGroups::Table)
+                .col(ColumnDef::new(AdminUserGroups::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(AdminUserGroups::UserId).integer().not_null())
+                .col(ColumnDef::new(AdminUserGroups::GroupId).integer().not_null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AdminUserGroups::Table, AdminUserGroups::UserId)
+                        .to(AdminUsers::Table, AdminUsers::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AdminUserGroups::Table, AdminUserGroups::GroupId)
+                        .to(AdminGroups::Table, AdminGroups::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .index(Index::create().col(AdminUserGroups::UserId).col(AdminUserGroups::GroupId).unique())
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table(AdminUserGroups::Table).to_owned()).await?;
+        m.drop_table(Table::drop().table(AdminGroupPermissions::Table).to_owned()).await?;
+        m.drop_table(Table::drop().table(AdminGroups::Table).to_owned()).await
+    }
+}

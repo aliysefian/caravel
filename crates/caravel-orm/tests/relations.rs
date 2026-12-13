@@ -1,4 +1,4 @@
-use caravel_orm::{AdapterError, AdminModel, ModelAdapter, SeaAdapter, check_schema};
+use caravel_orm::{AdapterError, AdminModel, ModelAdapter, RowCaller, SeaAdapter, check_schema};
 use caravel_orm::{
     sea_orm::{ConnectionTrait, QueryFilter, entity::prelude::*},
     serde_json::{Value, json},
@@ -196,7 +196,10 @@ async fn one_to_one_enforces_uniqueness_and_loads_both_directions() {
     let profile = p.find_related(profile::Entity).one(&t.db).await.unwrap().unwrap();
     assert_eq!(profile.bio, "First");
     assert_eq!(profile.find_related(person::Entity).one(&t.db).await.unwrap().unwrap().name, "Ada");
-    assert!(matches!(people.delete(id, None).await, Err(AdapterError::Validation(_))));
+    assert!(matches!(
+        people.delete(&RowCaller::anonymous(), id, None).await,
+        Err(AdapterError::Validation(_))
+    ));
     assert!(check_schema::<profile::Model>(&t.db).await.unwrap().is_empty());
 }
 
@@ -225,11 +228,14 @@ async fn many_to_many_links_are_unique_queryable_and_removed_on_delete() {
     let label = label::Entity::find().filter(label::Column::Id.eq(l_id)).one(&t.db).await.unwrap().unwrap();
     assert_eq!(label.find_related(article::Entity).all(&t.db).await.unwrap()[0].title, "Rust");
     assert!(check_schema::<article_label::Model>(&t.db).await.unwrap().is_empty());
-    links.delete(link["id"].as_i64().unwrap(), None).await.unwrap();
+    links.delete(&RowCaller::anonymous(), link["id"].as_i64().unwrap(), None).await.unwrap();
     assert!(article.find_related(label::Entity).all(&t.db).await.unwrap().is_empty());
     links.create(object(json!({"article_id": a_id, "label_id": l_id}))).await.unwrap();
-    articles.delete(a_id, None).await.unwrap();
-    assert_eq!(links.list(&caravel_orm::ListQuery::default()).await.unwrap().total, 0);
+    articles.delete(&RowCaller::anonymous(), a_id, None).await.unwrap();
+    assert_eq!(
+        links.list(&RowCaller::anonymous(), &caravel_orm::ListQuery::default()).await.unwrap().total,
+        0
+    );
 }
 
 #[tokio::test]

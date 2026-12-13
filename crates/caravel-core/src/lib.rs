@@ -6,13 +6,15 @@
 //! * static model metadata ([`ModelMeta`], [`FieldMeta`]),
 //! * server-side payload validation ([`validate_payload`]),
 //! * list-query allowlisting ([`ListQuery`]),
-//! * the object-safe, type-erased CRUD trait ([`ModelAdapter`]).
+//! * the object-safe, type-erased CRUD trait ([`ModelAdapter`]),
+//! * row-level permission hooks ([`RowPolicy`], ADR-0020).
 
 mod adapter;
 mod error;
 mod etag;
 mod meta;
 mod query;
+mod row_policy;
 mod validate;
 
 pub use adapter::{Export, MAX_BULK_ITEMS, MAX_EXPORT_ROWS, ModelAdapter, Page, Record};
@@ -22,6 +24,7 @@ pub use meta::{ChoiceMeta, FieldKind, FieldMeta, ForeignKeyMeta, ModelMeta};
 pub use query::{
     DEFAULT_PER_PAGE, Filter, FilterOperator, ListQuery, MAX_PER_PAGE, SortDirection, supports_range,
 };
+pub use row_policy::{RowCaller, RowOp, RowPolicy};
 pub use validate::{PayloadMode, validate_payload, validate_record};
 
 /// JSON object used for record payloads.

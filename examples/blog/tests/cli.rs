@@ -139,6 +139,132 @@ async fn grant_revoke_and_permissions_commands_work_and_are_audited() {
 }
 
 #[tokio::test]
+async fn group_commands_work_and_are_audited() {
+    use caravel_admin::{audit::entity as audit_log, auth};
+    use sea_orm::EntityTrait;
+
+    let t = TestDatabase::new().await;
+    let url = t.url.clone();
+    assert_eq!(run_with::<Blog>(args(&url, &["migrate"])).await, ExitCode::SUCCESS);
+    let db = caravel_orm::connect(&url).await.unwrap();
+    auth::create_user(&db, "carol", "a long enough password", false).await.unwrap();
+
+    // Hostile and duplicate group names are rejected.
+    for bad in [
+        ["creategroup", "--name", "Bad Name"],
+        ["creategroup", "--name", ""],
+        ["creategroup", "--name", &"x".repeat(101)],
+    ] {
+        assert_eq!(run_with::<Blog>(args(&url, &bad)).await, ExitCode::FAILURE, "{bad:?}");
+    }
+    assert_eq!(run_with::<Blog>(args(&url, &["creategroup", "--name", "editors"])).await, ExitCode::SUCCESS);
+    assert_eq!(
+        run_with::<Blog>(args(&url, &["creategroup", "--name", "editors"])).await,
+        ExitCode::FAILURE,
+        "duplicate"
+    );
+    // Membership and grants against unknown groups/users fail.
+    assert_eq!(
+        run_with::<Blog>(args(&url, &["addgroup", "--username", "carol", "--group", "ghost"])).await,
+        ExitCode::FAILURE
+    );
+    assert_eq!(
+        run_with::<Blog>(args(&url, &["addgroup", "--username", "nobody", "--group", "editors"])).await,
+        ExitCode::FAILURE
+    );
+    assert_eq!(
+        run_with::<Blog>(args(
+            &url,
+            &["groupgrant", "--group", "ghost", "--model", "posts", "--actions", "view"]
+        ))
+        .await,
+        ExitCode::FAILURE
+    );
+    // An unregistered model is rejected, not silently stored.
+    assert_eq!(
+        run_with::<Blog>(args(
+            &url,
+            &["groupgrant", "--group", "editors", "--model", "ghost", "--actions", "view"]
+        ))
+        .await,
+        ExitCode::FAILURE
+    );
+    assert_eq!(
+        run_with::<Blog>(args(
+            &url,
+            &["groupgrant", "--group", "editors", "--model", "posts", "--actions", "view,destroy"]
+        ))
+        .await,
+        ExitCode::FAILURE
+    );
+
+    assert_eq!(
+        run_with::<Blog>(args(
+            &url,
+            &["groupgrant", "--group", "editors", "--model", "posts", "--actions", "all"]
+        ))
+        .await,
+        ExitCode::SUCCESS
+    );
+    assert_eq!(
+        run_with::<Blog>(args(&url, &["addgroup", "--username", "carol", "--group", "editors"])).await,
+        ExitCode::SUCCESS
+    );
+    // Idempotent membership: no duplicate, no second audit entry.
+    assert_eq!(
+        run_with::<Blog>(args(&url, &["addgroup", "--username", "carol", "--group", "editors"])).await,
+        ExitCode::SUCCESS
+    );
+
+    let (_, grants) = caravel_admin::permissions::describe(&db, "carol").await.unwrap();
+    assert_eq!(grants.len(), 4, "all actions via the group");
+    assert!(grants.iter().all(|(_, _, via)| via.as_deref() == Some("editors")));
+    assert_eq!(
+        run_with::<Blog>(args(&url, &["permissions", "--username", "carol"])).await,
+        ExitCode::SUCCESS
+    );
+
+    // Revoking one action and leaving the group both take effect.
+    assert_eq!(
+        run_with::<Blog>(args(
+            &url,
+            &["grouprevoke", "--group", "editors", "--model", "posts", "--actions", "delete"]
+        ))
+        .await,
+        ExitCode::SUCCESS
+    );
+    assert_eq!(caravel_admin::permissions::describe(&db, "carol").await.unwrap().1.len(), 3);
+    assert_eq!(
+        run_with::<Blog>(args(&url, &["removegroup", "--username", "carol", "--group", "editors"])).await,
+        ExitCode::SUCCESS
+    );
+    assert_eq!(
+        run_with::<Blog>(args(&url, &["removegroup", "--username", "carol", "--group", "editors"])).await,
+        ExitCode::SUCCESS,
+        "idempotent"
+    );
+    assert!(caravel_admin::permissions::describe(&db, "carol").await.unwrap().1.is_empty());
+
+    // Deleting the group removes its grant rows too.
+    assert_eq!(run_with::<Blog>(args(&url, &["deletegroup", "--name", "editors"])).await, ExitCode::SUCCESS);
+    assert_eq!(run_with::<Blog>(args(&url, &["deletegroup", "--name", "editors"])).await, ExitCode::FAILURE);
+
+    let log = audit_log::Entity::find().all(&db).await.unwrap();
+    let events: Vec<_> = log.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(
+        events,
+        [
+            "group_created",
+            "group_permission_granted",
+            "group_joined",
+            "group_permission_revoked",
+            "group_left",
+            "group_deleted",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn runserver_rejects_a_malformed_redis_url_at_startup() {
     let t = TestDatabase::new().await;
     assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);

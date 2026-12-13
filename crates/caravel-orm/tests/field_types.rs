@@ -1,5 +1,5 @@
 use caravel_orm::{
-    AdapterError, AdminModel, FieldKind, ModelAdapter, SeaAdapter, check_schema,
+    AdapterError, AdminModel, FieldKind, ModelAdapter, RowCaller, SeaAdapter, check_schema,
     sea_orm::{ConnectionTrait, entity::prelude::*},
     serde_json::{Value, json},
     testing::TestDatabase,
@@ -105,10 +105,18 @@ async fn extended_types_crud_roundtrip_and_validate() {
     assert_eq!(created["amount"], "1234.5");
     assert_eq!(created["status"], "draft");
     assert_eq!(created["metadata"]["source"], "test");
-    assert_eq!(adapter.get(id).await.unwrap(), created);
+    assert_eq!(adapter.get(&RowCaller::anonymous(), id).await.unwrap(), created);
 
-    let updated =
-        adapter.update(id, obj(json!({"amount": "10.25", "status": "published"})), true, None).await.unwrap();
+    let updated = adapter
+        .update(
+            &RowCaller::anonymous(),
+            id,
+            obj(json!({"amount": "10.25", "status": "published"})),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
     assert_eq!(updated["amount"], "10.25");
     assert_eq!(updated["status"], "published");
 
@@ -119,15 +127,18 @@ async fn extended_types_crud_roundtrip_and_validate() {
         ("amount", json!({"amount": "123456789.99"})),
         ("status", json!({"status": "hidden"})),
     ] {
-        let error = adapter.update(id, obj(bad), true, None).await.unwrap_err();
+        let error = adapter.update(&RowCaller::anonymous(), id, obj(bad), true, None).await.unwrap_err();
         match error {
             AdapterError::Validation(errors) => assert!(errors.get(field).is_some(), "{field}"),
             other => panic!("expected validation error for {field}, got {other:?}"),
         }
     }
 
-    adapter.delete(id, None).await.unwrap();
-    assert!(matches!(ModelAdapter::get(&adapter, id).await, Err(AdapterError::NotFound)));
+    adapter.delete(&RowCaller::anonymous(), id, None).await.unwrap();
+    assert!(matches!(
+        ModelAdapter::get(&adapter, &RowCaller::anonymous(), id).await,
+        Err(AdapterError::NotFound)
+    ));
 }
 
 #[tokio::test]

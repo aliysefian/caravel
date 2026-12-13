@@ -11,6 +11,7 @@ pub mod audit;
 pub mod auth;
 mod config;
 mod export;
+pub mod groups;
 mod maintenance;
 mod migration;
 pub mod openapi;

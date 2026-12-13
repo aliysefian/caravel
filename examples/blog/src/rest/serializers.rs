@@ -9,6 +9,7 @@ use caravel_rest::{Patch, Validate, ValidationErrors};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::note;
 use crate::post;
 
 pub const TITLE_MAX: usize = 200;
@@ -85,5 +86,72 @@ pub struct PostResponse {
 impl From<&post::Model> for PostResponse {
     fn from(m: &post::Model) -> Self {
         Self { id: m.id, title: m.title.clone(), content: m.content.clone(), published: m.published }
+    }
+}
+
+// ----- notes (row-level permissions demo, ADR-0020) -----
+
+/// Notes are owner-only rows: `NoteResource::scope` hides every note whose
+/// `owner_id` is not the caller's (superusers see all). Ownership is assigned
+/// once, at creation: `owner_id` is deliberately absent from update/patch, so
+/// notes cannot be transferred through the API (staff can via the admin).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteCreate {
+    #[schema(minimum = 1, example = 1)]
+    pub owner_id: i32,
+    pub body: String,
+}
+
+impl Validate for NoteCreate {
+    fn validate(&self, e: &mut ValidationErrors) {
+        if self.owner_id < 1 {
+            e.add("owner_id", "A value less than 1 is not a valid user id.");
+        }
+    }
+}
+
+/// `PUT`: full replacement of the writable fields. `owner_id` is not writable.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteUpdate {
+    pub body: String,
+}
+
+impl Validate for NoteUpdate {
+    fn validate(&self, _e: &mut ValidationErrors) {
+        // `body` is free text: the same rule the admin applies (`text, blank`).
+    }
+}
+
+/// `PATCH`: absent fields are left alone; `body` is not nullable.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotePatch {
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub body: Patch<String>,
+}
+
+impl Validate for NotePatch {
+    fn validate(&self, e: &mut ValidationErrors) {
+        if self.body.is_null() {
+            e.add("body", "This field may not be null.");
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NoteResponse {
+    #[schema(read_only)]
+    pub id: i32,
+    #[schema(read_only)]
+    pub owner_id: i32,
+    pub body: String,
+}
+
+impl From<&note::Model> for NoteResponse {
+    fn from(m: &note::Model) -> Self {
+        Self { id: m.id, owner_id: m.owner_id, body: m.body.clone() }
     }
 }

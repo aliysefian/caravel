@@ -88,9 +88,45 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Forwarded to the project: show a user's privileges.
+    /// Forwarded to the project: show a user's privileges (direct grants and which come from groups).
     #[command(disable_help_flag = true)]
     Permissions {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: create a group (a named bundle of grants).
+    #[command(disable_help_flag = true)]
+    Creategroup {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: delete a group, its memberships and its grants.
+    #[command(disable_help_flag = true)]
+    Deletegroup {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: grant actions on a model to a group.
+    #[command(disable_help_flag = true)]
+    Groupgrant {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: remove actions on a model from a group.
+    #[command(disable_help_flag = true)]
+    Grouprevoke {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: add a user to a group.
+    #[command(disable_help_flag = true)]
+    Addgroup {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: remove a user from a group.
+    #[command(disable_help_flag = true)]
+    Removegroup {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -135,6 +171,12 @@ fn main() -> ExitCode {
         Cmd::Grant { args } => forward("grant", args),
         Cmd::Revoke { args } => forward("revoke", args),
         Cmd::Permissions { args } => forward("permissions", args),
+        Cmd::Creategroup { args } => forward("creategroup", args),
+        Cmd::Deletegroup { args } => forward("deletegroup", args),
+        Cmd::Groupgrant { args } => forward("groupgrant", args),
+        Cmd::Grouprevoke { args } => forward("grouprevoke", args),
+        Cmd::Addgroup { args } => forward("addgroup", args),
+        Cmd::Removegroup { args } => forward("removegroup", args),
     }
 }
 

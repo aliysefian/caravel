@@ -3,7 +3,7 @@
 
 use caravel_core::{Filter, FilterOperator, SortDirection};
 use caravel_orm::{
-    AdapterError, AdminModel, ListQuery, ModelAdapter, SeaAdapter, check_schema, etag,
+    AdapterError, AdminModel, ListQuery, ModelAdapter, RowCaller, SeaAdapter, check_schema, etag,
     sea_orm::{ConnectionTrait, entity::prelude::*},
     serde_json::{Value, json},
     testing::TestDatabase,
@@ -86,22 +86,28 @@ async fn crud_roundtrip() {
     assert_eq!(created["score"], Value::Null);
     assert_eq!(created["internal"], "x");
 
-    let got = a.get(1).await.unwrap();
+    let got = a.get(&RowCaller::anonymous(), 1).await.unwrap();
     assert_eq!(got, created);
 
-    let patched = a.update(1, obj(json!({"pinned":true,"score":7})), true, None).await.unwrap();
+    let patched = a
+        .update(&RowCaller::anonymous(), 1, obj(json!({"pinned":true,"score":7})), true, None)
+        .await
+        .unwrap();
     assert_eq!(patched["pinned"], true);
     assert_eq!(patched["score"], 7);
     assert_eq!(patched["title"], "first");
 
     // Full replacement needs every required field.
-    let err = a.update(1, obj(json!({"title":"x"})), false, None).await.unwrap_err();
+    let err = a.update(&RowCaller::anonymous(), 1, obj(json!({"title":"x"})), false, None).await.unwrap_err();
     assert!(matches!(err, AdapterError::Validation(_)));
 
-    a.delete(1, None).await.unwrap();
-    assert!(matches!(a.get(1).await, Err(AdapterError::NotFound)));
-    assert!(matches!(a.delete(1, None).await, Err(AdapterError::NotFound)));
-    assert!(matches!(a.update(1, obj(json!({"title":"x"})), true, None).await, Err(AdapterError::NotFound)));
+    a.delete(&RowCaller::anonymous(), 1, None).await.unwrap();
+    assert!(matches!(a.get(&RowCaller::anonymous(), 1).await, Err(AdapterError::NotFound)));
+    assert!(matches!(a.delete(&RowCaller::anonymous(), 1, None).await, Err(AdapterError::NotFound)));
+    assert!(matches!(
+        a.update(&RowCaller::anonymous(), 1, obj(json!({"title":"x"})), true, None).await,
+        Err(AdapterError::NotFound)
+    ));
 }
 
 #[tokio::test]
@@ -120,7 +126,7 @@ async fn create_rejects_invalid_and_mass_assignment() {
             other => panic!("{payload} -> {other:?}"),
         }
     }
-    assert_eq!(a.list(&ListQuery::default()).await.unwrap().total, 0);
+    assert_eq!(a.list(&RowCaller::anonymous(), &ListQuery::default()).await.unwrap().total, 0);
 }
 
 #[tokio::test]
@@ -133,77 +139,100 @@ async fn list_pagination_sort_filter_search() {
     }
     a.create(obj(json!({"title":"100%_sure","body":"b","pinned":false}))).await.unwrap();
 
-    let p = a.list(&ListQuery { per_page: 3, page: 2, ..Default::default() }).await.unwrap();
+    let p = a
+        .list(&RowCaller::anonymous(), &ListQuery { per_page: 3, page: 2, ..Default::default() })
+        .await
+        .unwrap();
     assert_eq!((p.total, p.results.len()), (8, 3));
     assert_eq!(p.results[0]["id"], 5); // default sort is newest first
 
     let asc = a
-        .list(&ListQuery { sort: Some(("id".into(), SortDirection::Asc)), per_page: 2, ..Default::default() })
+        .list(
+            &RowCaller::anonymous(),
+            &ListQuery { sort: Some(("id".into(), SortDirection::Asc)), per_page: 2, ..Default::default() },
+        )
         .await
         .unwrap();
     assert_eq!(asc.results[0]["id"], 1);
 
     let pinned = a
-        .list(&ListQuery {
-            filters: vec![Filter {
-                field: "pinned".into(),
-                operator: FilterOperator::Exact,
-                values: vec!["true".into()],
-            }],
-            ..Default::default()
-        })
+        .list(
+            &RowCaller::anonymous(),
+            &ListQuery {
+                filters: vec![Filter {
+                    field: "pinned".into(),
+                    operator: FilterOperator::Exact,
+                    values: vec!["true".into()],
+                }],
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(pinned.total, 4);
 
     let either = a
-        .list(&ListQuery {
-            filters: vec![Filter {
-                field: "pinned".into(),
-                operator: FilterOperator::Exact,
-                values: vec!["true".into(), "false".into()],
-            }],
-            ..Default::default()
-        })
+        .list(
+            &RowCaller::anonymous(),
+            &ListQuery {
+                filters: vec![Filter {
+                    field: "pinned".into(),
+                    operator: FilterOperator::Exact,
+                    values: vec!["true".into(), "false".into()],
+                }],
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(either.total, 8);
 
     let score_range = a
-        .list(&ListQuery {
-            filters: vec![
-                Filter { field: "score".into(), operator: FilterOperator::Gte, values: vec!["2".into()] },
-                Filter { field: "score".into(), operator: FilterOperator::Lte, values: vec!["4".into()] },
-            ],
-            ..Default::default()
-        })
+        .list(
+            &RowCaller::anonymous(),
+            &ListQuery {
+                filters: vec![
+                    Filter { field: "score".into(), operator: FilterOperator::Gte, values: vec!["2".into()] },
+                    Filter { field: "score".into(), operator: FilterOperator::Lte, values: vec!["4".into()] },
+                ],
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(score_range.total, 3);
 
     assert!(matches!(
-        a.list(&ListQuery {
-            filters: vec![Filter {
-                field: "pinned".into(),
-                operator: FilterOperator::Gte,
-                values: vec!["false".into()],
-            }],
-            ..Default::default()
-        })
+        a.list(
+            &RowCaller::anonymous(),
+            &ListQuery {
+                filters: vec![Filter {
+                    field: "pinned".into(),
+                    operator: FilterOperator::Gte,
+                    values: vec!["false".into()],
+                }],
+                ..Default::default()
+            }
+        )
         .await,
         Err(AdapterError::BadRequest(_))
     ));
 
     // LIKE wildcards in user input are literal.
     for (term, expected) in [("n3", 1), ("N", 7), ("100%", 1), ("%", 1), ("_", 1), ("zzz", 0)] {
-        let r = a.list(&ListQuery { search: Some(term.into()), ..Default::default() }).await.unwrap();
+        let r = a
+            .list(&RowCaller::anonymous(), &ListQuery { search: Some(term.into()), ..Default::default() })
+            .await
+            .unwrap();
         assert_eq!(r.total, expected, "search {term:?}");
     }
 
-    let beyond = a.list(&ListQuery { page: 99, ..Default::default() }).await.unwrap();
+    let beyond =
+        a.list(&RowCaller::anonymous(), &ListQuery { page: 99, ..Default::default() }).await.unwrap();
     assert!(beyond.results.is_empty());
     assert!(matches!(
-        a.list(&ListQuery { page: u64::MAX, per_page: 100, ..Default::default() }).await,
+        a.list(&RowCaller::anonymous(), &ListQuery { page: u64::MAX, per_page: 100, ..Default::default() })
+            .await,
         Err(AdapterError::BadRequest(_))
     ));
 }
@@ -218,19 +247,20 @@ async fn export_is_bounded_and_reports_truncation() {
     }
 
     // Default order is newest first; the cap keeps the first `max` rows and flags truncation.
-    let ex = a.export(&ListQuery::default(), 3).await.unwrap();
+    let ex = a.export(&RowCaller::anonymous(), &ListQuery::default(), 3).await.unwrap();
     assert_eq!(ex.records.len(), 3);
     assert!(ex.truncated);
     assert_eq!(ex.records[0]["id"], 7);
 
     // At or above the row count: everything is exported, nothing is flagged.
-    let ex = a.export(&ListQuery::default(), 100).await.unwrap();
+    let ex = a.export(&RowCaller::anonymous(), &ListQuery::default(), 100).await.unwrap();
     assert_eq!(ex.records.len(), 7);
     assert!(!ex.truncated);
 
     // Filters and sort use the same allowlists and semantics as listing.
     let ex = a
         .export(
+            &RowCaller::anonymous(),
             &ListQuery {
                 filters: vec![Filter {
                     field: "pinned".into(),
@@ -247,7 +277,11 @@ async fn export_is_bounded_and_reports_truncation() {
     assert!(!ex.truncated);
 
     let ex = a
-        .export(&ListQuery { sort: Some(("id".into(), SortDirection::Asc)), ..Default::default() }, 100)
+        .export(
+            &RowCaller::anonymous(),
+            &ListQuery { sort: Some(("id".into(), SortDirection::Asc)), ..Default::default() },
+            100,
+        )
         .await
         .unwrap();
     assert_eq!(ex.records.len(), 7);
@@ -256,8 +290,12 @@ async fn export_is_bounded_and_reports_truncation() {
 
     // The same hostile input the list endpoint rejects is rejected here too.
     assert!(matches!(
-        a.export(&ListQuery { sort: Some(("nope".into(), SortDirection::Asc)), ..Default::default() }, 100)
-            .await,
+        a.export(
+            &RowCaller::anonymous(),
+            &ListQuery { sort: Some(("nope".into(), SortDirection::Asc)), ..Default::default() },
+            100
+        )
+        .await,
         Err(AdapterError::BadRequest(_))
     ));
 }
@@ -297,14 +335,17 @@ async fn sql_injection_attempts_are_inert() {
             ..Default::default()
         },
     ] {
-        let r = a.list(&q).await;
+        let r = a.list(&RowCaller::anonymous(), &q).await;
         assert!(matches!(r, Ok(_) | Err(AdapterError::BadRequest(_))), "{r:?}");
     }
-    let s = a.list(&ListQuery { search: Some(evil.into()), ..Default::default() }).await.unwrap();
+    let s = a
+        .list(&RowCaller::anonymous(), &ListQuery { search: Some(evil.into()), ..Default::default() })
+        .await
+        .unwrap();
     assert_eq!(s.total, 0); // searchable is title only; no match, no error
 
     // Table survived and the evil body round-trips verbatim.
-    assert_eq!(a.get(1).await.unwrap()["body"], evil);
+    assert_eq!(a.get(&RowCaller::anonymous(), 1).await.unwrap()["body"], evil);
     t.db.execute_unprepared("SELECT count(*) FROM notes").await.unwrap();
 }
 
@@ -315,22 +356,22 @@ async fn conditional_writes_detect_changes_atomically() {
     let tag = etag(&c);
 
     // Matching etag: write succeeds and the etag moves.
-    let u = a.update(1, obj(json!({"title":"v2"})), true, Some(&tag)).await.unwrap();
+    let u = a.update(&RowCaller::anonymous(), 1, obj(json!({"title":"v2"})), true, Some(&tag)).await.unwrap();
     assert_ne!(etag(&u), tag);
     // Stale etag: rejected, nothing written.
     assert!(matches!(
-        a.update(1, obj(json!({"title":"v3"})), true, Some(&tag)).await,
+        a.update(&RowCaller::anonymous(), 1, obj(json!({"title":"v3"})), true, Some(&tag)).await,
         Err(AdapterError::Conflict)
     ));
-    assert!(matches!(a.delete(1, Some(&tag)).await, Err(AdapterError::Conflict)));
-    assert_eq!(a.get(1).await.unwrap()["title"], "v2");
+    assert!(matches!(a.delete(&RowCaller::anonymous(), 1, Some(&tag)).await, Err(AdapterError::Conflict)));
+    assert_eq!(a.get(&RowCaller::anonymous(), 1).await.unwrap()["title"], "v2");
     // Unknown id is NotFound, not Conflict.
     assert!(matches!(
-        a.update(9, obj(json!({"title":"x"})), true, Some(&tag)).await,
+        a.update(&RowCaller::anonymous(), 9, obj(json!({"title":"x"})), true, Some(&tag)).await,
         Err(AdapterError::NotFound)
     ));
-    assert!(matches!(a.delete(9, Some(&tag)).await, Err(AdapterError::NotFound)));
-    a.delete(1, Some(&etag(&u))).await.unwrap();
+    assert!(matches!(a.delete(&RowCaller::anonymous(), 9, Some(&tag)).await, Err(AdapterError::NotFound)));
+    a.delete(&RowCaller::anonymous(), 1, Some(&etag(&u))).await.unwrap();
 }
 
 #[tokio::test]
@@ -343,7 +384,14 @@ async fn racing_writers_with_the_same_etag_cannot_both_win() {
         let writers = (0..8).map(|i| {
             let (a, tag) = (a.clone(), tag.clone());
             tokio::spawn(async move {
-                a.update(id, obj(json!({"title": format!("w{i}")})), true, Some(&tag)).await
+                a.update(
+                    &RowCaller::anonymous(),
+                    id,
+                    obj(json!({"title": format!("w{i}")})),
+                    true,
+                    Some(&tag),
+                )
+                .await
             })
         });
         let mut wins = 0;
