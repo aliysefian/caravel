@@ -45,9 +45,22 @@ CI runs the same commands ([.github/workflows/ci.yml](.github/workflows/ci.yml))
 * **Don't claim what isn't tested.** Add limitations to `docs/known-issues.md`. Never commit benchmark numbers that
   were not produced by `bench/run.sh`, with their `environment.txt`.
 * **Significant decisions get an ADR** in `docs/adr/` (copy the structure of an existing one).
-* **No new framework crate** without an ADR and prior agreement (the limit is six).
+* **No new framework crate** without an ADR and prior agreement (the limit is eight: `core`, `http`, `orm`, `macros`,
+  `admin`, `cli`, `tasks`, `rest`; a ninth, `caravel-auth`, is Proposed as ADR-0021 and authorizes nothing until Accepted).
 * Frontend components under `src/components/ui/` come from shadcn; check their imports (see ADR-0002). Everything else in
   the UI must stay model-agnostic.
+
+## Release and versioning (ADR-0022)
+
+* All framework crates share one version (`[workspace.package].version`) and are released together, even if a crate did
+  not change. SemVer applies from `0.1.0`: while in `0.x`, breaking changes bump the minor version.
+* The MSRV (`rust-version`, 1.98 today) may rise in a minor release, never in a patch; the CHANGELOG says so.
+* A release moves `[Unreleased]` under a dated CHANGELOG heading; no release without a CHANGELOG section, and no
+  CHANGELOG line that is not covered by a test or a doc. The release workflow publishes crates in dependency order
+  (`core`, `macros`, `http`, `orm`, `admin`, `tasks`, `rest`, `cli`) after a `cargo publish --dry-run` pass, builds the
+  UI first, and attaches attested CLI binaries to the GitHub Release.
+* Once published: never rename an applied migration and never break a published API without a minor bump.
+  `SECURITY.md` names the supported versions.
 
 ## Commits and pull requests
 

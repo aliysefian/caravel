@@ -8,6 +8,13 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Changed — release policy accepted (2026-12-13)
+
+* ADR-0022 (release and publication process) is **Accepted** (task M4-10): framework crates share one lockstep
+  version and are published together; SemVer applies from `0.1.0` (breaking changes bump the minor while `0.x`); the
+  MSRV may rise only in a minor release. The policy is written into `CONTRIBUTING.md`. Nothing is published yet —
+  packaging (`caravel-admin` embedding `frontend/dist`) and the release workflow are the next tasks (M4-11…13).
+
 ### Added — row-policy create hook (2026-12-13)
 
 * `RowPolicy::on_create` (task M4-31, amending ADR-0020): runs with the caller on every create, after field validation

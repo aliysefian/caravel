@@ -129,7 +129,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | `caravel new` scaffold | Done | path dependencies; `scaffold_e2e` compiles and migrates the result |
 | Project commands (`migrate`, `runserver`, users, permissions) | Done | `blog/tests/cli.rs` |
 | Global tool forwards project commands | Done | runs `cargo run -- <cmd>` in the current directory |
-| Published crates (crates.io) | Planned | roadmap M4 (ADR-0022 proposed, tasks M4-10…13) |
+| Published crates (crates.io) | Planned | roadmap M4 (ADR-0022 accepted, tasks M4-10…13) |
 | CI workflow | Done | frontend, Rust on SQLite/PostgreSQL/Rust 1.98, macOS, release smoke on both databases, browser tests on both databases; fails if a service-backed test is skipped. Green on GitHub since 2026-12-13 ([run](https://github.com/aliysefian/caravel/actions/runs/49152212041)); the workflow did not run between 2026-12-09 and 2026-12-13 (unparsable file, now guarded by `scripts/check-workflows.py`) |
 | Benchmark harness | Done | measured results with environment details in `bench/README.md`; the SQLite-pool anomaly is explained (ADR-0017). Cross-framework authenticated and write workloads are not measured (task M4-25) |
-| Release process, MSRV policy | Partial | Rust 1.98 declared and checked in CI; release process is M4 (ADR-0022 proposed) |
+| Release process, MSRV policy | Partial | Rust 1.98 declared and checked in CI; version/MSRV policy accepted (ADR-0022, CONTRIBUTING.md); publication is M4 (tasks M4-11…13) |

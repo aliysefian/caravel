@@ -1,6 +1,6 @@
 # ADR-0022: Release and publication process
 
-**Status:** Proposed (2026-12-13). Gates tasks M4-10…M4-14 in [docs/tasks.md](../tasks.md).
+**Status:** Accepted (2026-12-13). Gates tasks M4-10…M4-14 in [docs/tasks.md](../tasks.md).
 
 ## Context
 
@@ -9,7 +9,7 @@ Nothing is published. Generated projects depend on the framework by path (`carav
 `SECURITY.md` says only `main` receives fixes. Until outsiders can `cargo install caravel-cli`, every later milestone
 is tested only by the people who build from source.
 
-## Decision (proposed)
+## Decision
 
 ### Versions
 

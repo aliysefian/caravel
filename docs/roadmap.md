@@ -75,8 +75,8 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 ## M4 — Beyond one box: identity, distribution, operations ⏸
 
 Goal: Caravel can be installed with `cargo install`, authenticate callers that are not admin staff, and be operated
-(scheduled jobs, TLS everywhere) without reading the source. Four decisions gate this milestone; each has a **Proposed**
-ADR ready for review:
+(scheduled jobs, TLS everywhere) without reading the source. Four decisions gate this milestone; each has an ADR ready
+for review (**0022 Accepted**, 0021/0023/0024 Proposed — a Proposed ADR authorizes nothing):
 
 | Decision | ADR | Unblocks |
 |---|---|---|
@@ -92,7 +92,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   rate-limited issuance) behind the existing `Authenticator` trait; optional TOTP; admin-issued single-use recovery links
   (email-based recovery waits for M5's email backend)
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); nested relation writes (explicit, allowlisted)
-* ⏸ **Distribution** (ADR-0022): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`
+* 🔧 **Distribution** (ADR-0022, accepted): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`
   works without `--framework-path`; `v0.1.0` tagged with changelog, provenance attestations and a security-advisory process
 * ⏸ **Operations** (ADR-0023): declared cron-style schedules with single-enqueuer locking; read-only jobs dashboard in the
   admin with superuser retry/cancel and audit; TLS to Redis (`rediss://`); MySQL/MariaDB as a third backend (P2)
