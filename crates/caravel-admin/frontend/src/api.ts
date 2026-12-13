@@ -180,6 +180,26 @@ export interface ListParams {
   ranges: Record<string, { gte?: string; lte?: string }>
 }
 
+/** The query parameters shared by listing and export: sort, search, filters. */
+function listQuery(p: Pick<ListParams, 'sort' | 'search' | 'filters' | 'ranges'>): URLSearchParams {
+  const q = new URLSearchParams()
+  if (p.sort) q.set('sort', p.sort)
+  if (p.search) q.set('q', p.search)
+  for (const [k, values] of Object.entries(p.filters)) {
+    for (const value of values) if (value !== '') q.append(`filter.${k}`, value)
+  }
+  for (const [k, range] of Object.entries(p.ranges)) {
+    if (range.gte) q.set(`filter.${k}__gte`, range.gte)
+    if (range.lte) q.set(`filter.${k}__lte`, range.lte)
+  }
+  return q
+}
+
+/** The file name the server suggests via `Content-Disposition`, if any. */
+function dispositionFilename(header: string | null): string | null {
+  return header?.match(/filename="([^"]+)"/)?.[1] ?? null
+}
+
 export const api = {
   async session(): Promise<Session | null> {
     try {
@@ -204,17 +224,44 @@ export const api = {
   choices: (slug: string, ids: string[]) =>
     request<RecordData[]>('GET', `/models/${encodeURIComponent(slug)}/choices?ids=${ids.join(',')}`),
   list(slug: string, p: ListParams): Promise<Page> {
-    const q = new URLSearchParams({ page: String(p.page), per_page: String(p.perPage) })
-    if (p.sort) q.set('sort', p.sort)
-    if (p.search) q.set('q', p.search)
-    for (const [k, values] of Object.entries(p.filters)) {
-      for (const value of values) if (value !== '') q.append(`filter.${k}`, value)
-    }
-    for (const [k, range] of Object.entries(p.ranges)) {
-      if (range.gte) q.set(`filter.${k}__gte`, range.gte)
-      if (range.lte) q.set(`filter.${k}__lte`, range.lte)
-    }
+    const q = listQuery(p)
+    q.set('page', String(p.page))
+    q.set('per_page', String(p.perPage))
     return request<Page>('GET', `/models/${encodeURIComponent(slug)}/records?${q}`)
+  },
+  /**
+   * Downloads the server-side export of the current list view (CSV by default;
+   * the server caps the row set). Resolves with whether the server truncated
+   * the row set (`X-Caravel-Truncated`). Throws `ApiRequestError` on failure.
+   */
+  async exportRecords(
+    slug: string,
+    p: Pick<ListParams, 'sort' | 'search' | 'filters' | 'ranges'>,
+  ): Promise<boolean> {
+    let res: Response
+    try {
+      res = await fetch(`${BASE}/models/${encodeURIComponent(slug)}/export?${listQuery(p)}`, {
+        credentials: 'same-origin',
+      })
+    } catch {
+      throw new ApiRequestError(0, 'network_error', 'Could not reach the server.')
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as
+        | { error?: { code?: string; message?: string; fields?: Record<string, string[]> } }
+        | null
+      const e = data?.error
+      throw new ApiRequestError(res.status, e?.code ?? 'error', e?.message ?? `Request failed (${res.status}).`, e?.fields)
+    }
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = dispositionFilename(res.headers.get('Content-Disposition')) ?? `${slug}-export`
+    document.body.append(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    return res.headers.get('X-Caravel-Truncated') === '1'
   },
   create: (slug: string, data: RecordData) =>
     request<RecordData>('POST', `/models/${encodeURIComponent(slug)}/records`, data),

@@ -1,8 +1,8 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
-import { ArrowDown, ArrowUp, ArrowUpDown, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, type FieldMeta, type ModelMeta, type RecordData } from '@/api'
+import { api, ApiRequestError, type FieldMeta, type ModelMeta, type RecordData } from '@/api'
 import { BulkDeleteDialog, BulkUpdateDialog } from '@/components/BulkActions'
 import { ColumnChooser } from '@/components/ColumnChooser'
 import { DeleteDialog } from '@/components/DeleteDialog'
@@ -74,6 +74,7 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
   const [deleting, setDeleting] = useState<RecordData | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [bulkAction, setBulkAction] = useState<'update' | 'delete' | null>(null)
+  const [exportNote, setExportNote] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   const searchable = model.fields.some((f) => f.searchable)
@@ -143,6 +144,18 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
     setSort((s) => (s === name ? `-${name}` : s === `-${name}` ? null : name))
   }
 
+  const exportAll = async () => {
+    setExportNote(null)
+    try {
+      const truncated = await api.exportRecords(model.slug, { sort, search, filters, ranges })
+      if (truncated) {
+        setExportNote('The export was capped at the maximum number of records. Narrow the search or filters to export fewer.')
+      }
+    } catch (e) {
+      setExportNote(e instanceof ApiRequestError ? e.message : 'Export failed.')
+    }
+  }
+
   const columns = useMemo<ColumnDef<typeof features, RecordData>[]>(
     () =>
       visibleFields.map((f) => ({
@@ -182,6 +195,9 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
           </div>
         )}
         <div className="ml-auto flex items-center gap-2">
+          <Button variant="outline" onClick={exportAll}>
+            <Download /> Export
+          </Button>
           <ColumnChooser fields={model.fields} visible={visibleColumns} onChange={setVisibleColumns} />
           {can('add') && (
             <Button onClick={() => setEditing('new')}>
@@ -285,6 +301,12 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
       {query.isError && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>Could not load records. {query.error.message}</AlertDescription>
+        </Alert>
+      )}
+
+      {exportNote && (
+        <Alert role="alert">
+          <AlertDescription>{exportNote}</AlertDescription>
         </Alert>
       )}
 

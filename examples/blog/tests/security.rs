@@ -239,6 +239,7 @@ async fn unauthenticated_requests_are_rejected_everywhere() {
         (Method::GET, "/admin/api/models"),
         (Method::GET, "/admin/api/models/posts"),
         (Method::GET, POSTS),
+        (Method::GET, "/admin/api/models/posts/export"),
         (Method::POST, POSTS),
         (Method::GET, "/admin/api/models/posts/records/1"),
         (Method::PUT, "/admin/api/models/posts/records/1"),

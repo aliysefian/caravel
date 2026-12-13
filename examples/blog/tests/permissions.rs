@@ -85,6 +85,44 @@ async fn view_only_user_can_read_but_every_write_is_forbidden() {
 }
 
 #[tokio::test]
+async fn export_requires_the_view_grant() {
+    let app = TestApp::new().await;
+    let _item = seeded(&app).await; // one post: {"title":"t","content":"c","published":true}
+
+    // View-only: can export, and the export is subject to the same allowlists as listing.
+    let viewer = app.restricted_session("viewer").await;
+    permissions::grant(&app.db, "viewer", "posts", &[Action::View]).await.unwrap();
+    let r = app.get("/admin/api/models/posts/export", Some(&viewer)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body.as_str().unwrap(), "id,title,content,published\r\n1,t,c,true\r\n");
+    assert_eq!(
+        app.get("/admin/api/models/posts/export?filter.title=x", Some(&viewer)).await.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // No View grant (add-only, or nothing at all): the model is invisible, so
+    // export answers 404 just like listing does. 403 is unreachable for export:
+    // the guard's action is View itself, the same grant that hides the model.
+    for name in ["adder", "nobody"] {
+        let u = app.restricted_session(name).await;
+        if name == "adder" {
+            permissions::grant(&app.db, "adder", "posts", &[Action::Add]).await.unwrap();
+        }
+        assert_eq!(
+            app.get("/admin/api/models/posts/export", Some(&u)).await.status,
+            StatusCode::NOT_FOUND,
+            "{name}"
+        );
+    }
+
+    // Unknown slugs are 404 for any authenticated caller.
+    assert_eq!(
+        app.get("/admin/api/models/nope/export", Some(&app.login().await)).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn each_action_is_independent() {
     let app = TestApp::new().await;
     let item = seeded(&app).await;

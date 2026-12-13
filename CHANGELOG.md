@@ -8,6 +8,15 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — bounded admin export (2026-12-13)
+
+* Added `GET /admin/api/models/{slug}/export`: bounded CSV/JSON export of a model list. The response streams lazily
+  (one record per body chunk); the row set is capped at `MAX_EXPORT_ROWS` (10 000) in the adapter and
+  `X-Caravel-Truncated: 0|1` always says whether the query matched more. CSV follows RFC 4180 (CRLF separators, minimal
+  quoting, header row); JSON is a plain array. Filters, sort and search use the same allowlists as listing; paging does
+  not apply. The endpoint goes through the same View permission guard as listing (404 for invisible models), and the admin
+  UI gains an Export button. Covered on SQLite and PostgreSQL, including hostile CSV values and the truncation cap.
+
 ### Added — M3 richer models (in progress, 2026-12-11)
 
 * Extended `AdminModel` metadata, validation, typed SeaORM binding, schema checks, OpenAPI and admin form controls for

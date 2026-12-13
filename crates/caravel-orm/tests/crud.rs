@@ -209,6 +209,60 @@ async fn list_pagination_sort_filter_search() {
 }
 
 #[tokio::test]
+async fn export_is_bounded_and_reports_truncation() {
+    let (_db, a) = setup().await;
+    for i in 0..7 {
+        a.create(obj(json!({"title": format!("n{i}"), "body": "b", "pinned": i % 2 == 0, "score": i})))
+            .await
+            .unwrap();
+    }
+
+    // Default order is newest first; the cap keeps the first `max` rows and flags truncation.
+    let ex = a.export(&ListQuery::default(), 3).await.unwrap();
+    assert_eq!(ex.records.len(), 3);
+    assert!(ex.truncated);
+    assert_eq!(ex.records[0]["id"], 7);
+
+    // At or above the row count: everything is exported, nothing is flagged.
+    let ex = a.export(&ListQuery::default(), 100).await.unwrap();
+    assert_eq!(ex.records.len(), 7);
+    assert!(!ex.truncated);
+
+    // Filters and sort use the same allowlists and semantics as listing.
+    let ex = a
+        .export(
+            &ListQuery {
+                filters: vec![Filter {
+                    field: "pinned".into(),
+                    operator: FilterOperator::Exact,
+                    values: vec!["true".into()],
+                }],
+                ..Default::default()
+            },
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ex.records.len(), 4);
+    assert!(!ex.truncated);
+
+    let ex = a
+        .export(&ListQuery { sort: Some(("id".into(), SortDirection::Asc)), ..Default::default() }, 100)
+        .await
+        .unwrap();
+    assert_eq!(ex.records.len(), 7);
+    assert_eq!(ex.records[0]["id"], 1);
+    assert_eq!(ex.records[6]["id"], 7);
+
+    // The same hostile input the list endpoint rejects is rejected here too.
+    assert!(matches!(
+        a.export(&ListQuery { sort: Some(("nope".into(), SortDirection::Asc)), ..Default::default() }, 100)
+            .await,
+        Err(AdapterError::BadRequest(_))
+    ));
+}
+
+#[tokio::test]
 async fn sql_injection_attempts_are_inert() {
     let (t, a) = setup().await;
     let evil = "x'); DROP TABLE notes; --";

@@ -7,8 +7,20 @@ use crate::{AdapterError, JsonMap, ListQuery, ModelMeta};
 /// Maximum records accepted by one bulk mutation request.
 pub const MAX_BULK_ITEMS: usize = 100;
 
+/// Default maximum records one export may return. Bounds memory and response
+/// size; an export that matches more reports [`Export::truncated`].
+pub const MAX_EXPORT_ROWS: u64 = 10_000;
+
 /// A record rendered as a JSON object keyed by field name.
 pub type Record = JsonMap;
+
+/// A bounded export result: at most `max` records in the query's deterministic
+/// order, plus whether the query matched more records than the cap allowed.
+#[derive(Debug, Clone)]
+pub struct Export {
+    pub records: Vec<Record>,
+    pub truncated: bool,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Page {
@@ -29,6 +41,14 @@ pub trait ModelAdapter: Send + Sync {
     /// Physical database table owned by this model.
     fn table_name(&self) -> String;
     async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError>;
+    /// Export the records matching `query`: the same allowlisted filters, sort
+    /// and search as [`list`](ModelAdapter::list), without pagination.
+    ///
+    /// Implementations must validate the query against the model's allowlists
+    /// and return at most `max` records in a deterministic order (the query's
+    /// sort, tie-broken on the primary key). [`Export::truncated`] reports
+    /// whether the query matched more records than the cap allowed.
+    async fn export(&self, query: &ListQuery, max: u64) -> Result<Export, AdapterError>;
     async fn get(&self, id: &str) -> Result<Record, AdapterError>;
     /// Read on a caller-owned transaction, used by atomic bulk mutations.
     async fn get_in(&self, txn: &DatabaseTransaction, id: &str) -> Result<Record, AdapterError>;

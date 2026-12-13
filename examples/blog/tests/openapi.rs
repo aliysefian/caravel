@@ -119,6 +119,26 @@ async fn schemas_are_derived_from_the_model_metadata() {
     assert!(sort_enum.contains("-title") && sort_enum.contains("id"));
     assert!(!sort_enum.contains("content"), "text fields are not sortable");
     assert!(!params.contains(&"filter.title"), "title is not filterable");
+
+    // Export shares the query allowlists but has no paging parameters, and
+    // announces truncation with a response header.
+    let export = &doc["paths"]["/models/posts/export"]["get"];
+    let params: Vec<&str> =
+        export["parameters"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
+    assert!(params.contains(&"sort") && params.contains(&"q") && params.contains(&"filter.published"));
+    assert!(!params.contains(&"page") && !params.contains(&"per_page"), "export is not paginated");
+    assert_eq!(export["parameters"][0]["$ref"], "#/components/parameters/ExportFormat");
+    let formats: BTreeSet<_> = doc["components"]["parameters"]["ExportFormat"]["schema"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(formats, BTreeSet::from(["csv", "json"]));
+    assert_eq!(
+        export["responses"]["200"]["headers"]["X-Caravel-Truncated"]["$ref"],
+        "#/components/headers/Truncated"
+    );
 }
 
 /// Every documented operation must correspond to a real route: the document cannot promise endpoints that 404.
@@ -166,6 +186,7 @@ async fn each_user_sees_only_what_they_may_do() {
     let ops: BTreeSet<String> = operations(&doc).into_iter().map(|(p, m, _)| format!("{m} {p}")).collect();
     assert!(ops.contains("GET /models/posts/records") && ops.contains("GET /models/posts/records/{id}"));
     assert!(ops.contains("GET /models/posts/choices"));
+    assert!(ops.contains("GET /models/posts/export"), "export requires the view grant, which reader has");
     for hidden in [
         "POST /models/posts/records",
         "PUT /models/posts/records/{id}",
@@ -193,6 +214,7 @@ async fn each_user_sees_only_what_they_may_do() {
         operations(&spec(&app, &adder).await).into_iter().map(|(p, m, _)| format!("{m} {p}")).collect();
     assert!(ops.contains("POST /models/posts/records") && !ops.contains("GET /models/posts/records"));
     assert!(!ops.contains("GET /models/posts/choices"));
+    assert!(!ops.contains("GET /models/posts/export"), "export requires View, which an add-only user lacks");
 }
 
 #[tokio::test]

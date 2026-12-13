@@ -17,6 +17,7 @@ use serde_json::json;
 use crate::accounts;
 use crate::audit;
 use crate::auth::{self, user};
+use crate::export::export_records;
 use crate::permissions::{Action, Permissions};
 use crate::session::{self, Authed};
 use crate::site::AdminState;
@@ -32,6 +33,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .route("/models", get(list_models))
         .route("/models/{slug}", get(model_meta))
         .route("/models/{slug}/records", get(list_records).post(create_record))
+        .route("/models/{slug}/export", get(export_records))
         .route("/models/{slug}/records/bulk", patch(bulk_update_records).delete(bulk_delete_records))
         .route("/models/{slug}/choices", get(related_choices))
         .route(
@@ -159,7 +161,7 @@ async fn current_session(State(state): State<AdminState>, auth: Authed) -> Json<
     }))
 }
 
-fn set_header(res: &mut Response, name: header::HeaderName, value: &str) {
+pub(crate) fn set_header(res: &mut Response, name: header::HeaderName, value: &str) {
     if let Ok(v) = HeaderValue::from_str(value) {
         res.headers_mut().insert(name, v);
     }
@@ -171,7 +173,7 @@ fn set_header(res: &mut Response, name: header::HeaderName, value: &str) {
 ///
 /// * unknown model, or the user can neither view it nor do `action` -> 404 (existence is not revealed)
 /// * can view it but lacks `action` -> 403
-fn model<'a>(
+pub(crate) fn model<'a>(
     state: &'a AdminState,
     auth: &Authed,
     slug: &str,

@@ -21,6 +21,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 async-trait = { workspace = true }
+futures-core = "0.3"
 rust-embed = { workspace = true, features = ["debug-embed", "mime-guess"] }
 argon2 = "0.6"
 utoipa-swagger-ui = { version = "10", default-features = false, features = ["axum", "vendored"] }

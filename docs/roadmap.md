@@ -26,7 +26,7 @@ Goal: a team can run it on an internal network without reading the source first.
   measured reruns with environment details
 * ✅ User and permission management in the UI (list users, create, deactivate, grant/revoke) with audit entries
 * ✅ Password change (self-service) and admin-initiated reset; optional TOTP second factor is not implemented
-* ✅ Model and account writes share a transaction with their audit row; CSV export is not implemented (retention is done: `worker --audit-retention-days`)
+* ✅ Model and account writes share a transaction with their audit row; CSV/JSON export is done (retention is done: `worker --audit-retention-days`)
 * ✅ UI: deep links to records (`#/posts/42`), dirty-form warning, keyboard shortcuts, dark-mode toggle
 * 🔧 Rust 1.98 pinned and added to the x86_64 Linux CI matrix; macOS CI pending
 * ✅ Vite scaffold leftovers removed; `LICENSE-*` and `SECURITY.md` in place
@@ -51,7 +51,9 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 * ✅ List features: range and multi-value filters, full-text search (SQLite FTS5 / PostgreSQL `tsvector`) and a persisted
   column chooser
 * ✅ Bulk delete/update with confirmation (admin + REST; per-row permission/ETag/audit, atomic and bounded)
-* ⬜ Bounded streaming CSV/JSON export
+* ✅ Bounded streaming CSV/JSON export: `GET /models/{slug}/export`, permission-checked, capped at 10 000 records
+  (`X-Caravel-Truncated`), CSV follows RFC 4180; the row set is materialized with the cap in the adapter and streamed
+  lazily over HTTP (see known issues)
 * ✅ Read caching: `If-None-Match` → 304 on admin and REST retrieve endpoints
 * ✅ REST limit/offset and primary-key cursor pagination, with boundary and OpenAPI coverage
 * ✅ REST related-object serializers: explicit `include=` expansion, batched loading and scalar-id writes

@@ -36,7 +36,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Optimistic concurrency (ETag / If-Match, atomic) | Done | ADR-0009; `blog/tests/concurrency.rs` |
 | Safe error bodies (no SQL / internals) | Done | `errors_do_not_leak_internals` |
 | Bulk update/delete | Done | 1–100 unique ids with per-row ETags; atomic permission, validation and audit pipeline; admin confirmation UI and REST ViewSet endpoints |
-| Export (CSV/JSON) | Planned | bounded streaming export is the next M3 slice |
+| Export (CSV/JSON) | Done | `GET /models/{slug}/export`: permission-checked (View), streaming response, capped at 10 000 records with `X-Caravel-Truncated`; RFC 4180 CSV or JSON; SQLite + PostgreSQL |
 | Read caching (`If-None-Match` / 304) | Done | admin and REST retrieve tests; weak/list/wildcard matching |
 | OpenAPI 3.0 document, generated from model metadata, per user | Done | ADR-0014; `blog/tests/openapi.rs` (valid, refs resolve, every operation exists on the live router) |
 | Swagger UI (embedded, `/admin/api/docs/`) | Done | Playwright: loads with no CSP violations; *Try it out* returns 200. Application routes you add are not described |

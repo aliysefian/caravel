@@ -312,6 +312,135 @@ async fn public_endpoint_lists_only_published() {
     assert_eq!(titles, ["live"]);
 }
 
+const EXPORT: &str = "/admin/api/models/posts/export";
+
+/// Seeds `n` posts straight into SQL (bypassing the API), for the export cap test.
+async fn seed_posts_sql(app: &TestApp, n: u64) {
+    use sea_orm::ConnectionTrait;
+    let sql = if app.t.is_postgres() {
+        format!(
+            "INSERT INTO blog_posts (title, content, published) SELECT 'p' || i, 'c', i % 2 = 0 FROM generate_series(1, {n}) i"
+        )
+    } else {
+        format!(
+            "INSERT INTO blog_posts (title, content, published) WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < {n}) SELECT 'p' || i, 'c', i % 2 = 0 FROM c"
+        )
+    };
+    app.db.execute_unprepared(&sql).await.unwrap();
+}
+
+#[tokio::test]
+async fn export_streams_csv_and_json_with_the_list_allowlists() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    assert_eq!(
+        app.post(POSTS, json!({"title": "plain", "content": "c1", "published": true}), Some(&s)).await.status,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        app.post(
+            POSTS,
+            json!({"title": "has, comma and \"quotes\"", "content": "line1\nline2", "published": false}),
+            Some(&s)
+        )
+        .await
+        .status,
+        StatusCode::CREATED
+    );
+
+    // CSV is the default format; RFC 4180 quoting covers the hostile values.
+    let r = app.get(EXPORT, Some(&s)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.headers["x-caravel-truncated"], "0");
+    assert!(r.headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/csv"));
+    assert!(r.headers[header::CONTENT_DISPOSITION].to_str().unwrap().contains("posts-export.csv"));
+    // A CSV body is not JSON, so the harness keeps it as a string. Default order is newest first.
+    assert_eq!(
+        r.body.as_str().expect("CSV body"),
+        "id,title,content,published\r\n2,\"has, comma and \"\"quotes\"\"\",\"line1\nline2\",false\r\n1,plain,c1,true\r\n"
+    );
+
+    // JSON format: a plain array of record objects.
+    let r = app.get(&format!("{EXPORT}?format=json"), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.headers["x-caravel-truncated"], "0");
+    assert!(r.headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("application/json"));
+    assert_eq!(
+        r.body,
+        json!([
+            {"id": 2, "title": "has, comma and \"quotes\"", "content": "line1\nline2", "published": false},
+            {"id": 1, "title": "plain", "content": "c1", "published": true},
+        ])
+    );
+
+    // The format is case-insensitive; when duplicated, the last occurrence wins.
+    assert_eq!(
+        app.get(&format!("{EXPORT}?format=JSON"), Some(&s)).await.body,
+        app.get(&format!("{EXPORT}?format=json"), Some(&s)).await.body
+    );
+    assert!(
+        app.get(&format!("{EXPORT}?format=json&format=csv"), Some(&s))
+            .await
+            .body
+            .as_str()
+            .unwrap()
+            .starts_with("id,title")
+    );
+
+    // Hostile input: same allowlist enforcement as the list endpoint.
+    for bad_uri in [
+        format!("{EXPORT}?evil=1"),
+        format!("{EXPORT}?format=xml"),
+        format!("{EXPORT}?filter.title=x"), // searchable but not filterable
+        format!("{EXPORT}?sort=content"),   // text fields are not sortable
+        format!("{EXPORT}?q={}", "x".repeat(501)),
+    ] {
+        let r = app.get(&bad_uri, Some(&s)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad_uri}");
+        assert_eq!(r.body["error"]["code"], "bad_request");
+    }
+
+    // Filters, sort and search are honored; paging parameters are ignored.
+    let header = "id,title,content,published\r\n";
+    assert_eq!(
+        app.get(&format!("{EXPORT}?filter.published=true"), Some(&s)).await.body.as_str().unwrap(),
+        format!("{header}1,plain,c1,true\r\n")
+    );
+    let sorted = app.get(&format!("{EXPORT}?sort=title"), Some(&s)).await;
+    assert!(sorted.body.as_str().unwrap().starts_with(&format!("{header}2,\"has")));
+    assert_eq!(
+        app.get(&format!("{EXPORT}?q=plain"), Some(&s)).await.body.as_str().unwrap(),
+        format!("{header}1,plain,c1,true\r\n")
+    );
+    let paged = app.get(&format!("{EXPORT}?page=2&per_page=1"), Some(&s)).await;
+    // Count CRLF terminators, not lines: one record contains an embedded newline.
+    assert_eq!(paged.body.as_str().unwrap().matches("\r\n").count(), 3, "export ignores paging");
+}
+
+#[tokio::test]
+async fn export_is_capped_and_flags_truncation() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    // One row more than caravel_core::MAX_EXPORT_ROWS (10_000).
+    seed_posts_sql(&app, 10_001).await;
+
+    let r = app.get(EXPORT, Some(&s)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.headers["x-caravel-truncated"], "1");
+    let csv = r.body.as_str().expect("CSV body");
+    // Header plus exactly the capped number of records, newest first.
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 10_001);
+    assert_eq!(lines[0], "id,title,content,published");
+    assert!(lines[1].starts_with("10001,"));
+    assert!(lines[10_000].starts_with("2,"), "the oldest row (id 1) is the one dropped");
+
+    // The JSON format is capped the same way.
+    let r = app.get(&format!("{EXPORT}?format=json"), Some(&s)).await;
+    assert_eq!(r.headers["x-caravel-truncated"], "1");
+    assert_eq!(r.body.as_array().unwrap().len(), 10_000);
+}
+
 /// Regression: an empty PATCH used to make SeaORM re-select the row with a differently typed id bind, which
 /// failed (500) on PostgreSQL whenever the prepared statement was already cached with the other type.
 #[tokio::test]

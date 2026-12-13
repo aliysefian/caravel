@@ -5,7 +5,7 @@
 //! `PostPage`) derived from its [`ModelMeta`]. The document is built per request: a user only sees the
 //! models and operations their permissions allow, exactly like `GET /models`.
 
-use caravel_core::{FieldKind, FieldMeta, MAX_BULK_ITEMS, MAX_PER_PAGE, ModelMeta};
+use caravel_core::{FieldKind, FieldMeta, MAX_BULK_ITEMS, MAX_EXPORT_ROWS, MAX_PER_PAGE, ModelMeta};
 use serde_json::{Map, Value, json};
 
 use crate::permissions::{Action, Permissions};
@@ -294,9 +294,10 @@ fn model_paths(
             .filter(|f| f.sortable)
             .flat_map(|f| [f.name.to_owned(), format!("-{}", f.name)])
             .collect();
-        let mut params = vec![param_ref("Page"), param_ref("PerPage")];
+        // Shared by listing and export: sort, search and filter allowlists.
+        let mut common = Vec::new();
         if !sortable.is_empty() {
-            params.push(json!({ "name": "sort", "in": "query", "required": false,
+            common.push(json!({ "name": "sort", "in": "query", "required": false,
                 "description": "Field to sort by; prefix with `-` for descending. Default: newest first.",
                 "schema": { "type": "string", "enum": sortable } }));
         }
@@ -304,26 +305,47 @@ fn model_paths(
         if !searchable.is_empty() {
             let mode =
                 if meta.full_text.is_some() { "Full-text phrase" } else { "Case-insensitive substring" };
-            params.push(json!({ "name": "q", "in": "query", "required": false,
+            common.push(json!({ "name": "q", "in": "query", "required": false,
                 "description": format!("{mode} search over: {}.", searchable.join(", ")),
                 "schema": { "type": "string" } }));
         }
         for field in meta.fields.iter().filter(|f| f.filterable) {
-            params.push(filter_parameter(field));
+            common.push(filter_parameter(field));
             if caravel_core::supports_range(field.kind) {
-                params.push(range_filter_parameter(field, "gte", "Inclusive lower"));
-                params.push(range_filter_parameter(field, "lte", "Inclusive upper"));
+                common.push(range_filter_parameter(field, "gte", "Inclusive lower"));
+                common.push(range_filter_parameter(field, "lte", "Inclusive upper"));
             }
         }
+        let mut list_params = vec![param_ref("Page"), param_ref("PerPage")];
+        list_params.extend(common.iter().cloned());
         collection.insert(
             "get".into(),
             json!({
                 "tags": [tag], "operationId": format!("{slug}_list"), "summary": format!("List {}", meta.verbose_name_plural),
-                "security": security(), "parameters": params,
+                "security": security(), "parameters": list_params,
                 "responses": { "200": { "description": "A page of records", "content": { "application/json": { "schema": { "$ref": format!("#/components/schemas/{name}Page") } } } },
                                "400": r("BadRequest"), "401": r("Unauthorized"), "404": r("NotFound") },
             }),
         );
+
+        let mut export_params = vec![param_ref("ExportFormat")];
+        export_params.extend(common);
+        paths.insert(format!("/models/{slug}/export"), json!({ "get": {
+            "tags": [tag], "operationId": format!("{slug}_export"), "summary": format!("Export {}", meta.verbose_name_plural),
+            "description": format!(
+                "Streams every matching record as a file, at most {MAX_EXPORT_ROWS} records; \
+                 `X-Caravel-Truncated` says whether the query matched more. Paging does not apply; \
+                 filters, sort and search use the same allowlists as listing."),
+            "security": security(), "parameters": export_params,
+            "responses": { "200": {
+                "description": "The export file",
+                "headers": { "X-Caravel-Truncated": { "$ref": "#/components/headers/Truncated" } },
+                "content": {
+                    "text/csv": { "schema": { "type": "string", "description": "RFC 4180; header row of field names." } },
+                    "application/json": { "schema": { "type": "array", "items": { "$ref": format!("#/components/schemas/{name}") } } }
+                }
+            }, "400": r("BadRequest"), "401": r("Unauthorized"), "404": r("NotFound") },
+        } }));
     }
     if can(Action::Add) {
         collection.insert(
@@ -568,11 +590,15 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "securitySchemes": { "cookieAuth": { "type": "apiKey", "in": "cookie", "name": COOKIE_NAME,
                 "description": "HttpOnly session cookie set by login. Swagger UI cannot set it; sign in at /admin/ first." } },
             "schemas": all_schemas,
-            "headers": { "ETag": { "description": "Strong validator of the record's current state; send it back as `If-Match`.", "schema": { "type": "string", "example": "\"69d5a6f5f00dd88730ed6d6350bcff08\"" } } },
+            "headers": {
+                "ETag": { "description": "Strong validator of the record's current state; send it back as `If-Match`.", "schema": { "type": "string", "example": "\"69d5a6f5f00dd88730ed6d6350bcff08\"" } },
+                "Truncated": { "description": "`1` when the export query matched more records than the cap allowed.", "schema": { "type": "string", "enum": ["0", "1"] } },
+            },
             "parameters": {
                 "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } },
                 "Page": { "name": "page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "default": 1 } },
                 "PerPage": { "name": "per_page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": MAX_PER_PAGE, "default": 25 } },
+                "ExportFormat": { "name": "format", "in": "query", "required": false, "description": "Output format of the export.", "schema": { "type": "string", "enum": ["csv", "json"], "default": "csv" } },
                 "CsrfToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "description": "From `GET /session` or the login response.", "schema": { "type": "string" } },
                 "IfMatch": { "name": "If-Match", "in": "header", "required": true, "description": "The quoted `ETag` of the version you are changing, e.g. `\"69d5…\"`.", "schema": { "type": "string" } },
                 "IfNoneMatch": { "name": "If-None-Match", "in": "header", "required": false, "description": "Return 304 without a body when this validator still matches.", "schema": { "type": "string" } },

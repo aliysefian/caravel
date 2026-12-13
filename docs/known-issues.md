@@ -47,6 +47,11 @@
 * The UI sends `PUT` with all editable fields on edit; a dirty-form warning protects closing the form, but there is no automatic merge after a conflict (the user reloads the latest version and re-applies their change).
 * Bulk update/delete is intentionally bounded to 100 unique targets and all-or-nothing. The admin UI selects records on
   the current page and updates one field per operation; there is no cross-page "select all matching" action.
+* **Export is capped, not truly unbounded.** `GET /models/{slug}/export` streams the HTTP response lazily (one record per
+  body chunk), but the row set is materialized in the adapter up to `MAX_EXPORT_ROWS` (10 000) before streaming starts:
+  sqlx buffers query results, and sea-orm's cursor `stream` feature is not enabled. Truncation is signalled with
+  `X-Caravel-Truncated`. Exports are read operations and write no audit entries (like list). True server-side row cursors
+  would need a sea-orm streaming decision of their own.
 * Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. No group or role policy exists.
 * Admin record deep links use hash routing (`#/posts/42`); server routes remain under `/admin/`.
 * **SQLite pool size.** SeaORM opens **one** connection to a SQLite file unless told otherwise, so every query in the process is

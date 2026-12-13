@@ -10,6 +10,7 @@ mod assets;
 pub mod audit;
 pub mod auth;
 mod config;
+mod export;
 mod maintenance;
 mod migration;
 pub mod openapi;

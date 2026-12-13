@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 import { createPost, login } from './helpers'
 
 test.describe.configure({ mode: 'serial' })
@@ -167,6 +168,25 @@ test.describe('Post management', () => {
     await createPost(page, '<img src=x onerror=window.__xss=1>', '<script>window.__xss=1</script>')
     await expect(page.getByText('<img src=x onerror=window.__xss=1>')).toBeVisible()
     expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined()
+  })
+
+  test('export downloads the current view as CSV', async ({ page }) => {
+    await createPost(page, 'Export target', 'body text', true)
+
+    // The export follows the current search: narrow the list to one record first.
+    await page.getByLabel('Search').fill('Export target')
+    await expect(page.getByText('Showing 1–1 of 1')).toBeVisible()
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Export' }).click(),
+    ])
+    expect(download.suggestedFilename()).toBe('posts-export.csv')
+    const csv = await readFile((await download.path())!, 'utf8')
+    const lines = csv.split('\r\n')
+    expect(lines[0]).toBe('id,title,content,published')
+    expect(lines).toHaveLength(3) // header, the one record, empty after the final CRLF
+    expect(lines[1]).toMatch(/,Export target,body text,true$/)
   })
 })
 

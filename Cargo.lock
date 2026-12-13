@@ -638,6 +638,7 @@ dependencies = [
  "caravel-core",
  "caravel-http",
  "caravel-orm",
+ "futures-core",
  "http-body-util",
  "openapiv3",
  "rust-embed",

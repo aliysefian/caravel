@@ -29,8 +29,9 @@ framework in the Django/Rails/Laravel sense.
 
 ## What is needed, most important first
 
-1. **Finish the remaining M3 data operations.** Admin list range/multi-value filters, backend-specific full-text search,
-   the persisted column chooser and atomic bulk update/delete are complete. Bounded streaming export is next.
+1. **Remaining M3 data operations are done.** Admin list range/multi-value filters, backend-specific full-text search,
+   the persisted column chooser, atomic bulk update/delete and the bounded CSV/JSON export are complete. What is left in
+   M3 is groups/roles and the row-level permission hook, which need an ADR first.
 2. **Authentication beyond the admin.** User-facing accounts, groups/roles, password change and reset, optional TOTP, and
    bearer/API-key tokens for REST (the `Authenticator` trait is the extension point). This likely needs its own crate, which
    requires an ADR and approval (AGENTS.md).
@@ -59,8 +60,8 @@ framework in the Django/Rails/Laravel sense.
 
 ## Suggested order
 
-Finish item 1 within the existing M3 boundaries. Item 2 (a separate auth crate) remains the next architectural decision
-and requires its own ADR and approval before any ninth crate is added.
+The M3 data-operation slice is complete. The remaining M3 items (groups/roles, row-level permission hook) and item 2
+(a separate auth crate) are architectural decisions and require their own ADR and approval before implementation.
 
 ## Task list by milestone
 
@@ -99,7 +100,7 @@ completed successfully on the corresponding GitHub-hosted runners; local Rust 1.
 | P1 | [x] REST: related-object serializers (nested read, id write) | explicit read expansion and allowlisted id writes; hostile cases |
 | P1 | [x] Admin list features: range and multi-value filters, full-text search (SQLite FTS5 / PG tsvector), column chooser | allowlisted, parameterised; injection regressions |
 | P1 | [x] Bulk delete/update with confirmation (admin + REST bulk endpoints) | permission-checked per row, audited, `If-Match` semantics defined |
-| P2 | CSV/JSON export | streaming; permission-checked; size cap |
+| P2 | [x] CSV/JSON export | streaming response; permission-checked (View); capped at 10 000 records, `X-Caravel-Truncated`; RFC 4180 CSV; SQLite + PostgreSQL |
 | P2 | [x] Read caching: `If-None-Match` → 304 | admin and REST |
 | P2 | Groups/roles and a row-level permission hook | ADR; migrations with stable names |
 

@@ -2,8 +2,8 @@ use std::marker::PhantomData;
 
 use async_trait::async_trait;
 use caravel_core::{
-    AdapterError, FieldKind, Filter, FilterOperator, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page,
-    PayloadMode, Record, SortDirection, ValidationErrors, etag, validate_payload, validate_record,
+    AdapterError, Export, FieldKind, Filter, FilterOperator, JsonMap, ListQuery, ModelAdapter, ModelMeta,
+    Page, PayloadMode, Record, SortDirection, ValidationErrors, etag, validate_payload, validate_record,
 };
 use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
@@ -29,6 +29,62 @@ pub struct SeaAdapter<M> {
 impl<M> SeaAdapter<M> {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db, _model: PhantomData }
+    }
+
+    /// The SELECT shared by [`ModelAdapter::list`] and [`ModelAdapter::export`]:
+    /// validated filters, search and the deterministic order (query sort, tie-broken
+    /// on the primary key). No pagination is applied.
+    fn build_select(&self, query: &ListQuery) -> Result<sea_orm::query::Select<M::Entity>, AdapterError>
+    where
+        M: AdminModel,
+    {
+        query.validate(&M::META)?;
+        let mut select = M::Entity::find();
+
+        for filter in &query.filters {
+            // validate() guarantees the field exists and is filterable.
+            let field = M::META.field(&filter.field).expect("validated");
+            let col = M::column_by_name(&filter.field).expect("derive keeps these in sync");
+            let values = filter
+                .values
+                .iter()
+                .map(|raw| to_value(filter, raw, field.kind))
+                .collect::<Result<Vec<_>, _>>()?;
+            select = match filter.operator {
+                FilterOperator::Exact if values.len() == 1 => select.filter(col.eq(values[0].clone())),
+                FilterOperator::Exact => select.filter(col.is_in(values)),
+                FilterOperator::Gte => select.filter(col.gte(values[0].clone())),
+                FilterOperator::Lte => select.filter(col.lte(values[0].clone())),
+            };
+        }
+
+        if let Some(term) = query.search.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(index) = M::META.full_text {
+                select = select.filter(full_text_condition::<M>(self.db.get_database_backend(), index, term));
+            } else {
+                // LOWER(col) LIKE lower(pattern): the same case-insensitive behaviour on SQLite and PostgreSQL
+                // (plain LIKE is case-insensitive only on SQLite).
+                let pattern = format!("%{}%", escape_like(&term.to_lowercase()));
+                let mut any = Condition::any();
+                for field in M::META.fields.iter().filter(|f| f.searchable) {
+                    let col = M::column_by_name(field.name).expect("derive keeps these in sync");
+                    any = any
+                        .add(Func::lower(Expr::col(col)).like(LikeExpr::new(pattern.clone()).escape('\\')));
+                }
+                select = select.filter(any);
+            }
+        }
+
+        let (sort_col, dir) = match &query.sort {
+            Some((name, dir)) => (M::column_by_name(name).expect("validated"), *dir),
+            None => (M::pk_column(), SortDirection::Desc),
+        };
+        let order = match dir {
+            SortDirection::Asc => Order::Asc,
+            SortDirection::Desc => Order::Desc,
+        };
+        // Tie-break on the primary key so pagination and exports are deterministic.
+        Ok(select.order_by(sort_col, order.clone()).order_by(M::pk_column(), order))
     }
 }
 
@@ -387,54 +443,7 @@ where
     }
 
     async fn list(&self, query: &ListQuery) -> Result<Page, AdapterError> {
-        query.validate(&M::META)?;
-        let mut select = M::Entity::find();
-
-        for filter in &query.filters {
-            // validate() guarantees the field exists and is filterable.
-            let field = M::META.field(&filter.field).expect("validated");
-            let col = M::column_by_name(&filter.field).expect("derive keeps these in sync");
-            let values = filter
-                .values
-                .iter()
-                .map(|raw| to_value(filter, raw, field.kind))
-                .collect::<Result<Vec<_>, _>>()?;
-            select = match filter.operator {
-                FilterOperator::Exact if values.len() == 1 => select.filter(col.eq(values[0].clone())),
-                FilterOperator::Exact => select.filter(col.is_in(values)),
-                FilterOperator::Gte => select.filter(col.gte(values[0].clone())),
-                FilterOperator::Lte => select.filter(col.lte(values[0].clone())),
-            };
-        }
-
-        if let Some(term) = query.search.as_deref().filter(|s| !s.is_empty()) {
-            if let Some(index) = M::META.full_text {
-                select = select.filter(full_text_condition::<M>(self.db.get_database_backend(), index, term));
-            } else {
-                // LOWER(col) LIKE lower(pattern): the same case-insensitive behaviour on SQLite and PostgreSQL
-                // (plain LIKE is case-insensitive only on SQLite).
-                let pattern = format!("%{}%", escape_like(&term.to_lowercase()));
-                let mut any = Condition::any();
-                for field in M::META.fields.iter().filter(|f| f.searchable) {
-                    let col = M::column_by_name(field.name).expect("derive keeps these in sync");
-                    any = any
-                        .add(Func::lower(Expr::col(col)).like(LikeExpr::new(pattern.clone()).escape('\\')));
-                }
-                select = select.filter(any);
-            }
-        }
-
-        let (sort_col, dir) = match &query.sort {
-            Some((name, dir)) => (M::column_by_name(name).expect("validated"), *dir),
-            None => (M::pk_column(), SortDirection::Desc),
-        };
-        let order = match dir {
-            SortDirection::Asc => Order::Asc,
-            SortDirection::Desc => Order::Desc,
-        };
-        // Tie-break on the primary key so pagination is deterministic.
-        select = select.order_by(sort_col, order.clone()).order_by(M::pk_column(), order);
-
+        let select = self.build_select(query)?;
         let total = select.clone().count(&self.db).await.map_err(internal)?;
         let offset = (query.page - 1)
             .checked_mul(query.per_page)
@@ -447,6 +456,16 @@ where
             page: query.page,
             per_page: query.per_page,
         })
+    }
+
+    async fn export(&self, query: &ListQuery, max: u64) -> Result<Export, AdapterError> {
+        let select = self.build_select(query)?;
+        // Fetch one extra row to detect truncation without a second COUNT query.
+        let rows = select.limit(max.saturating_add(1)).all(&self.db).await.map_err(internal)?;
+        let truncated = rows.len() as u64 > max;
+        let take = usize::try_from(max).unwrap_or(usize::MAX);
+        let records = rows.into_iter().take(take).map(|m| M::to_record(&m)).collect();
+        Ok(Export { records, truncated })
     }
 
     async fn get(&self, id: &str) -> Result<Record, AdapterError> {
