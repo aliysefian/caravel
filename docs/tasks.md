@@ -43,7 +43,7 @@ a description of the work.
 | M3-10 | P2 | ✅ | `If-None-Match` → 304 | admin and REST retrieve | — |
 | M3-11 | P2 | ✅ | Groups and row-level permission hook | ADR-0020; `notes` demo on both surfaces | — |
 
-## M4 — Beyond one box: identity, distribution, operations ⏸
+## M4 — Beyond one box: identity, distribution, operations 🔧
 
 Order of attack recommended in the roadmap: M4-10 → M4-01 → M4-20. The M3 follow-ups (M4-30…32) need no decision and
 can be picked up at any time.
@@ -52,7 +52,7 @@ can be picked up at any time.
 
 | ID | P | Status | Task | Done when | Needs |
 |---|---|---|---|---|---|
-| M4-01 | P0 | ⏸ | Accept [ADR-0021](adr/0021-auth-crate.md) and create `caravel-auth` (ninth crate) | ADR status Accepted; AGENTS.md says nine crates; crate graph `auth → core, http, orm`; `admin → auth`; `rest` unchanged | approval |
+| M4-01 | P0 | ✅ | Accept [ADR-0021](adr/0021-auth-crate.md) and create `caravel-auth` (ninth crate) | ADR status Accepted; AGENTS.md says nine crates; crate graph `auth → core, http, orm`; `admin → auth`; `rest` unchanged | approval |
 | M4-02 | P0 | ⏸ | Move accounts, sessions, grants and groups into `caravel-auth` without renaming any applied migration | the admin's tests pass unchanged; migration names identical; `cargo tree` shows `rest` does not depend on `admin` or `auth` | M4-01 |
 | M4-03 | P0 | ⏸ | `is_staff` flag; non-staff accounts cannot reach `/admin/` | existing users migrated as staff; 403 for non-staff with a valid session; CLI `createuser --staff` | M4-02 |
 | M4-04 | P0 | ⏸ | REST bearer / API-key tokens behind `Authenticator` | token = random 256-bit secret, stored as SHA-256; prefix for lookup; expiry; revocation takes effect on the next request; issuance audited and rate-limited; CSRF not required for bearer requests; hostile cases (truncated, replayed after revoke, other user's token, token of a deactivated user) on both databases | M4-02 |

@@ -635,6 +635,7 @@ dependencies = [
  "argon2",
  "async-trait",
  "axum",
+ "caravel-auth",
  "caravel-core",
  "caravel-http",
  "caravel-orm",
@@ -652,6 +653,15 @@ dependencies = [
  "tower",
  "tracing",
  "utoipa-swagger-ui",
+]
+
+[[package]]
+name = "caravel-auth"
+version = "0.0.1"
+dependencies = [
+ "caravel-core",
+ "caravel-http",
+ "caravel-orm",
 ]
 
 [[package]]

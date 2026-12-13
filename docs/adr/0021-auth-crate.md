@@ -1,7 +1,6 @@
 # ADR-0021: A ninth crate, `caravel-auth`, for identity beyond the admin
 
-**Status:** Proposed (2026-12-13). Not implemented; needs approval before any code. Gates tasks M4-01…M4-08 in
-[docs/tasks.md](../tasks.md).
+**Status:** Accepted (2026-12-13). Gates tasks M4-01…M4-08 in [docs/tasks.md](../tasks.md).
 
 ## Context
 
@@ -18,7 +17,7 @@ independent of the admin by routing all identity through three traits in `carave
 Doing this inside `caravel-admin` would make every application that wants login depend on the admin UI's crate (React
 assets included) and would invert the dependency rule that `rest` never depends on `admin`.
 
-## Decision (proposed)
+## Decision
 
 ### One new crate: `caravel-auth` (the ninth)
 

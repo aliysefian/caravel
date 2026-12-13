@@ -8,6 +8,13 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — `caravel-auth`, the ninth framework crate (2026-12-13)
+
+* ADR-0021 is **Accepted** and `crates/caravel-auth` exists (task M4-01): the downward-only identity crate
+  (`auth → core, http, orm`), consumed by `admin`; `rest` still depends on neither `admin` nor `auth`. The skeleton
+  carries no identity code yet — accounts, sessions, grants and groups move into it unchanged, migration names
+  included, in task M4-02. AGENTS.md and the architecture docs say nine crates.
+
 ### Changed — release policy accepted (2026-12-13)
 
 * ADR-0022 (release and publication process) is **Accepted** (task M4-10): framework crates share one lockstep

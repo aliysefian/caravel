@@ -72,7 +72,7 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 * Follow-ups carried into M4 (small, no new crate): ✅ group management in the admin UI (2026-12-13); ✅ a request-context
   create hook so ownership can be derived server-side (2026-12-13); nested relation writes.
 
-## M4 — Beyond one box: identity, distribution, operations ⏸
+## M4 — Beyond one box: identity, distribution, operations 🔧
 
 Goal: Caravel can be installed with `cargo install`, authenticate callers that are not admin staff, and be operated
 (scheduled jobs, TLS everywhere) without reading the source. Four decisions gate this milestone; each has an ADR ready
@@ -87,7 +87,7 @@ for review (**0022 Accepted**, 0021/0023/0024 Proposed — a Proposed ADR author
 
 Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-operations-) for acceptance criteria):
 
-* ⏸ **Identity** (ADR-0021): `caravel-auth` owns accounts, sessions, groups and grants; the admin becomes a consumer;
+* 🔧 **Identity** (ADR-0021, accepted): `caravel-auth` owns accounts, sessions, groups and grants; the admin becomes a consumer;
   `is_staff` gates the admin; REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
   rate-limited issuance) behind the existing `Authenticator` trait; optional TOTP; admin-issued single-use recovery links
   (email-based recovery waits for M5's email backend)

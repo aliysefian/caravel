@@ -7,6 +7,7 @@ members = [
     "crates/caravel-orm",
     "crates/caravel-macros",
     "crates/caravel-admin",
+    "crates/caravel-auth",
     "crates/caravel-cli",
     "crates/caravel-tasks",
     "crates/caravel-rest",
@@ -26,6 +27,7 @@ caravel-http = { path = "crates/caravel-http" }
 caravel-orm = { path = "crates/caravel-orm" }
 caravel-macros = { path = "crates/caravel-macros" }
 caravel-admin = { path = "crates/caravel-admin" }
+caravel-auth = { path = "crates/caravel-auth" }
 caravel-cli = { path = "crates/caravel-cli" }
 caravel-tasks = { path = "crates/caravel-tasks" }
 caravel-rest = { path = "crates/caravel-rest" }

@@ -12,6 +12,7 @@ build = "build.rs"
 [dependencies]
 caravel-core = { workspace = true }
 caravel-http = { workspace = true }
+caravel-auth = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
 sea-orm = { workspace = true }
@@ -33,3 +34,9 @@ caravel-orm = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"
 tokio = { workspace = true }
+
+# The `admin → auth` edge is part of the accepted crate graph (ADR-0021,
+# task M4-01); the identity code that uses it moves into `caravel-auth` in
+# task M4-02. Until then cargo would warn about the unused dependency.
+[lints.cargo]
+unused_dependencies = "allow"

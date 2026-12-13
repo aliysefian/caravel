@@ -5,10 +5,12 @@ Guidance for AI agents and human contributors.
 ## Ground rules
 
 * **Native Rust only.** No PyO3/Python bindings/Django compatibility layers.
-* **Eight framework crates** (`core`, `http`, `orm`, `macros`, `admin`, `cli`, `tasks`, `rest`; the seventh came with ADR-0013, the
-  eighth with ADR-0015). Do not add another without an ADR and approval. `core` must not depend on any other Caravel crate;
-  `macros` depends on no runtime crate; **`rest` must not depend on `admin`** (it reaches accounts, sessions, grants and the audit log
-  only through the `caravel_http` `Authenticator` / `AuditSink` traits).
+* **Nine framework crates** (`core`, `http`, `orm`, `macros`, `admin`, `auth`, `cli`, `tasks`, `rest`; the seventh came
+  with ADR-0013, the eighth with ADR-0015, the ninth with ADR-0021). Do not add another without an ADR and approval.
+  `core` must not depend on any other Caravel crate; `macros` depends on no runtime crate; **`rest` must not depend on
+  `admin` or `auth`** (it reaches accounts, sessions, grants and the audit log only through the `caravel_http`
+  `Authenticator` / `AuditSink` traits); `auth` owns identity (accounts, sessions, grants, groups, tokens) and depends
+  only downward (`core`, `http`, `orm`); `admin` consumes `auth`.
 * **No global mutable registries, no `inventory`/`linkme`**, no auto-exposed models. Exposure is `AdminSite::register`.
 * **No automatic schema changes.** Migrations are explicit files; no diffing, no destructive automation.
 * **Server-side validation is the authority.** Never rely on frontend checks; never widen the editable-field,

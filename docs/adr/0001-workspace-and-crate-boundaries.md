@@ -1,6 +1,6 @@
 # ADR-0001: Native Rust workspace and crate boundaries
 
-**Status:** Accepted. *Amended by [ADR-0013](0013-background-tasks-with-apalis.md) (a seventh crate, `caravel-tasks`, for background jobs) and [ADR-0015](0015-native-rest-framework.md) (an eighth, `caravel-rest`, for the REST framework).*
+**Status:** Accepted. *Amended by [ADR-0013](0013-background-tasks-with-apalis.md) (a seventh crate, `caravel-tasks`, for background jobs), [ADR-0015](0015-native-rest-framework.md) (an eighth, `caravel-rest`, for the REST framework) and [ADR-0021](0021-auth-crate.md) (a ninth, `caravel-auth`, for identity beyond the admin).*
 
 ## Context
 The goal is a Django-inspired *native* Rust framework. No Python bindings, PyO3, hybrid runtimes or
