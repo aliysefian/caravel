@@ -5,7 +5,7 @@ use sea_orm::entity::prelude::*;
 /// admin metadata, validation and CRUD adapter (via `AdminModel`).
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, AdminModel, serde::Serialize)]
 #[sea_orm(table_name = "blog_posts")]
-#[admin(name = "Post", slug = "posts")]
+#[admin(name = "Post", slug = "posts", full_text = "blog_posts_fts")]
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,

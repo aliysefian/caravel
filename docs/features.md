@@ -28,14 +28,14 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 |---|---|---|
 | Model discovery and metadata | Done | filtered by permissions; `blog/tests/api.rs`, `permissions.rs` |
 | List: pagination (≤ 100/page) | Done | `pagination_sorting_filtering_search` |
-| Allowlisted sort, equality filters, substring search | Done | LIKE wildcards escaped; `sql_injection_regression` |
+| Allowlisted sort, exact/multi-value and range filters, backend full-text search | Done | FTS5 / `tsvector`, bound values and injection regressions; substring fallback without opt-in |
+| Persisted admin column chooser | Done | per-model selection, unknown saved fields discarded, primary key retained; Playwright |
 | Create / retrieve / replace / patch / delete | Done | `full_crud_lifecycle` |
 | Structured 422 validation errors | Done | `invalid_input_is_rejected_with_structured_errors` |
 | Mass-assignment and unknown-field rejection | Done | same |
 | Optimistic concurrency (ETag / If-Match, atomic) | Done | ADR-0009; `blog/tests/concurrency.rs` |
 | Safe error bodies (no SQL / internals) | Done | `errors_do_not_leak_internals` |
 | Bulk actions, export (CSV/JSON) | Planned | roadmap M3 |
-| Full-text search, range filters | Planned | roadmap M3 |
 | Read caching (`If-None-Match` / 304) | Done | admin and REST retrieve tests; weak/list/wildcard matching |
 | OpenAPI 3.0 document, generated from model metadata, per user | Done | ADR-0014; `blog/tests/openapi.rs` (valid, refs resolve, every operation exists on the live router) |
 | Swagger UI (embedded, `/admin/api/docs/`) | Done | Playwright: loads with no CSP violations; *Try it out* returns 200. Application routes you add are not described |

@@ -55,6 +55,48 @@ async fn creates_all_tables() {
 }
 
 #[tokio::test]
+async fn creates_backend_full_text_schema() {
+    let t = TestDatabase::new().await;
+    Migrator::up(&t.db, None).await.unwrap();
+    let sql = match t.db.get_database_backend() {
+        sea_orm::DbBackend::Sqlite => {
+            let row =
+                t.db.query_one_raw(Statement::from_string(
+                    sea_orm::DbBackend::Sqlite,
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'blog_posts_fts'",
+                ))
+                .await
+                .unwrap()
+                .expect("FTS5 table");
+            let triggers =
+                t.db.query_all_raw(Statement::from_string(
+                    sea_orm::DbBackend::Sqlite,
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'blog_posts_fts_%'",
+                ))
+                .await
+                .unwrap();
+            assert_eq!(triggers.len(), 3, "insert/update/delete synchronization triggers");
+            row.try_get::<String>("", "sql").unwrap()
+        }
+        sea_orm::DbBackend::Postgres => {
+            let row = t
+                .db
+                .query_one_raw(Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    "SELECT indexdef FROM pg_indexes WHERE tablename = 'blog_posts' AND indexname = 'blog_posts_fts'",
+                ))
+                .await
+                .unwrap()
+                .expect("GIN full-text index");
+            row.try_get::<String>("", "indexdef").unwrap()
+        }
+        _ => unreachable!(),
+    };
+    let normalized = sql.to_lowercase();
+    assert!(normalized.contains("fts5") || normalized.contains("using gin"), "{sql}");
+}
+
+#[tokio::test]
 async fn is_repeatable_and_preserves_records() {
     let t = TestDatabase::new().await;
     let db = &t.db;

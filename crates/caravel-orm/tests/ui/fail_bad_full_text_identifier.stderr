@@ -1,0 +1,5 @@
+error: full_text must be a SQL identifier [A-Za-z_][A-Za-z0-9_]*
+ --> tests/ui/fail_bad_full_text_identifier.rs:5:54
+  |
+5 | #[admin(name = "Thing", slug = "things", full_text = "things_fts; DROP TABLE things")]
+  |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

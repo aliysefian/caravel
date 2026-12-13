@@ -88,6 +88,10 @@ pub struct ModelMeta {
     pub fields: &'static [FieldMeta],
     /// Composite unique indexes expected from explicit migrations.
     pub unique_together: &'static [&'static [&'static str]],
+    /// Optional backend-specific full-text index name. SQLite expects an FTS5
+    /// virtual table with this name; PostgreSQL uses the searchable fields in
+    /// a `tsvector` expression (the same name is used for the migration index).
+    pub full_text: Option<&'static str>,
 }
 
 impl ModelMeta {

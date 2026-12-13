@@ -1,7 +1,7 @@
 //! Spike + regression tests: one `#[derive(AdminModel)]` on a SeaORM entity
 //! yields working typed CRUD against a real SQLite database.
 
-use caravel_core::{Filter, SortDirection};
+use caravel_core::{Filter, FilterOperator, SortDirection};
 use caravel_orm::{
     AdapterError, AdminModel, ListQuery, ModelAdapter, SeaAdapter, check_schema, etag,
     sea_orm::{ConnectionTrait, entity::prelude::*},
@@ -24,7 +24,7 @@ mod note {
         pub body: String,
         #[admin(filterable)]
         pub pinned: bool,
-        #[admin(label = "Rating")]
+        #[admin(label = "Rating", filterable)]
         pub score: Option<i64>,
         #[admin(read_only, text)]
         pub internal: String,
@@ -127,7 +127,9 @@ async fn create_rejects_invalid_and_mass_assignment() {
 async fn list_pagination_sort_filter_search() {
     let (_db, a) = setup().await;
     for i in 0..7 {
-        a.create(obj(json!({"title":format!("n{i}"),"body":"b","pinned":i % 2 == 0}))).await.unwrap();
+        a.create(obj(json!({"title":format!("n{i}"),"body":"b","pinned":i % 2 == 0,"score":i})))
+            .await
+            .unwrap();
     }
     a.create(obj(json!({"title":"100%_sure","body":"b","pinned":false}))).await.unwrap();
 
@@ -143,12 +145,54 @@ async fn list_pagination_sort_filter_search() {
 
     let pinned = a
         .list(&ListQuery {
-            filters: vec![Filter { field: "pinned".into(), value: "true".into() }],
+            filters: vec![Filter {
+                field: "pinned".into(),
+                operator: FilterOperator::Exact,
+                values: vec!["true".into()],
+            }],
             ..Default::default()
         })
         .await
         .unwrap();
     assert_eq!(pinned.total, 4);
+
+    let either = a
+        .list(&ListQuery {
+            filters: vec![Filter {
+                field: "pinned".into(),
+                operator: FilterOperator::Exact,
+                values: vec!["true".into(), "false".into()],
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(either.total, 8);
+
+    let score_range = a
+        .list(&ListQuery {
+            filters: vec![
+                Filter { field: "score".into(), operator: FilterOperator::Gte, values: vec!["2".into()] },
+                Filter { field: "score".into(), operator: FilterOperator::Lte, values: vec!["4".into()] },
+            ],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(score_range.total, 3);
+
+    assert!(matches!(
+        a.list(&ListQuery {
+            filters: vec![Filter {
+                field: "pinned".into(),
+                operator: FilterOperator::Gte,
+                values: vec!["false".into()],
+            }],
+            ..Default::default()
+        })
+        .await,
+        Err(AdapterError::BadRequest(_))
+    ));
 
     // LIKE wildcards in user input are literal.
     for (term, expected) in [("n3", 1), ("N", 7), ("100%", 1), ("%", 1), ("_", 1), ("zzz", 0)] {
@@ -174,9 +218,28 @@ async fn sql_injection_attempts_are_inert() {
     for q in [
         ListQuery { search: Some(evil.into()), ..Default::default() },
         ListQuery { sort: Some((evil.into(), SortDirection::Asc)), ..Default::default() },
-        ListQuery { filters: vec![Filter { field: evil.into(), value: "1".into() }], ..Default::default() },
         ListQuery {
-            filters: vec![Filter { field: "pinned".into(), value: evil.into() }],
+            filters: vec![Filter {
+                field: evil.into(),
+                operator: FilterOperator::Exact,
+                values: vec!["1".into()],
+            }],
+            ..Default::default()
+        },
+        ListQuery {
+            filters: vec![Filter {
+                field: "pinned".into(),
+                operator: FilterOperator::Exact,
+                values: vec![evil.into()],
+            }],
+            ..Default::default()
+        },
+        ListQuery {
+            filters: vec![Filter {
+                field: "score".into(),
+                operator: FilterOperator::Gte,
+                values: vec![evil.into()],
+            }],
             ..Default::default()
         },
     ] {

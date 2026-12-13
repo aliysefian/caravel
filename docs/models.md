@@ -25,6 +25,7 @@ Register it explicitly and write its migration by hand, or generate a reviewable
 | `name = "Post"` | yes | model name |
 | `slug = "posts"` | yes | URL segment, `[a-z0-9_-]+` |
 | `verbose_name`, `verbose_name_plural` | no | display names (default: `name`, `name + "s"`) |
+| `full_text = "index_name"` | no | opt into backend-native search for `searchable` fields; requires an explicit matching migration |
 
 ## Field attributes — `#[admin(...)]`
 
@@ -39,8 +40,8 @@ Register it explicitly and write its migration by hand, or generate a reviewable
 | `text` | String | multi-line text, no limit (mutually exclusive with `max_length`; exactly one is required) |
 | `blank` | String | allow the empty string (default: required strings must be non-blank) |
 | `read_only` | any | shown but never writable by clients |
-| `searchable` | String | included in `q=` search (case-insensitive for ASCII on SQLite) |
-| `filterable` | non-JSON fields | allow `filter.<field>=value` equality filtering |
+| `searchable` | String | included in `q=` search; substring fallback unless model-level `full_text` is configured |
+| `filterable` | non-JSON fields | allow exact/repeated-value filtering; numeric and temporal fields also receive inclusive range bounds |
 | `no_sort` | any | exclude from sorting (`text` fields are never sortable) |
 | `label = "…"` | any | display label (default: capitalised field name) |
 | `fk = "slug"` | integer or UUID | registered target model's admin slug; enables related-record selection when viewable |
@@ -51,6 +52,13 @@ Register it explicitly and write its migration by hand, or generate a reviewable
 At the model level, `unique_together = "field_a,field_b"` may be repeated for
 composite unique indexes. `clean = "path"` installs a model-level validator over
 the complete candidate record, including stored values merged with a PATCH.
+
+`full_text = "name"` is deliberately only metadata. On SQLite the migration must create an FTS5 external-content
+virtual table with that name and triggers that synchronize every searchable column. On PostgreSQL the migration must create
+a GIN index over the matching `to_tsvector('simple', ...)` expression. Caravel binds the search phrase as a parameter and
+uses `MATCH` or `phraseto_tsquery`; it never creates or changes either index automatically. See the blog migration for a
+working backend-specific example.
+
 Migrations remain explicit: metadata never creates
 foreign keys or indexes. `check_schema` checks these declarations on SQLite and
 PostgreSQL, including their target table/column. It does not check `ON DELETE`,

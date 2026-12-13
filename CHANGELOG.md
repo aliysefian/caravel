@@ -27,6 +27,9 @@ Nothing has been released. Everything below is on `main`.
 * REST resources can explicitly allow `?include=relation` and populate nested response DTOs through one async batch
   serializer call per page. Expanded reads are documented in OpenAPI, reject unknown/duplicate/oversized names, preserve
   related-resource scoping, and use weak representation ETags; writes remain explicit scalar foreign-key DTO fields.
+* Admin model lists now support repeated exact values, typed inclusive range bounds, opt-in SQLite FTS5 / PostgreSQL
+  `tsvector` phrase search, and a persisted per-model column chooser. Query fields and operators remain allowlisted, values
+  are bound parameters, and full-text schema objects remain explicit application migrations.
 
 ### Changed — M2 hardening (2026-12-11)
 

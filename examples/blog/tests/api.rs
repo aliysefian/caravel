@@ -25,6 +25,7 @@ async fn model_discovery_and_metadata() {
 
     let r = app.get("/admin/api/models/posts", Some(&s)).await;
     assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["full_text"], "blog_posts_fts");
     let fields = r.body["fields"].as_array().unwrap();
     let title = fields.iter().find(|f| f["name"] == "title").unwrap();
     assert_eq!(title["kind"], "string");
@@ -96,6 +97,7 @@ async fn full_crud_lifecycle() {
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
     let id = r.body["id"].as_i64().unwrap();
     assert_eq!(r.body["title"], "Hello");
+    assert_eq!(app.get(&format!("{POSTS}?q=hello"), Some(&s)).await.body["total"], 1);
 
     let r = app.get(&format!("{POSTS}/{id}"), Some(&s)).await;
     assert_eq!((r.status, r.body["content"].as_str()), (StatusCode::OK, Some("World")));
@@ -109,6 +111,8 @@ async fn full_crud_lifecycle() {
     let put = json!({"title": "Replaced", "content": "New", "published": true});
     let r = app.write_fresh(Method::PUT, &format!("{POSTS}/{id}"), Some(put), &s).await;
     assert_eq!((r.status, r.body["title"].as_str()), (StatusCode::OK, Some("Replaced")));
+    assert_eq!(app.get(&format!("{POSTS}?q=hello"), Some(&s)).await.body["total"], 0);
+    assert_eq!(app.get(&format!("{POSTS}?q=replaced"), Some(&s)).await.body["total"], 1);
 
     // PUT is a full replacement: missing required fields are rejected.
     let r = app.write_fresh(Method::PUT, &format!("{POSTS}/{id}"), Some(json!({"title": "x"})), &s).await;
@@ -119,6 +123,7 @@ async fn full_crud_lifecycle() {
 
     let r = app.write_fresh(Method::DELETE, &format!("{POSTS}/{id}"), None, &s).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.get(&format!("{POSTS}?q=replaced"), Some(&s)).await.body["total"], 0);
     assert_eq!(app.get(&format!("{POSTS}/{id}"), Some(&s)).await.status, StatusCode::NOT_FOUND);
     let r =
         app.send(Method::DELETE, &format!("{POSTS}/{id}"), None, Some(&s), &[("if-match", "\"00\"")]).await;
@@ -190,8 +195,12 @@ async fn pagination_sorting_filtering_search() {
 
     let r = app.get(&format!("{POSTS}?filter.published=true"), Some(&s)).await;
     assert_eq!(r.body["total"], 4);
+    let r = app.get(&format!("{POSTS}?filter.published=true&filter.published=false"), Some(&s)).await;
+    assert_eq!(r.body["total"], 12, "repeated exact filters use OR semantics");
     let r = app.get(&format!("{POSTS}?q=post%2007"), Some(&s)).await;
     assert_eq!(r.body["total"], 1);
+    let r = app.get(&format!("{POSTS}?filter.published=false&q=post%2007"), Some(&s)).await;
+    assert_eq!(r.body["total"], 1, "full-text binds compose with preceding filter binds");
 
     // Not on the allowlist -> 400, never reaches SQL.
     for bad in [
@@ -200,6 +209,7 @@ async fn pagination_sorting_filtering_search() {
         "filter.title=x",
         "filter.content=x",
         "filter.published=maybe",
+        "filter.published__gte=false",
         "page=0",
         "per_page=1000",
         "page=abc",
@@ -232,6 +242,9 @@ async fn sql_injection_regression() {
         format!("filter.published={enc}"),
         format!("page={enc}"),
         "q=%25%27%20OR%20%271%27%3D%271".to_string(),
+        "q=%22".to_string(),
+        "q=NEAR%28".to_string(),
+        "q=%2A".to_string(),
     ] {
         let r = app.get(&format!("{POSTS}?{q}"), Some(&s)).await;
         assert!(r.status == StatusCode::OK || r.status == StatusCode::BAD_REQUEST, "{q} -> {}", r.status);

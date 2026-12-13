@@ -323,6 +323,7 @@ mod tests {
         verbose_name_plural: "Ts",
         fields: FIELDS,
         unique_together: &[],
+        full_text: None,
     };
 
     fn obj(v: serde_json::Value) -> JsonMap {
@@ -492,11 +493,19 @@ mod tests {
             ListQuery { sort: Some(("note".into(), SortDirection::Asc)), ..Default::default() },
             ListQuery { sort: Some(("id; DROP TABLE x".into(), SortDirection::Asc)), ..Default::default() },
             ListQuery {
-                filters: vec![Filter { field: "title".into(), value: "x".into() }],
+                filters: vec![Filter {
+                    field: "title".into(),
+                    operator: crate::FilterOperator::Exact,
+                    values: vec!["x".into()],
+                }],
                 ..Default::default()
             },
             ListQuery {
-                filters: vec![Filter { field: "live".into(), value: "maybe".into() }],
+                filters: vec![Filter {
+                    field: "live".into(),
+                    operator: crate::FilterOperator::Exact,
+                    values: vec!["maybe".into()],
+                }],
                 ..Default::default()
             },
             ListQuery { page: 0, ..Default::default() },

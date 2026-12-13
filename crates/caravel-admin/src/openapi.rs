@@ -126,7 +126,19 @@ fn filter_parameter(f: &FieldMeta) -> Value {
         "name": format!("filter.{}", f.name),
         "in": "query",
         "required": false,
-        "description": format!("Equality filter on `{}`.", f.name),
+        "description": format!("Exact filter on `{}`. Repeat the parameter to match any supplied value.", f.name),
+        "style": "form",
+        "explode": true,
+        "schema": { "type": "array", "items": field_schema_plain(f) },
+    })
+}
+
+fn range_filter_parameter(f: &FieldMeta, suffix: &str, description: &str) -> Value {
+    json!({
+        "name": format!("filter.{}__{}", f.name, suffix),
+        "in": "query",
+        "required": false,
+        "description": format!("{description} bound for `{}`.", f.name),
         "schema": field_schema_plain(f),
     })
 }
@@ -219,11 +231,19 @@ fn model_paths(
         }
         let searchable: Vec<&str> = meta.fields.iter().filter(|f| f.searchable).map(|f| f.name).collect();
         if !searchable.is_empty() {
+            let mode =
+                if meta.full_text.is_some() { "Full-text phrase" } else { "Case-insensitive substring" };
             params.push(json!({ "name": "q", "in": "query", "required": false,
-                "description": format!("Case-insensitive substring search over: {}.", searchable.join(", ")),
+                "description": format!("{mode} search over: {}.", searchable.join(", ")),
                 "schema": { "type": "string" } }));
         }
-        params.extend(meta.fields.iter().filter(|f| f.filterable).map(filter_parameter));
+        for field in meta.fields.iter().filter(|f| f.filterable) {
+            params.push(filter_parameter(field));
+            if caravel_core::supports_range(field.kind) {
+                params.push(range_filter_parameter(field, "gte", "Inclusive lower"));
+                params.push(range_filter_parameter(field, "lte", "Inclusive upper"));
+            }
+        }
         collection.insert(
             "get".into(),
             json!({
@@ -400,7 +420,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
                 "models": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string", "enum": ["view", "add", "change", "delete"] } } } } } } }));
     all_schemas.insert("Grant".into(),json!({"type":"object","required":["model","action"],"properties":{"model":{"type":"string"},"action":{"type":"string","enum":["view","add","change","delete"]}}}));
     all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
-    all_schemas.insert("ModelMeta".into(), json!({
+    let mut model_meta_schema = json!({
         "type": "object", "properties": {
             "name": { "type": "string" }, "slug": { "type": "string" }, "verbose_name": { "type": "string" }, "verbose_name_plural": { "type": "string" },
             "unique_together": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
@@ -416,7 +436,9 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
                 "sortable": { "type": "boolean" }, "filterable": { "type": "boolean" }, "searchable": { "type": "boolean" },
                 "unique": { "type": "boolean" }, "foreign_key": { "type": "object", "nullable": true, "properties": {
                     "model": { "type": "string" }, "table": { "type": "string" }, "column": { "type": "string" }
-                } } } } } } }));
+                } } } } } } });
+    model_meta_schema["properties"]["full_text"] = json!({ "type": "string", "nullable": true });
+    all_schemas.insert("ModelMeta".into(), model_meta_schema);
     all_schemas.insert("AuditPage".into(), json!({
         "type": "object", "properties": {
             "results": { "type": "array", "items": { "type": "object", "properties": {
@@ -508,5 +530,19 @@ mod tests {
         let schema = field_schema(&string);
         assert_eq!(schema["x-caravel-rust-pattern"], "^[a-z]+$");
         assert!(schema.get("pattern").is_none());
+    }
+
+    #[test]
+    fn filter_parameters_describe_repeated_exact_values_and_typed_ranges() {
+        let integer = field(FieldKind::Integer);
+        let exact = filter_parameter(&integer);
+        assert_eq!(exact["name"], "filter.value");
+        assert_eq!(exact["explode"], true);
+        assert_eq!(exact["schema"]["type"], "array");
+        assert_eq!(exact["schema"]["items"]["type"], "integer");
+
+        let lower = range_filter_parameter(&integer, "gte", "Inclusive lower");
+        assert_eq!(lower["name"], "filter.value__gte");
+        assert_eq!(lower["schema"]["type"], "integer");
     }
 }

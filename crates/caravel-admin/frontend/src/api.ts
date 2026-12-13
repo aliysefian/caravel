@@ -44,6 +44,7 @@ export interface ModelMeta {
   verbose_name_plural: string
   fields: FieldMeta[]
   unique_together: string[][]
+  full_text: string | null
 }
 
 export type RecordData = Record<string, unknown>
@@ -170,7 +171,8 @@ export interface ListParams {
   perPage: number
   sort: string | null // "field" or "-field"
   search: string
-  filters: Record<string, string>
+  filters: Record<string, string[]>
+  ranges: Record<string, { gte?: string; lte?: string }>
 }
 
 export const api = {
@@ -200,7 +202,13 @@ export const api = {
     const q = new URLSearchParams({ page: String(p.page), per_page: String(p.perPage) })
     if (p.sort) q.set('sort', p.sort)
     if (p.search) q.set('q', p.search)
-    for (const [k, v] of Object.entries(p.filters)) if (v !== '') q.set(`filter.${k}`, v)
+    for (const [k, values] of Object.entries(p.filters)) {
+      for (const value of values) if (value !== '') q.append(`filter.${k}`, value)
+    }
+    for (const [k, range] of Object.entries(p.ranges)) {
+      if (range.gte) q.set(`filter.${k}__gte`, range.gte)
+      if (range.lte) q.set(`filter.${k}__lte`, range.lte)
+    }
     return request<Page>('GET', `/models/${encodeURIComponent(slug)}/records?${q}`)
   },
   create: (slug: string, data: RecordData) =>

@@ -3,6 +3,7 @@ import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ArrowUpDown, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type FieldMeta, type ModelMeta, type RecordData } from '@/api'
+import { ColumnChooser } from '@/components/ColumnChooser'
 import { DeleteDialog } from '@/components/DeleteDialog'
 import { RecordDialog } from '@/components/RecordDialog'
 import { recordLabel } from '@/components/RelatedField'
@@ -17,6 +18,29 @@ import { useDebounced } from '@/hooks/useDebounced'
 
 const PER_PAGE = 25
 const features = tableFeatures({})
+const rangeKinds = new Set<FieldMeta['kind']>(['integer', 'date', 'time', 'datetime', 'decimal'])
+
+function rangeInputType(kind: FieldMeta['kind']) {
+  if (kind === 'date') return 'date'
+  if (kind === 'time') return 'time'
+  if (kind === 'datetime') return 'text'
+  return 'number'
+}
+
+function initialColumns(model: ModelMeta) {
+  const key = `caravel.admin.columns.${model.slug}`
+  let saved: unknown = null
+  try {
+    saved = JSON.parse(localStorage.getItem(key) ?? 'null')
+  } catch {
+    saved = null
+  }
+  const allowed = new Set(model.fields.map((field) => field.name))
+  const selected = Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string' && allowed.has(name)) : []
+  if (selected.length === 0) return model.fields.map((field) => field.name)
+  for (const field of model.fields) if (field.primary_key && !selected.includes(field.name)) selected.unshift(field.name)
+  return selected
+}
 
 function CellValue({ field, value, related }: { field: FieldMeta; value: unknown; related?: string }) {
   if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>
@@ -41,7 +65,9 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
   const [sort, setSort] = useState<string | null>(null)
   const [searchInput, setSearchInput] = useState('')
   const search = useDebounced(searchInput.trim())
-  const [filters, setFilters] = useState<Record<string, string>>({})
+  const [filters, setFilters] = useState<Record<string, string[]>>({})
+  const [ranges, setRanges] = useState<Record<string, { gte?: string; lte?: string }>>({})
+  const [visibleColumns, setVisibleColumns] = useState<string[]>(() => initialColumns(model))
   const [editing, setEditing] = useState<'new' | null>(null)
   const [deleting, setDeleting] = useState<RecordData | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -66,7 +92,12 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
     return () => window.removeEventListener('keydown', shortcut)
   }, [actions, editing, deleting, recordId, searchable])
 
-  const params = { page, perPage: PER_PAGE, sort, search, filters }
+  useEffect(() => {
+    localStorage.setItem(`caravel.admin.columns.${model.slug}`, JSON.stringify(visibleColumns))
+  }, [model.slug, visibleColumns])
+
+  const visibleFields = model.fields.filter((field) => visibleColumns.includes(field.name))
+  const params = { page, perPage: PER_PAGE, sort, search, filters, ranges }
   const query = useQuery({
     queryKey: ['records', model.slug, params],
     queryFn: () => api.list(model.slug, params),
@@ -74,7 +105,7 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
   })
   const models = useQuery({ queryKey: ['models'], queryFn: api.models })
   const data = query.data
-  const references = model.fields.filter((f) => f.foreign_key && models.data?.models.some((m) => m.slug === f.foreign_key?.model))
+  const references = visibleFields.filter((f) => f.foreign_key && models.data?.models.some((m) => m.slug === f.foreign_key?.model))
   const relatedQueries = useQueries({
     queries: references.map((f) => {
       const ids = [...new Set((data?.results ?? []).map((r) => r[f.name]).filter((id) => id != null).map(String))]
@@ -92,7 +123,8 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
     relatedLabels.set(f.name, new Map((relatedQueries[index]?.data ?? []).map((r) => [String(r[pkName]), recordLabel(target, r)])))
   })
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
-  const isFiltered = search !== '' || Object.values(filters).some((v) => v !== '')
+  const isFiltered = search !== '' || Object.values(filters).some((values) => values.length > 0) ||
+    Object.values(ranges).some((range) => Boolean(range.gte || range.lte))
 
   const toggleSort = (name: string) => {
     setPage(1)
@@ -101,13 +133,13 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
 
   const columns = useMemo<ColumnDef<typeof features, RecordData>[]>(
     () =>
-      model.fields.map((f) => ({
+      visibleFields.map((f) => ({
         id: f.name,
         accessorFn: (row: RecordData) => row[f.name],
         header: f.label,
         cell: (ctx: { getValue: () => unknown }) => <CellValue field={f} value={ctx.getValue()} />,
       })) as ColumnDef<typeof features, RecordData>[],
-    [model],
+    [visibleFields],
   )
 
   const table = useTable<typeof features, RecordData>({
@@ -130,11 +162,14 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
           {model.verbose_name_plural}
         </h2>
         {data && <Badge variant="secondary">{data.total}</Badge>}
-        {can('add') && (
-          <Button className="ml-auto" onClick={() => setEditing('new')}>
-            <Plus /> New {model.verbose_name.toLowerCase()}
-          </Button>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          <ColumnChooser fields={model.fields} visible={visibleColumns} onChange={setVisibleColumns} />
+          {can('add') && (
+            <Button onClick={() => setEditing('new')}>
+              <Plus /> New {model.verbose_name.toLowerCase()}
+            </Button>
+          )}
+        </div>
       </div>
 
       {(searchable || filterable.length > 0) && (
@@ -161,21 +196,29 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
               <span id={`filter-${f.name}`} className="text-sm leading-none font-medium">
                 {f.label}
               </span>
-              {f.kind === 'boolean' ? (
-                <div role="group" aria-labelledby={`filter-${f.name}`} className="flex gap-1">
-                  {[
+              {f.kind === 'boolean' || f.kind === 'enum' ? (
+                <div role="group" aria-labelledby={`filter-${f.name}`} className="flex flex-wrap gap-1">
+                  {([
                     ['', 'All'],
-                    ['true', 'Yes'],
-                    ['false', 'No'],
-                  ].map(([v, label]) => (
+                    ...(f.kind === 'boolean'
+                      ? [['true', 'Yes'], ['false', 'No']]
+                      : f.choices.map((choice) => [choice.value, choice.label])),
+                  ] as [string, string][]).map(([v, label]) => (
                     <Button
                       key={v}
                       type="button"
                       size="sm"
-                      variant={(filters[f.name] ?? '') === v ? 'default' : 'outline'}
-                      aria-pressed={(filters[f.name] ?? '') === v}
+                      variant={v === '' ? (filters[f.name]?.length ? 'outline' : 'default') : filters[f.name]?.includes(v) ? 'default' : 'outline'}
+                      aria-pressed={v === '' ? !filters[f.name]?.length : Boolean(filters[f.name]?.includes(v))}
                       onClick={() => {
-                        setFilters((s) => ({ ...s, [f.name]: v }))
+                        setFilters((current) => {
+                          if (v === '') return { ...current, [f.name]: [] }
+                          const values = current[f.name] ?? []
+                          return {
+                            ...current,
+                            [f.name]: values.includes(v) ? values.filter((value) => value !== v) : [...values, v],
+                          }
+                        })
                         setPage(1)
                       }}
                     >
@@ -183,13 +226,34 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
                     </Button>
                   ))}
                 </div>
+              ) : rangeKinds.has(f.kind) ? (
+                <div role="group" aria-labelledby={`filter-${f.name}`} className="flex gap-1">
+                  {(['gte', 'lte'] as const).map((bound) => (
+                    <Input
+                      key={bound}
+                      type={rangeInputType(f.kind)}
+                      step={f.kind === 'integer' ? '1' : f.kind === 'decimal' ? 'any' : undefined}
+                      aria-label={`${f.label} ${bound === 'gte' ? 'from' : 'to'}`}
+                      placeholder={f.kind === 'datetime' ? (bound === 'gte' ? 'From (RFC 3339)' : 'To (RFC 3339)') : bound === 'gte' ? 'From' : 'To'}
+                      className="w-36"
+                      value={ranges[f.name]?.[bound] ?? ''}
+                      onChange={(e) => {
+                        setRanges((current) => ({
+                          ...current,
+                          [f.name]: { ...current[f.name], [bound]: e.target.value },
+                        }))
+                        setPage(1)
+                      }}
+                    />
+                  ))}
+                </div>
               ) : (
                 <Input
                   aria-labelledby={`filter-${f.name}`}
                   className="w-40"
-                  value={filters[f.name] ?? ''}
+                  value={filters[f.name]?.[0] ?? ''}
                   onChange={(e) => {
-                    setFilters((s) => ({ ...s, [f.name]: e.target.value }))
+                    setFilters((current) => ({ ...current, [f.name]: e.target.value ? [e.target.value] : [] }))
                     setPage(1)
                   }}
                 />
@@ -231,14 +295,14 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
             {query.isPending ? (
               Array.from({ length: 5 }, (_, i) => (
                 <TableRow key={i}>
-                  <TableCell colSpan={model.fields.length + 1}>
+                  <TableCell colSpan={visibleFields.length + 1}>
                     <Skeleton className="h-6 w-full" />
                   </TableCell>
                 </TableRow>
               ))
             ) : data && data.results.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={model.fields.length + 1} className="h-32 text-center text-muted-foreground">
+                <TableCell colSpan={visibleFields.length + 1} className="h-32 text-center text-muted-foreground">
                   {isFiltered ? (
                     <>No {model.verbose_name_plural.toLowerCase()} match your search or filters.</>
                   ) : (

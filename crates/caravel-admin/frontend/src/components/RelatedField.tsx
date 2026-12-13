@@ -31,7 +31,7 @@ export function RelatedField({
   const pk = target.fields.find((f) => f.primary_key)!.name
   const records = useQuery({
     queryKey: ['records', target.slug, 'choices', page, search],
-    queryFn: () => api.list(target.slug, { page, perPage: 25, sort: null, search: searchable ? search : '', filters: {} }),
+    queryFn: () => api.list(target.slug, { page, perPage: 25, sort: null, search: searchable ? search : '', filters: {}, ranges: {} }),
   })
   const selected = useQuery({
     queryKey: ['choices', target.slug, value],

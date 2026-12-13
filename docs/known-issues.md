@@ -40,7 +40,10 @@
 * `PUT` requires every required field. Concurrency is optimistic (ETag/If-Match, ADR-0009). Expanded REST retrieves use a
   weak representation ETag that also covers serialized related data; fetch the unexpanded object for the strong `If-Match` value.
 * List `total` uses `COUNT(*)` on each request; fine for small tables, unmeasured for large ones.
-* Search is substring `LIKE`, no ranking/full-text. Filters are equality only.
+* Backend full-text search is opt-in per model and requires explicit migration objects (FTS5 table/triggers on SQLite,
+  matching GIN expression index on PostgreSQL). It is phrase matching with no relevance ranking; models without the option
+  retain case-insensitive substring search. Admin filters support repeated exact values and inclusive ranges, but not
+  arbitrary contains/regex operators.
 * The UI sends `PUT` with all editable fields on edit; a dirty-form warning protects closing the form, but there is no automatic merge after a conflict (the user reloads the latest version and re-applies their change).
 * Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. No group or role policy exists.
 * Admin record deep links use hash routing (`#/posts/42`); server routes remain under `/admin/`.

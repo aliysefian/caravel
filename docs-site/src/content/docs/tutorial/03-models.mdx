@@ -91,7 +91,8 @@ pub enum Relation {}
 impl ActiveModelBehavior for ActiveModel {}
 ```
 
-`filterable` adds an equality filter to the admin; `label` overrides the column heading.
+`filterable` adds exact filtering to the admin, including repeated values; integer and temporal fields also get inclusive
+range controls. `label` overrides the column heading.
 
 <Why title="What did AdminModel generate?">
 At compile time the derive writes an implementation of the `AdminModel` trait containing: a constant description of every

@@ -1,0 +1,5 @@
+error: full_text requires at least one #[admin(searchable)] field
+ --> tests/ui/fail_full_text_without_searchable.rs:5:54
+  |
+5 | #[admin(name = "Thing", slug = "things", full_text = "things_fts")]
+  |                                                      ^^^^^^^^^^^^

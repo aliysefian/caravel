@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use caravel_core::{Filter, JsonMap, ListQuery, ModelAdapter, SortDirection};
+use caravel_core::{Filter, FilterOperator, JsonMap, ListQuery, ModelAdapter, SortDirection};
 use caravel_http::{ApiError, ApiJson};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde::Deserialize;
@@ -259,7 +259,28 @@ pub(crate) fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListQuery
             }
             "q" => q.search = Some(v).filter(|s| !s.is_empty()),
             other => match other.strip_prefix("filter.") {
-                Some(field) => q.filters.push(Filter { field: field.to_owned(), value: v }),
+                Some(raw) => {
+                    let (field, operator) = if let Some(field) = raw.strip_suffix("__gte") {
+                        (field, FilterOperator::Gte)
+                    } else if let Some(field) = raw.strip_suffix("__lte") {
+                        (field, FilterOperator::Lte)
+                    } else {
+                        (raw, FilterOperator::Exact)
+                    };
+                    if field.is_empty() {
+                        return Err(bad("filter field must not be empty"));
+                    }
+                    if let Some(filter) =
+                        q.filters.iter_mut().find(|f| f.field == field && f.operator == operator)
+                    {
+                        if operator != FilterOperator::Exact {
+                            return Err(bad("range filter may be supplied only once"));
+                        }
+                        filter.values.push(v);
+                    } else {
+                        q.filters.push(Filter { field: field.to_owned(), operator, values: vec![v] });
+                    }
+                }
                 None => return Err(bad("unknown query parameter")),
             },
         }
@@ -473,12 +494,24 @@ mod tests {
             ("sort", "-title"),
             ("q", "hi"),
             ("filter.published", "true"),
+            ("filter.published", "false"),
+            ("filter.id__gte", "10"),
         ]))
         .unwrap();
         assert_eq!((q.page, q.per_page), (2, 10));
         assert_eq!(q.sort, Some(("title".into(), SortDirection::Desc)));
         assert_eq!(q.search.as_deref(), Some("hi"));
-        assert_eq!(q.filters, vec![Filter { field: "published".into(), value: "true".into() }]);
+        assert_eq!(
+            q.filters,
+            vec![
+                Filter {
+                    field: "published".into(),
+                    operator: FilterOperator::Exact,
+                    values: vec!["true".into(), "false".into()],
+                },
+                Filter { field: "id".into(), operator: FilterOperator::Gte, values: vec!["10".into()] },
+            ]
+        );
     }
 
     #[test]
@@ -486,5 +519,6 @@ mod tests {
         assert!(parse_list_query(p(&[("evil", "1")])).is_err());
         assert!(parse_list_query(p(&[("page", "-1")])).is_err());
         assert!(parse_list_query(p(&[("per_page", "abc")])).is_err());
+        assert!(parse_list_query(p(&[("filter.id__gte", "1"), ("filter.id__gte", "2")])).is_err());
     }
 }

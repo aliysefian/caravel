@@ -108,6 +108,11 @@ test.describe('Post management', () => {
     await expect(page.getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByRole('row', { name: /Bulk 02/ })).toBeVisible()
     await expect(page.getByRole('row', { name: /Bulk 01/ })).toHaveCount(0)
+    await published.getByRole('button', { name: 'No' }).click()
+    await expect(published.getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(published.getByRole('button', { name: 'No' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('row', { name: /Bulk 27/ })).toBeVisible()
+    await expect(page.getByRole('row', { name: /Bulk 26/ })).toBeVisible()
     await published.getByRole('button', { name: 'All' }).click()
 
     const titleHeader = page.getByRole('columnheader', { name: /Title/ })
@@ -116,6 +121,19 @@ test.describe('Post management', () => {
     await expect(page.getByRole('row').nth(1)).toContainText(/Bulk 01|Now valid/)
     await titleHeader.getByRole('button').click()
     await expect(titleHeader).toHaveAttribute('aria-sort', 'descending')
+  })
+
+  test('column chooser persists per model', async ({ page }) => {
+    await page.getByRole('button', { name: 'Choose columns' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Visible columns' })
+    await dialog.getByLabel('Content').uncheck()
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(page.getByRole('columnheader', { name: 'Content' })).toHaveCount(0)
+
+    await page.reload()
+    await expect(page.getByRole('columnheader', { name: 'Content' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Choose columns' }).click()
+    await page.getByRole('dialog', { name: 'Visible columns' }).getByLabel('Content').check()
   })
 
   test('unsafe content is rendered as text, not HTML', async ({ page }) => {

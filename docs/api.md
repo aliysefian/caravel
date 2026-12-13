@@ -68,10 +68,11 @@ sortable, filterable, searchable, foreign_key, unique`.
 | `page` | 1-based page | ≥ 1 |
 | `per_page` | page size | 1 … 100 (default 25) |
 | `sort` | `field` ascending or `-field` descending | field must be `sortable`; default `-<pk>`; ties broken by pk |
-| `q` | case-insensitive substring over all `searchable` fields | `%`, `_`, `\` are literal |
-| `filter.<field>` | equality | field must be `filterable`; value parsed to the field's type (`true/false/1/0` for booleans) |
+| `q` | search over all `searchable` fields | backend full-text phrase search when the model declares `full_text`; otherwise case-insensitive substring search (`%`, `_`, `\` are literal) |
+| `filter.<field>` | exact match | field must be `filterable`; repeat the parameter to match any supplied value (`IN` semantics) |
+| `filter.<field>__gte`, `filter.<field>__lte` | inclusive range | integer, decimal, date, time and date-time fields only; bounds are parsed to the field's type |
 
-Any other parameter, or a field outside the allowlist, is **400**.
+Any other parameter, unsupported operator, duplicated range bound, malformed value or field outside the allowlist is **400**.
 
 ### Permissions semantics
 

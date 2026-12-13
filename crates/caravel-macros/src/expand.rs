@@ -13,6 +13,7 @@ struct ModelAttrs {
     verbose_name_plural: Option<LitStr>,
     unique_together: Vec<LitStr>,
     clean: Option<LitStr>,
+    full_text: Option<LitStr>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -123,6 +124,27 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
     }
     let verbose = attrs.verbose_name.map_or_else(|| name.value(), |l| l.value());
     let verbose_plural = attrs.verbose_name_plural.map_or_else(|| format!("{verbose}s"), |l| l.value());
+    let full_text = if let Some(name) = attrs.full_text {
+        let value = name.value();
+        let mut chars = value.chars();
+        if !matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(Error::new_spanned(
+                &name,
+                "full_text must be a SQL identifier [A-Za-z_][A-Za-z0-9_]*",
+            ));
+        }
+        if !fields.iter().any(|field| field.searchable) {
+            return Err(Error::new_spanned(
+                &name,
+                "full_text requires at least one #[admin(searchable)] field",
+            ));
+        }
+        quote! { ::core::option::Option::Some(#name) }
+    } else {
+        quote! { ::core::option::Option::None }
+    };
 
     let field_metas = fields.iter().map(field_meta);
     let json_entries = fields.iter().map(|f| {
@@ -255,6 +277,7 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
                 verbose_name_plural: #plural_lit,
                 fields: &[ #(#field_metas),* ],
                 unique_together: &[ #(#unique_together),* ],
+                full_text: #full_text,
             };
 
             fn to_record(&self) -> ::caravel_orm::JsonMap {
@@ -410,9 +433,11 @@ fn parse_model_attrs(input: &DeriveInput) -> Result<ModelAttrs> {
                 return Ok(());
             } else if m.path.is_ident("clean") {
                 &mut out.clean
+            } else if m.path.is_ident("full_text") {
+                &mut out.full_text
             } else {
                 return Err(m.error(
-                    "unknown struct-level admin attribute; expected name, slug, verbose_name, verbose_name_plural, unique_together, clean",
+                    "unknown struct-level admin attribute; expected name, slug, verbose_name, verbose_name_plural, unique_together, clean, full_text",
                 ));
             };
             *slot = Some(m.value()?.parse()?);

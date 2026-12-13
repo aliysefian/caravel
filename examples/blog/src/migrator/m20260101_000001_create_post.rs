@@ -24,10 +24,59 @@ impl MigrationTrait for Migration {
                 .col(ColumnDef::new(BlogPosts::Published).boolean().not_null().default(false))
                 .to_owned(),
         )
-        .await
+        .await?;
+
+        match m.get_database_backend() {
+            sea_orm::DbBackend::Sqlite => {
+                m.get_connection()
+                    .execute_unprepared(
+                        r#"
+                        CREATE VIRTUAL TABLE blog_posts_fts USING fts5(
+                            title,
+                            content='blog_posts',
+                            content_rowid='id'
+                        );
+                        CREATE TRIGGER blog_posts_fts_ai AFTER INSERT ON blog_posts BEGIN
+                            INSERT INTO blog_posts_fts(rowid, title) VALUES (new.id, new.title);
+                        END;
+                        CREATE TRIGGER blog_posts_fts_ad AFTER DELETE ON blog_posts BEGIN
+                            INSERT INTO blog_posts_fts(blog_posts_fts, rowid, title)
+                            VALUES ('delete', old.id, old.title);
+                        END;
+                        CREATE TRIGGER blog_posts_fts_au AFTER UPDATE ON blog_posts BEGIN
+                            INSERT INTO blog_posts_fts(blog_posts_fts, rowid, title)
+                            VALUES ('delete', old.id, old.title);
+                            INSERT INTO blog_posts_fts(rowid, title) VALUES (new.id, new.title);
+                        END;
+                        INSERT INTO blog_posts_fts(blog_posts_fts) VALUES ('rebuild');
+                        "#,
+                    )
+                    .await?;
+            }
+            sea_orm::DbBackend::Postgres => {
+                m.get_connection()
+                    .execute_unprepared(
+                        "CREATE INDEX blog_posts_fts ON blog_posts USING GIN \
+                         (to_tsvector('simple', coalesce(title, '')))",
+                    )
+                    .await?;
+            }
+            _ => unreachable!("Caravel currently supports SQLite and PostgreSQL"),
+        }
+        Ok(())
     }
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        if m.get_database_backend() == sea_orm::DbBackend::Sqlite {
+            m.get_connection()
+                .execute_unprepared(
+                    "DROP TRIGGER IF EXISTS blog_posts_fts_au; \
+                     DROP TRIGGER IF EXISTS blog_posts_fts_ad; \
+                     DROP TRIGGER IF EXISTS blog_posts_fts_ai; \
+                     DROP TABLE IF EXISTS blog_posts_fts;",
+                )
+                .await?;
+        }
         m.drop_table(Table::drop().table(BlogPosts::Table).to_owned()).await
     }
 }

@@ -19,7 +19,9 @@ pub use adapter::{ModelAdapter, Page, Record};
 pub use error::{AdapterError, ValidationErrors};
 pub use etag::etag;
 pub use meta::{ChoiceMeta, FieldKind, FieldMeta, ForeignKeyMeta, ModelMeta};
-pub use query::{DEFAULT_PER_PAGE, Filter, ListQuery, MAX_PER_PAGE, SortDirection};
+pub use query::{
+    DEFAULT_PER_PAGE, Filter, FilterOperator, ListQuery, MAX_PER_PAGE, SortDirection, supports_range,
+};
 pub use validate::{PayloadMode, validate_payload, validate_record};
 
 /// JSON object used for record payloads.

@@ -48,8 +48,9 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 * ✅ Integer foreign keys: `#[admin(fk = "slug")]`, paginated select/search and related-record display for viewable targets
 * ✅ One-to-one and many-to-many through explicit SeaORM relations, unique constraints and junction models; schema checks for declared keys
 * ✅ Validators: unique (DB-backed), ranges, regex, custom `fn` hooks; model-level `clean()`
-* ⬜ List features: range and multi-value filters, full-text search (SQLite FTS5), column chooser, CSV/JSON export,
-  bulk delete/update with confirmation (permission-checked, audited)
+* ✅ List features: range and multi-value filters, full-text search (SQLite FTS5 / PostgreSQL `tsvector`) and a persisted
+  column chooser
+* ⬜ CSV/JSON export and bulk delete/update with confirmation (permission-checked, audited)
 * ✅ Read caching: `If-None-Match` → 304 on admin and REST retrieve endpoints
 * ✅ REST limit/offset and primary-key cursor pagination, with boundary and OpenAPI coverage
 * ✅ REST related-object serializers: explicit `include=` expansion, batched loading and scalar-id writes

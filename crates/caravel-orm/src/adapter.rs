@@ -2,14 +2,14 @@ use std::marker::PhantomData;
 
 use async_trait::async_trait;
 use caravel_core::{
-    AdapterError, FieldKind, Filter, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page, PayloadMode, Record,
-    SortDirection, ValidationErrors, etag, validate_payload, validate_record,
+    AdapterError, FieldKind, Filter, FilterOperator, JsonMap, ListQuery, ModelAdapter, ModelMeta, Page,
+    PayloadMode, Record, SortDirection, ValidationErrors, etag, validate_payload, validate_record,
 };
 use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbErr, EntityName, EntityTrait, FromQueryResult, IntoActiveModel, Order,
+    DatabaseTransaction, DbBackend, DbErr, EntityName, EntityTrait, FromQueryResult, IntoActiveModel, Order,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, Value,
 };
 
@@ -76,9 +76,9 @@ fn constraint(message: &str) -> AdapterError {
     AdapterError::Validation(errors)
 }
 
-fn to_value(filter: &Filter, kind: FieldKind) -> Result<Value, AdapterError> {
+fn to_value(filter: &Filter, raw: &str, kind: FieldKind) -> Result<Value, AdapterError> {
     use serde_json::Value as J;
-    match filter.parse_value(kind).map_err(AdapterError::BadRequest)? {
+    match filter.parse_value(raw, kind).map_err(AdapterError::BadRequest)? {
         J::Number(n) => Ok(Value::BigInt(n.as_i64())),
         J::Bool(b) => Ok(Value::Bool(Some(b))),
         J::String(s) => string_to_value(kind, &s)
@@ -212,6 +212,45 @@ fn escape_like(s: &str) -> String {
         out.push(c);
     }
     out
+}
+
+fn quoted_identifier(name: &str) -> String {
+    debug_assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    format!("\"{name}\"")
+}
+
+fn full_text_condition<M: AdminModel>(
+    backend: DbBackend,
+    index: &str,
+    term: &str,
+) -> sea_orm::sea_query::SimpleExpr {
+    match backend {
+        DbBackend::Sqlite => {
+            // Quote the whole term as one FTS phrase so client input cannot
+            // inject MATCH operators or malformed FTS syntax.
+            let phrase = format!("\"{}\"", term.replace('"', "\"\""));
+            let pk = quoted_identifier(M::META.primary_key().name);
+            let index = quoted_identifier(index);
+            Expr::cust_with_values(
+                format!("{pk} IN (SELECT rowid FROM {index} WHERE {index} MATCH ?)"),
+                [phrase],
+            )
+        }
+        DbBackend::Postgres => {
+            let document = M::META
+                .fields
+                .iter()
+                .filter(|field| field.searchable)
+                .map(|field| format!("coalesce({}, '')", quoted_identifier(field.name)))
+                .collect::<Vec<_>>()
+                .join(" || ' ' || ");
+            Expr::cust_with_values(
+                format!("to_tsvector('simple', {document}) @@ phraseto_tsquery('simple', $1)"),
+                [term.to_owned()],
+            )
+        }
+        _ => unreachable!("Caravel currently supports SQLite and PostgreSQL"),
+    }
 }
 
 impl<M> SeaAdapter<M>
@@ -355,19 +394,34 @@ where
             // validate() guarantees the field exists and is filterable.
             let field = M::META.field(&filter.field).expect("validated");
             let col = M::column_by_name(&filter.field).expect("derive keeps these in sync");
-            select = select.filter(col.eq(to_value(filter, field.kind)?));
+            let values = filter
+                .values
+                .iter()
+                .map(|raw| to_value(filter, raw, field.kind))
+                .collect::<Result<Vec<_>, _>>()?;
+            select = match filter.operator {
+                FilterOperator::Exact if values.len() == 1 => select.filter(col.eq(values[0].clone())),
+                FilterOperator::Exact => select.filter(col.is_in(values)),
+                FilterOperator::Gte => select.filter(col.gte(values[0].clone())),
+                FilterOperator::Lte => select.filter(col.lte(values[0].clone())),
+            };
         }
 
         if let Some(term) = query.search.as_deref().filter(|s| !s.is_empty()) {
-            // LOWER(col) LIKE lower(pattern): the same case-insensitive behaviour on SQLite and PostgreSQL
-            // (plain LIKE is case-insensitive only on SQLite).
-            let pattern = format!("%{}%", escape_like(&term.to_lowercase()));
-            let mut any = Condition::any();
-            for field in M::META.fields.iter().filter(|f| f.searchable) {
-                let col = M::column_by_name(field.name).expect("derive keeps these in sync");
-                any = any.add(Func::lower(Expr::col(col)).like(LikeExpr::new(pattern.clone()).escape('\\')));
+            if let Some(index) = M::META.full_text {
+                select = select.filter(full_text_condition::<M>(self.db.get_database_backend(), index, term));
+            } else {
+                // LOWER(col) LIKE lower(pattern): the same case-insensitive behaviour on SQLite and PostgreSQL
+                // (plain LIKE is case-insensitive only on SQLite).
+                let pattern = format!("%{}%", escape_like(&term.to_lowercase()));
+                let mut any = Condition::any();
+                for field in M::META.fields.iter().filter(|f| f.searchable) {
+                    let col = M::column_by_name(field.name).expect("derive keeps these in sync");
+                    any = any
+                        .add(Func::lower(Expr::col(col)).like(LikeExpr::new(pattern.clone()).escape('\\')));
+                }
+                select = select.filter(any);
             }
-            select = select.filter(any);
         }
 
         let (sort_col, dir) = match &query.sort {
