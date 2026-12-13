@@ -123,6 +123,28 @@ The record has a new `etag`. Sending the **old** one again is now a stale write,
 Scripts and people can therefore never silently overwrite each other. Every endpoint, parameter and status code is in the
 [API reference](/caravel/reference/api/).
 
+## Update or delete several records atomically
+
+Bulk actions follow the same concurrency rule, with one current ETag per target in the JSON body:
+
+```json title="PATCH /admin/api/models/articles/records/bulk"
+{
+  "items": [
+    { "id": 1, "etag": "\"781f9d46b819dec530de94f8e36d0df9\"" },
+    { "id": 2, "etag": "\"b2e8cdb21f483c62c75e7071b49c0018\"" }
+  ],
+  "changes": { "published": true }
+}
+```
+
+Fetch each record first and replace those sample validators with its quoted `ETag` response header. Send the session cookie,
+`X-CSRF-Token`, and `Content-Type: application/json` as for the single-record PATCH above. The successful response contains
+`updated` and the complete resulting records.
+
+Bulk requests accept 1–100 unique IDs. Permission checks, normal PATCH validation, conditional writes, and one audit entry
+per changed row run in one transaction. If either ETag is stale, a target is missing, validation fails, or the audit write
+fails, **neither** article changes. `DELETE .../records/bulk` accepts the same `items` array and is also all-or-nothing.
+
 ## Explore it in Swagger UI
 
 You do not have to build these requests by hand. Caravel describes its own API as an OpenAPI document, generated from your

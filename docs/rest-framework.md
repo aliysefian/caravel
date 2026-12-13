@@ -182,6 +182,21 @@ Unique/foreign-key violations caused by the client are 409 Problems; every other
 Bulk IDs must be unique and each ETag is the quoted strong validator from an unexpanded object response. A stale ETag,
 out-of-scope object, object-permission denial, validation error, constraint failure or audit failure rolls back every row.
 
+```json title="PATCH /api/v1/posts/bulk"
+{
+  "items": [
+    { "id": 17, "etag": "\"8a7b3b09f1290e11b7ed2f65ecb4ba21\"" },
+    { "id": 23, "etag": "\"745346e345a8682067e8f74d83c10c4b\"" }
+  ],
+  "changes": { "published": true }
+}
+```
+
+`changes` is deserialized as the resource's existing `Patch` DTO, so the bulk route does not create a second writable-field
+surface. Strong per-row ETags are mandatory for bulk mutations even when the ViewSet relaxes single-record writes with
+`IfMatch::Optional`. The response preserves input order. No-op rows appear in `results` but do not increment `updated` or
+produce an audit row.
+
 ## Related objects
 
 Related reads are explicit and opt-in. Name each expandable response field, then override `serialize_many` to fetch all

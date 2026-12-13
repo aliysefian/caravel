@@ -115,6 +115,10 @@ The list also supports selecting records on the current page for a confirmed bul
 selected row first and sends its own ETag; the server checks permissions and validation per row, writes one audit entry per
 changed record, and rolls the entire transaction back if any target changed or fails.
 
+Try it with the two draft articles: select both rows, choose **Update selected**, set **Published** to **Yes**, and confirm.
+Select them again and choose **Delete selected** to see the destructive confirmation; cancel it so the tutorial data remains
+available. Selection is page-scoped, and the controls only appear for actions your account may perform.
+
 ## Delete
 
 Try to delete the topic **Rust**, which three articles still use. The dialog answers:
@@ -130,6 +134,7 @@ You should now have seen, in your own browser:
 * an empty title refused with a message under the field
 * a duplicate topic name, and an article with a missing topic, each refused with a readable message
 * a stale edit refused, with the latest version one click away
+* two selected records updated together, followed by a cancelled bulk-delete confirmation
 * a topic that is still in use refused deletion
 
 If any of those did not happen, re-check Part 3: most often the migrations were not applied (`caravel migrate --status`

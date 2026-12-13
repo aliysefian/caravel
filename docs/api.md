@@ -67,7 +67,12 @@ Each bulk item carries the quoted strong ETag returned by its current record res
 validation, conditional SQL and an audit row run for every target inside one transaction; any missing, stale, invalid or
 undeletable target rolls back the entire request. The admin UI refreshes selected rows before showing its update/delete
 confirmation. Bulk update changes only one UI-selected field, while direct API clients may submit any normal allowlisted
-PATCH body.
+PATCH body. Bulk requests also require the normal session cookie and CSRF token.
+
+A bulk update contains an `items` array and one shared `changes` object. Each `etag` string contains the complete quoted ETag
+header returned for that record. The response includes every resulting full record and the number whose values changed. A
+no-op target remains in `results` but does not increment `updated` or create an audit row. Bulk delete uses only `items` and
+returns the committed deletion count.
 
 ### List query parameters
 
