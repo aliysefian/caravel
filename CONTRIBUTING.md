@@ -6,7 +6,8 @@ rules that both humans and AI agents working on the repository must follow.
 ## Before you start
 
 * Open an issue first for anything beyond a small fix. The project deliberately keeps a narrow scope
-  (see [docs/roadmap.md](docs/roadmap.md)); features outside it need agreement before code.
+  (see [docs/roadmap.md](docs/roadmap.md) and pick a task ID from [docs/tasks.md](docs/tasks.md)); features outside it
+  need agreement before code, and tasks marked ⏸ need their ADR accepted first.
 * Security problems go through [SECURITY.md](SECURITY.md), not issues.
 
 ## Setup

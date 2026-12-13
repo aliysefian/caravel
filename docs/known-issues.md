@@ -8,7 +8,8 @@
   entirely new tables still require a hand-written migration (ADR-0019).
 * **Redis is plaintext.** The `redis` crate is built without TLS features, so `rediss://` URLs do not work; use a private
   network and a password (ADR-0012).
-* **Job delivery is at-least-once** and there is no job dashboard or cron-style scheduler for your own jobs (ADR-0013).
+* **Job delivery is at-least-once** and there is no job dashboard or cron-style scheduler for your own jobs (ADR-0013;
+  [ADR-0023](adr/0023-scheduler-and-jobs-dashboard.md) proposes both).
 * **PostgreSQL 17 runs in CI; PostgreSQL 16 passed the local M2 workspace suite**; sequence gaps and non-ASCII case-insensitive search differ from SQLite
   (ADR-0011).
 * **OpenAPI.** The admin's document (3.0.3, `/admin/api/openapi.json`) describes the admin API only; the REST framework publishes its own 3.1
@@ -19,8 +20,8 @@
 * **Single-declaration entity generation** (one macro producing the whole SeaORM entity) was **not prototyped**
   (ADR-0003). Open whether it is worth it.
 * **Admin owns the auth tables.** REST reaches them through the `Authenticator`/`AuditSink` traits (ADR-0015), so it never depends on
-  the admin crate, but accounts are still admin accounts. If non-admin users arrive, auth should probably move to its own crate (a ninth
-  crate needs approval).
+  the admin crate, but accounts are still admin accounts. [ADR-0021](adr/0021-auth-crate.md) proposes moving identity to a ninth
+  crate (`caravel-auth`); it needs approval.
 * **ID model.** Admin models support one auto-increment integer or framework-generated UUID primary key. Composite and
   application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
   integer `record_id` column is null.
@@ -32,7 +33,7 @@
   each resource allowlists `include=` fields and implements its own batched, permission-aware query.
 * **Distribution.** Not published; generated projects use path dependencies. `frontend/dist` is not committed, so a
   crates.io package would need it included. Rust 1.98 is the declared MSRV. The bare crate name `caravel` is taken on crates.io; the
-  six `caravel-*` names were free on 2026-12-06.
+  six `caravel-*` names were free on 2026-12-06. [ADR-0022](adr/0022-release-and-publication.md) proposes the process.
 * **sea-orm / TanStack Table 9 are new major versions** with churn risk; ADR-0002 lists observed API differences.
 
 ## Behavioural limitations
@@ -63,6 +64,11 @@
 
 ## Repository housekeeping
 
+* **CI did not run on GitHub from 2026-12-09 to 2026-12-13.** `.github/workflows/ci.yml` contained an unquoted `: ` in a step
+  name; GitHub reports such a file as a zero-job *failure* run named after the file path, so the break looked like a test
+  failure nobody could open. Every commit from the REST release to the groups/row-level work was verified locally only.
+  Fixed in the tree; `python3 scripts/check-workflows.py` parses the workflows strictly and must run before pushing a
+  workflow change. The fix itself is unverified until the next push is green (task M2-11).
 * Two `ignore`d doctest snippets (illustrative code in `AdminSite` and `migrations()` docs).
 * `/tmp` temp directories from earlier E2E runs (before the cleanup fix) may linger on the dev machine.
 

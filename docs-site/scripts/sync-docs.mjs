@@ -38,6 +38,7 @@ const files = [
     .map((f) => [`docs/adr/${f}`, `design/adr-records/${f.replace(/\.md$/, '')}`]),
   ['docs/features.md', 'project/features'],
   ['docs/roadmap.md', 'project/roadmap'],
+  ['docs/tasks.md', 'project/tasks'],
   ['docs/security.md', 'project/security'],
   ['docs/known-issues.md', 'project/known-issues'],
   ['CHANGELOG.md', 'project/changelog'],

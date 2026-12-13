@@ -1,6 +1,6 @@
 # Caravel as a framework: comparison and gap list
 
-Status of this document: an **assessment**, written 2026-12-11. The Caravel column is taken from what is implemented and
+Status of this document: an **assessment**, written 2026-12-11, updated 2026-12-13. The Caravel column is taken from what is implemented and
 tested in this repository ([docs/features.md](docs/features.md)). The other columns are general knowledge of those frameworks,
 not measurements; treat the Loco column as approximate. Nothing here is a benchmark claim (see [bench/README.md](bench/README.md)
 for the one measured endpoint).
@@ -16,25 +16,26 @@ framework in the Django/Rails/Laravel sense.
 | ORM / models | own, rich field types, relations | own, rich | SeaORM | SeaORM plus Caravel metadata for dates/times, decimals, enums, UUIDs, JSON and explicit relations |
 | Migrations | `makemigrations` diffs models | generators | SeaORM CLI | explicit Rust migrations; `makemigrations` writes reviewable files and never applies them |
 | Authentication | users, groups, sessions, password reset | built in | partial | admin accounts, sessions, management UI and password change/reset; no recovery flow or bearer tokens |
-| Authorization | per-model and object permissions, groups | policies/gates | hand-written | per-model `view/add/change/delete`, superusers; REST query scoping and object-level hooks |
+| Authorization | per-model and object permissions, groups | policies/gates | hand-written | per-model `view/add/change/delete`, superusers, CLI-managed groups; row-level `RowPolicy` on both surfaces; REST query scoping and object-level hooks |
 | REST API | DRF (add-on) | API resources | hand-written | `caravel-rest`: DTOs, generic views, ViewSets, actions, pagination/filter/order/search, Problem Details, OpenAPI 3.1 + Swagger UI |
-| Templates and forms | yes | yes | partial | none |
-| Background jobs | Celery (add-on) | Sidekiq / queues | partial | apalis (Redis) with `worker`; no scheduler or dashboard |
+| Templates and forms | yes | yes | partial | none (ADR-0024 proposed) |
+| Background jobs | Celery (add-on) | Sidekiq / queues | partial | apalis (Redis) with `worker`; no scheduler or dashboard (ADR-0023 proposed) |
 | Caching, email, i18n, static files, signals | yes | yes | partial | none |
 | Testing support | test client, fixtures | factories, helpers | partial | real-database `TestDatabase` (SQLite and PostgreSQL); no fixtures or factories |
 | Scaffolding / CLI | `startproject`, `startapp`, `manage.py` | generators, artisan | generators | `new`, `startapp`, `makemigrations`, `migrate`, `runserver`, users/grants, `worker`, `openapi export` |
 | Deployment | WSGI/ASGI + process manager | similar | single binary | single self-contained binary, no Node at runtime |
 | Performance | modest | modest | high | one anonymous list endpoint measured: ~2 % below raw Axum, ~38 % above DRF with equal DB parallelism |
-| Ecosystem, maturity | huge, mature | huge, mature | small | pre-alpha, not on crates.io, no releases |
+| Ecosystem, maturity | huge, mature | huge, mature | small | pre-alpha, not on crates.io, no releases (ADR-0022 proposed) |
 
 ## What is needed, most important first
 
-1. **Remaining M3 data operations are done.** Admin list range/multi-value filters, backend-specific full-text search,
-   the persisted column chooser, atomic bulk update/delete and the bounded CSV/JSON export are complete. What is left in
-   M3 is groups/roles and the row-level permission hook, which need an ADR first.
-2. **Authentication beyond the admin.** User-facing accounts, groups/roles, password change and reset, optional TOTP, and
-   bearer/API-key tokens for REST (the `Authenticator` trait is the extension point). This likely needs its own crate, which
-   requires an ADR and approval (AGENTS.md).
+1. **M3 is complete**, including groups and the row-level permission hook (ADR-0020). Small follow-ups remain (group
+   management in the UI, a request-context create hook for ownership, nested relation writes) and are tracked as
+   M4-30…M4-32 in [docs/tasks.md](docs/tasks.md). **A green CI run on GitHub is the one open M2 item**: the workflow file
+   was unparsable from 2026-12-09 to 2026-12-13, so nothing since the REST release has run there (fixed in the tree).
+2. **Authentication beyond the admin.** User-facing accounts (`is_staff`), optional TOTP, recovery, and bearer/API-key
+   tokens for REST (the `Authenticator` trait is the extension point). This needs a ninth crate; [ADR-0021](docs/adr/0021-auth-crate.md)
+   is written and awaits approval (AGENTS.md).
 3. **Migration ergonomics beyond the first generator.** `makemigrations` now writes reviewable files from model/schema
    differences and keeps destructive changes behind a non-runnable guard. Rename detection, defaults, backfills and
    foreign-key cycles intentionally remain manual (ADR-0019).
@@ -60,76 +61,7 @@ framework in the Django/Rails/Laravel sense.
 
 ## Suggested order
 
-The M3 data-operation slice is complete. The remaining M3 items (groups/roles, row-level permission hook) and item 2
-(a separate auth crate) are architectural decisions and require their own ADR and approval before implementation.
-
-## Task list by milestone
-
-Priorities: **P0** blocks the milestone · **P1** should ship with it · **P2** nice to have, may slip. Milestone numbers continue
-[docs/roadmap.md](docs/roadmap.md) (M1 vertical slice and the REST initial release are done). Every task follows the ground rules
-in AGENTS.md: tests on SQLite *and* PostgreSQL, hostile-input cases for every new client-controlled input, no untested claims.
-
-### M2 — Trustworthy for a small team (hardening, no new surface)
-
-| P | Task | Done when |
-|---|---|---|
-| P0 | [x] `cargo audit` + `npm audit` in CI | CI fails on a known vulnerability; allowlist file for accepted ones |
-| P0 | [x] Decide the SQLite pool default (keep 1 or raise) | ADR; `docs/known-issues.md` updated; bench rerun with the chosen default |
-| P0 | Pin an MSRV and test it in CI; add x86_64 Linux leg | `rust-version` in Cargo.toml; CI matrix green |
-| P1 | [x] User and permission management in the admin UI (list, create, deactivate, grant/revoke) | API + UI + audit entries; 401/403/404 matrix tested; Playwright |
-| P1 | [x] Password change (self-service) and admin-initiated reset | server-side rules reused from `auth`; audited; e2e |
-| P1 | [x] Audit log written in the same transaction as the change | `admin` and `rest` writes atomic with their audit row; test that a failed audit insert rolls back |
-| P1 | [x] REST: CORS layer (opt-in, explicit origins) and per-endpoint rate limiting (reuse `RateLimit`, Redis-shared) | tests incl. preflight, denied origin, 429 + `Retry-After` |
-| P1 | [x] REST: validate the OpenAPI document against the official 3.1 JSON Schema in CI | CI step; fails on an invalid document |
-| P2 | [x] Admin UI: deep links (`#/posts/42`), dirty-form warning, dark-mode toggle, keyboard shortcuts | Playwright |
-| P2 | [x] Benchmarks: authenticated list, retrieve, create; publish results with `environment.txt` | `bench/README.md` table, `bench/run.sh --path` variants |
-| P2 | macOS CI leg | green |
-
-The Rust 1.98/x86_64 and macOS jobs are implemented in `.github/workflows/ci.yml`. They remain unchecked until this commit has
-completed successfully on the corresponding GitHub-hosted runners; local Rust 1.98, x86_64 Linux, SQLite and PostgreSQL checks pass.
-
-### M3 — Richer models (the biggest unblocker for real apps)
-
-| P | Task | Done when |
-|---|---|---|
-| P0 | ✅ Field types: dates/times (chrono), decimals, enums (select), UUID primary keys, JSON | `AdminModel` derive + `FieldKind` + validation + UI widgets + REST DTOs; trybuild cases; both DBs |
-| P0 | ✅ Foreign keys: `#[admin(fk)]`, related-record display, paginated selector | scalar ids in admin/REST DTOs; FK/schema fixtures on both DBs; nested expansion remains a separate P1 task |
-| P0 | ✅ `makemigrations`: generate a reviewable migration *file* from model vs. schema diff | never auto-applies; destructive ops need an explicit flag in the file; SQLite/PostgreSQL test harness coverage (ADR-0019) |
-| P1 | ✅ Validators: unique (DB-backed), ranges, regex, custom `fn` hooks, model-level `clean()` | shared by admin and REST; field-level 422s |
-| P1 | [x] REST: limit/offset and cursor pagination | `Pagination` trait impls; boundary tests; OpenAPI params |
-| P1 | [x] REST: related-object serializers (nested read, id write) | explicit read expansion and allowlisted id writes; hostile cases |
-| P1 | [x] Admin list features: range and multi-value filters, full-text search (SQLite FTS5 / PG tsvector), column chooser | allowlisted, parameterised; injection regressions |
-| P1 | [x] Bulk delete/update with confirmation (admin + REST bulk endpoints) | permission-checked per row, audited, `If-Match` semantics defined |
-| P2 | [x] CSV/JSON export | streaming response; permission-checked (View); capped at 10 000 records, `X-Caravel-Truncated`; RFC 4180 CSV; SQLite + PostgreSQL |
-| P2 | [x] Read caching: `If-None-Match` → 304 | admin and REST |
-| P2 | Groups/roles and a row-level permission hook | ADR; migrations with stable names |
-
-### M4 — Beyond one box (auth, apps, operations)
-
-| P | Task | Done when |
-|---|---|---|
-| P0 | **Auth crate** (`caravel-auth`, ninth crate; ADR + approval): user-facing accounts, groups, sessions, password reset, TOTP | admin becomes a consumer of it; `Authenticator` impls for session and bearer/API-key tokens |
-| P0 | REST bearer / API-key authentication (behind the auth crate) | token hashing at rest, expiry, revocation, rate-limited issuance; tests |
-| P0 | Publish crates to crates.io; `cargo install caravel-cli`; embed `frontend/dist` in the package | `caravel new` works without `--framework-path` |
-| P1 | Release process: tagged versions, changelog discipline, signed artifacts, security advisories | first `v0.1.0` |
-| P1 | Job scheduler (cron-style) and a minimal jobs dashboard in the admin | tested with real Redis |
-| P1 | TLS to Redis (`rediss://`) | `redis` crate TLS feature; smoke on a TLS Redis |
-| P2 | MySQL / MariaDB | full suite on a third backend |
-| P2 | OpenAPI client generation example (TypeScript) checked in CI | generated client calls the blog API in a test |
-
-### M5 — Application layer (becoming a full-stack framework)
-
-| P | Task | Done when |
-|---|---|---|
-| P0 | Templates and forms outside the admin (server-rendered pages, CSRF, form validation reusing `ValidationErrors`) | ADR on the template engine; blog gets a public HTML front end |
-| P1 | Static files, email backend, cache abstraction, settings/environment configuration | each with a real-service test or an in-memory fallback |
-| P1 | i18n for admin UI and validation messages | message catalogs; e2e in two locales |
-| P2 | Signals/events, WebSocket live updates in the admin | ADR first |
-| P2 | Fixtures and factories for tests; hot reload for `runserver` | documented in `docs/development.md` |
-
-### Cross-cutting, every milestone
-
-* Keep the SQLite + PostgreSQL matrix green and CI failing on skipped service tests.
-* Update `docs/features.md`, `docs/known-issues.md`, `docs/roadmap.md` and the CHANGELOG with each task; mark unimplemented
-  syntax as proposed.
-* No new procedural macro without compile-pass/compile-fail tests and an ADR (ADR-0016 applies to REST derives).
+The M3 slice is complete. Everything that remains is either gated on an ADR (identity, publication, scheduler, templates —
+ADR-0021…0024 are written and **Proposed**) or is a small follow-up. The milestone plan is in
+[docs/roadmap.md](docs/roadmap.md); the task-level backlog with IDs, priorities and acceptance criteria that used to live
+in this file is now [docs/tasks.md](docs/tasks.md), where it is kept in step with the feature matrix and the CHANGELOG.

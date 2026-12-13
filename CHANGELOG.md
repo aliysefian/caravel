@@ -8,6 +8,24 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Fixed — CI workflow (2026-12-13)
+
+* `.github/workflows/ci.yml` was not valid YAML since 2026-12-09 (an unquoted `: ` inside a step name), so GitHub
+  recorded every push as a zero-job failure and no test ran there for sixteen commits; all of that work was verified
+  locally on SQLite and PostgreSQL. Quoted the step name and added `scripts/check-workflows.py`, a strict parser for
+  the workflow files (duplicate keys, tabs, missing jobs/steps) to run before pushing. The repaired workflow is
+  unverified until the next push is green.
+
+### Changed — roadmap, task list and proposed ADRs (2026-12-13)
+
+* Rewrote `docs/roadmap.md` around milestones M1–M6 with exit criteria and the decisions each one needs; moved the
+  task backlog out of `feats.md` into `docs/tasks.md` with stable IDs, priorities, acceptance criteria and blocking
+  decisions; corrected stale status lines (groups/export done, MFA and bearer auth in M4, benchmark anomaly explained,
+  CI status).
+* Added four **Proposed** ADRs as preparation for M4/M5 — none is approved and none changes the eight-crate rule yet:
+  ADR-0021 (`caravel-auth`: non-staff accounts, bearer tokens, TOTP, recovery), ADR-0022 (release and publication
+  process), ADR-0023 (cron-style schedules and a jobs dashboard), ADR-0024 (templates and forms, `caravel-web`).
+
 ### Added — groups and row-level permissions (2026-12-13)
 
 * Added groups (ADR-0020): named bundles of `(model, action)` grants in admin-owned tables

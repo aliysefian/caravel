@@ -109,7 +109,7 @@ jobs:
             grep "SKIPPED" test.log | sort | uniq -c >&2
             exit 1
           fi
-      - name: Scaffold test (`new` + `startapp`: generates, compiles, migrates and serves a REST API; needs curl)
+      - name: "Scaffold test (`new` + `startapp`: generates, compiles, migrates and serves a REST API; needs curl)"
         if: matrix.database == 'sqlite' && matrix.toolchain == 'stable'
         run: cargo test -p caravel-cli --locked --test scaffold_e2e -- --ignored
       - name: Benchmark baseline builds and runs its query-count test (standalone workspace)

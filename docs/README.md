@@ -22,6 +22,7 @@
 | [security.md](security.md) | Implemented controls, their tests, and the honest list of gaps |
 | [known-issues.md](known-issues.md) | Architectural risks, behavioural limits, housekeeping |
 | [roadmap.md](roadmap.md) | Milestones and what each one needs |
+| [tasks.md](tasks.md) | The task backlog behind the roadmap: IDs, priorities, acceptance criteria, blocking decisions |
 | [adr/](adr/README.md) | Architecture Decision Records |
 | [../bench/README.md](../bench/README.md) | Benchmark harness and fairness rules |
 

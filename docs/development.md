@@ -75,6 +75,17 @@ run accept `SMOKE_DATABASE_URL` / `SMOKE_REDIS_URL` / `E2E_DATABASE_URL` for the
 | smoke | `scripts/smoke.sh target/release/blog` | release binary with minimal PATH |
 | browser | `cd e2e && npx playwright test` | login, Post create/edit/delete, server validation display, search/filter/sort/pagination, XSS-as-text, mobile drawer, two-session edit/delete conflicts, view-only user, audit log page |
 
+### Last verified run (2026-12-13)
+
+Locally (aarch64 Linux, Rust stable, PostgreSQL 17, Redis 7) on the committed tree plus the CI fix: **251 Rust tests pass
+on SQLite and the same 251 on PostgreSQL** (6 ignored: illustrative doctests and the scaffold test), nothing skipped;
+`fmt --check` and `clippy -D warnings` are clean. Playwright, the release smoke and the scaffold test were last run for
+the groups/row-level change on 2026-12-13 and were not repeated for this documentation change.
+
+**GitHub Actions did not execute the workflow between 2026-12-09 and 2026-12-13**: `ci.yml` was unparsable (an unquoted
+`: ` in a step name), which GitHub shows as a zero-job *failure* run. Run `python3 scripts/check-workflows.py` before
+pushing any workflow change; it fails on the mistake that caused this.
+
 ### Last verified run (2026-12-08)
 
 Locally (aarch64 Linux, Rust 1.100.1, Node 26, PostgreSQL 17, Redis 7), uncommitted working tree: **187 Rust tests pass on SQLite and the same 187 on

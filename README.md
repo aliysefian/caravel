@@ -46,9 +46,10 @@ pub struct Model {
 
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
-**Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md)): REST bearer-token
-auth, bounded CSV/JSON export, groups and roles, MySQL, TLS to
-Redis, account-recovery flows and MFA, plugin system, templates/forms outside the admin, and publication to crates.io.
+**Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md) and the task list in
+[docs/tasks.md](docs/tasks.md)): REST bearer-token auth, non-staff accounts, MFA and account recovery, a job scheduler and
+dashboard, MySQL, TLS to Redis, templates/forms outside the admin, a plugin system, and publication to crates.io. The
+decisions these need are drafted as ADR-0021…0024 (Proposed, not approved).
 DTO/ViewSet derive macros are rejected for now by ADR-0016. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
 
@@ -136,7 +137,7 @@ Start at [docs/README.md](docs/README.md). Most-wanted pages:
 | [API](docs/api.md) · [CLI](docs/cli.md) · [Models](docs/models.md) · [Migrations](docs/migrations.md) | references and workflows |
 | [REST framework](docs/rest-framework.md) · [auth & permissions](docs/rest-security.md) · [OpenAPI & Swagger](docs/rest-openapi.md) · [error reference](docs/rest-errors.md) | the REST API |
 | [Architecture](docs/architecture.md) · [ADRs](docs/adr/README.md) | how and why |
-| [Security](docs/security.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | the honest parts |
+| [Security](docs/security.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) · [Tasks](docs/tasks.md) | the honest parts |
 | [Blog example](docs/blog-example.md) · [Benchmarks](bench/README.md) | examples and measurement |
 | [CONTRIBUTING](CONTRIBUTING.md) · [SECURITY](SECURITY.md) · [CHANGELOG](CHANGELOG.md) · [AGENTS](AGENTS.md) | project |
 

@@ -16,7 +16,8 @@ Guidance for AI agents and human contributors.
 * **No default credentials**; no weakening of the bind policy (`--behind-tls-proxy`) or auth defaults.
 * **Don't claim what isn't tested.** Update `docs/known-issues.md` instead of hiding a limitation. Never publish
   benchmark numbers that weren't measured with `bench/run.sh`, and never claim speedups without that evidence.
-* Don't expand scope beyond the vertical slice without approval (see `docs/roadmap.md`).
+* Don't expand scope beyond the vertical slice without approval (see `docs/roadmap.md`; the task backlog with IDs is
+  `docs/tasks.md`). ADR-0021…0024 are **Proposed**, not approved: they authorize nothing until their status says Accepted.
 
 ## Commands
 
@@ -27,6 +28,7 @@ cargo test --workspace --locked
 cargo test -p caravel-cli --test scaffold_e2e -- --ignored
 cargo build --release --locked -p blog && scripts/smoke.sh target/release/blog
 (cd e2e && npx playwright test)
+python3 scripts/check-workflows.py                              # before pushing any .github/workflows change
 ```
 
 ## Conventions
@@ -57,3 +59,6 @@ cargo build --release --locked -p blog && scripts/smoke.sh target/release/blog
 * Routes outside `AdminSite::router()` don't get base layers unless wrapped in `caravel_http::apply_base_layers`.
 * `scripts/smoke.sh` refuses to run if its port is occupied (a stale server once masked failures).
 * `qc.clear()` in the UI detaches the session observer; remove specific queries instead.
+* An unparsable workflow file makes GitHub record a zero-job *failure* named after the file path, not an error you can open:
+  CI was silently dead from 2026-12-09 to 2026-12-13 because a step name contained an unquoted `: `. Quote such names and
+  run `scripts/check-workflows.py`.

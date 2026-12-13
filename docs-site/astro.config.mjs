@@ -104,6 +104,7 @@ export default defineConfig({
           items: [
             { slug: 'project/features' },
             { slug: 'project/roadmap' },
+            { slug: 'project/tasks' },
             { slug: 'project/security' },
             { slug: 'project/known-issues' },
             { slug: 'project/changelog' },

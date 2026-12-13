@@ -11,7 +11,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Field types `i32`, `i64`, `String`, `bool`, `Option<_>` | Done | compile-pass and compile-fail coverage |
 | Dates, times, UTC date-times, decimals, enums, UUIDs, JSON | Done | derive, validation, typed persistence, admin UI and query/OpenAPI metadata; `orm/tests/field_types.rs` on SQLite and PostgreSQL |
 | Integer and UUID foreign keys in the admin | Done | model metadata, permission-checked selector and labels, schema checks and relation fixtures on both databases |
-| Nested relation writes | Planned | writes use explicit scalar foreign-key ids or junction records; nested object bodies are rejected |
+| Nested relation writes | Planned | writes use explicit scalar foreign-key ids or junction records; nested object bodies are rejected (task M4-32) |
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
 | Single-field and composite uniqueness validation/schema checks | Done | transaction-aware preflight plus database constraints; `validators.rs` on both databases |
 | Ranges, regex, custom field validators and model clean hooks | Done | derive-time rule checks; shared admin/REST model-write pipeline; `core`, trybuild, ORM and REST tests |
@@ -20,7 +20,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Schema-vs-metadata check (`check_schema`) | Partial | opt-in per model; cannot see CHECK constraints or triggers |
 | SQLite | Done | WAL for file databases |
 | PostgreSQL | Done | ADR-0011. The whole suite runs on PostgreSQL 17 (ORM, integration, smoke, browser) and in CI. Other versions untested |
-| MySQL / MariaDB | Planned | not started |
+| MySQL / MariaDB | Planned | roadmap M4, P2 (task M4-24) |
 
 ## Admin API
 
@@ -69,7 +69,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | No N+1 queries | Done | `query_count_is_constant_no_n_plus_one` |
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |
 | CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
-| Bearer / API-key / OAuth authentication | Planned | `Authenticator` trait is the extension point |
+| Bearer / API-key / OAuth authentication | Planned | `Authenticator` trait is the extension point; roadmap M4 (ADR-0021 proposed, task M4-04) |
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
 | Related-object serializers | Done | explicit `include=` allowlist, one batch serializer call per page, scoped related queries, scalar-id writes and hostile-input coverage in `related.rs` |
@@ -96,7 +96,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Deep links to a record, dirty-form warning | Done | `m2-admin-ui.spec.ts` |
 | User / permission management screens | Done | `m2-accounts.spec.ts`; superusers only |
 | Dark mode | Done | persisted theme toggle; `m2-admin-ui.spec.ts` |
-| Internationalisation | Planned | — |
+| Internationalisation | Planned | roadmap M5 (task M5-08) |
 | Embedded in the binary, no Node at runtime | Done | ADR-0007; `admin/tests/assets.rs`, `scripts/smoke.sh` |
 
 ## Security
@@ -117,7 +117,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Localhost-only default, `--behind-tls-proxy` gate | Done | `cli.rs`, smoke test |
 | TLS in-process | Planned (maybe never) | a reverse proxy is the intended design |
 | Password change / reset | Done | current-password self change and superuser reset; old sessions revoked |
-| MFA | Planned | roadmap M2 |
+| MFA | Planned | roadmap M4 (ADR-0021 proposed, task M4-06) |
 | Groups; row-level permission hook | Done | ADR-0020: CLI-managed groups merged in `Permissions::load`; application-supplied `RowPolicy` enforced at the `ModelAdapter` boundary (hidden rows are 404, never 412). Field-level rules: no |
 | `cargo audit` / `npm audit` in CI | Implemented | CI audits the Rust lockfile and both npm lockfiles; documented build-time exceptions for the docs site |
 
@@ -128,7 +128,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | `caravel new` scaffold | Done | path dependencies; `scaffold_e2e` compiles and migrates the result |
 | Project commands (`migrate`, `runserver`, users, permissions) | Done | `blog/tests/cli.rs` |
 | Global tool forwards project commands | Done | runs `cargo run -- <cmd>` in the current directory |
-| Published crates (crates.io) | Planned | roadmap M4 |
-| CI workflow | Done | SQLite and PostgreSQL legs (Redis service for both), release smoke on both databases, browser tests, docs site; green on GitHub. Fails if a service-backed test is skipped |
-| Benchmark harness | Partial | runs; no published results; an anomaly is open (known-issues.md) |
-| Release process, MSRV policy | Partial | Rust 1.98 declared and checked in CI; release process remains M4 |
+| Published crates (crates.io) | Planned | roadmap M4 (ADR-0022 proposed, tasks M4-10…13) |
+| CI workflow | Partial | Jobs defined: frontend, Rust on SQLite/PostgreSQL/Rust 1.98, release smoke on both databases, macOS, browser tests; fails if a service-backed test is skipped. **GitHub did not execute the workflow between 2026-12-09 and 2026-12-13** (the file was unparsable; every push was a zero-job failure). Fixed in the tree and guarded by `scripts/check-workflows.py`; becomes Done when a push is green (task M2-11) |
+| Benchmark harness | Done | measured results with environment details in `bench/README.md`; the SQLite-pool anomaly is explained (ADR-0017). Cross-framework authenticated and write workloads are not measured (task M4-25) |
+| Release process, MSRV policy | Partial | Rust 1.98 declared and checked in CI; release process is M4 (ADR-0022 proposed) |
