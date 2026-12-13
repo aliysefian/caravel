@@ -1,6 +1,6 @@
 # ADR-0023: Cron-style schedules and a jobs dashboard
 
-**Status:** Proposed (2026-12-13). Gates tasks M4-20…M4-22 in [docs/tasks.md](../tasks.md).
+**Status:** Accepted (2026-12-13). Gates tasks M4-20…M4-22 in [docs/tasks.md](../tasks.md).
 
 ## Context
 
@@ -9,13 +9,17 @@ ADR-0013 added `caravel-tasks` (apalis on Redis): durable, retried, at-least-onc
 jobs. Two gaps are recorded in known issues: no cron-expression scheduler for application jobs and no operator view of
 what the workers are doing. Operators today read logs.
 
-## Decision (proposed)
+## Decision
 
 ### Schedules are declared in code
 
 ```rust
-project.schedule("nightly-digest", "0 3 * * *", NightlyDigest::default());
+fn schedules() -> Vec<DeclaredSchedule> {
+    vec![DeclaredSchedule::job("post-digest", "0 3 * * *", PostDigest::default())]
+}
 ```
+
+(`Project::schedules`, default empty; `caravel worker` runs them beside the maintenance jobs.)
 
 Schedules are values owned by the application (no database-stored cron, no editing in the UI — consistent with "explicit
 registration, no global registries"). Expressions are standard five-field cron in UTC, parsed at startup; an invalid
@@ -47,8 +51,9 @@ The React admin gets a *Jobs* page that renders this; nothing model-specific is 
 
 ## Consequences
 
-* New dependency: `apalis-cron` (or a small in-crate tick loop if the crate's API churns — the lock, not the loop, is the
-  hard part). Tests need a real Redis; they `SKIPPED` without one, which CI fails on.
+* No new external dependency: the tick loop and the five-field parser are in-crate
+  (`crates/caravel-tasks/src/{cron,scheduler}.rs`); the lock, not the loop, is the hard part.
+  Tests need a real Redis; they `SKIPPED` without one, which CI fails on.
 * New client input (`retry`/`cancel`, job ids) and a new privileged read surface → hostile cases and the 401/403/404
   matrix on both databases.
 * Known issues loses the "no scheduler, no dashboard" lines; `docs/production.md` gains a section.

@@ -20,7 +20,7 @@ use clap::{Parser, Subcommand};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigratorTrait;
 
-pub use caravel_tasks::{MaintenanceOptions, TaskContext, TaskError, WorkerRuntime};
+pub use caravel_tasks::{DeclaredSchedule, MaintenanceOptions, TaskContext, TaskError, WorkerRuntime};
 pub use commands::CliError;
 pub use scaffold::{ScaffoldError, StartedApp, new_project, start_app};
 pub use serde_json;
@@ -33,18 +33,28 @@ pub trait Project: 'static {
     /// validate model names in `grant`/`revoke`.
     fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite;
 
-    /// Background workers, started by `caravel worker`. The default runs only the built-in maintenance jobs
-    /// (purging dead sessions, pruning the audit log). Override it to run your own apalis workers beside
-    /// them:
+    /// Background workers, started by `caravel worker`. The default runs the built-in maintenance jobs
+    /// (purging dead sessions, pruning the audit log) plus [`Project::schedules`]. Override it to run
+    /// your own apalis workers beside them:
     ///
     /// ```ignore
     /// async fn run_workers(rt: WorkerRuntime) -> Result<(), TaskError> {
-    ///     tokio::try_join!(rt.run_maintenance(), my_email_worker(&rt))?;
+    ///     tokio::try_join!(rt.run_maintenance(), rt.run_schedules(), my_email_worker(&rt))?;
     ///     Ok(())
     /// }
     /// ```
     fn run_workers(rt: WorkerRuntime) -> impl std::future::Future<Output = Result<(), TaskError>> + Send {
-        async move { rt.run_maintenance().await }
+        async move {
+            tokio::try_join!(rt.run_maintenance(), rt.run_schedules())?;
+            Ok(())
+        }
+    }
+
+    /// The project's cron schedules (ADR-0023), run by `caravel worker` beside the maintenance jobs.
+    /// Empty by default. Each schedule enqueues its job exactly once per tick across all worker
+    /// instances; invalid expressions are a startup error.
+    fn schedules() -> Vec<DeclaredSchedule> {
+        Vec::new()
     }
 
     /// The OpenAPI document of the project's REST API, for `openapi export`. `None` (the default) means the

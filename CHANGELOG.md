@@ -8,6 +8,16 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — declared cron schedules (2026-12-13)
+
+* ADR-0023 is **Accepted** and the scheduler exists (tasks M4-20/M4-21): `Project::schedules()` declares
+  five-field cron schedules in UTC (numeric syntax only, parsed at startup — an invalid expression is a startup
+  error). Across all worker instances exactly one enqueue happens per tick, via a Redis lock keyed by schedule
+  name and tick; missed ticks are not replayed. The built-in session purge and audit pruning move onto the same
+  mechanism. **Breaking (pre-1.0):** `MaintenanceOptions` takes cron strings (`purge_sessions_cron`,
+  `prune_audit_cron`) instead of `Duration` intervals, and schedules fire at minute boundaries rather than
+  immediately at startup. The blog example declares a nightly digest (`0 3 * * *`).
+
 ### Added — `caravel-auth`, the ninth framework crate (2026-12-13)
 
 * ADR-0021 is **Accepted** and `crates/caravel-auth` exists (task M4-01): the downward-only identity crate

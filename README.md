@@ -47,9 +47,9 @@ pub struct Model {
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
 **Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md) and the task list in
-[docs/tasks.md](docs/tasks.md)): REST bearer-token auth, non-staff accounts, MFA and account recovery, a job scheduler and
-dashboard, MySQL, TLS to Redis, templates/forms outside the admin, a plugin system, and publication to crates.io. The
-decisions these need are drafted as ADR-0021…0024 (Proposed, not approved).
+[docs/tasks.md](docs/tasks.md)): REST bearer-token auth, non-staff accounts, MFA and account recovery, a jobs dashboard,
+MySQL, TLS to Redis, templates/forms outside the admin, a plugin system, and publication to crates.io. The decisions
+these need are drafted as ADR-0021…0024 (0021–0023 Accepted, 0024 Proposed).
 DTO/ViewSet derive macros are rejected for now by ADR-0016. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
 

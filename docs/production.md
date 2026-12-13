@@ -50,13 +50,20 @@ myapp worker --redis-url redis://127.0.0.1:6379/0 --audit-retention-days 365
 
 The worker (a separate process, like `celery worker`) runs:
 
-| Job | When | What |
+| Job | Schedule (UTC, cron) | What |
 |---|---|---|
-| purge expired sessions | hourly | removes sessions that can no longer authenticate anyone |
-| prune audit log | daily, **only if** `--audit-retention-days` is set | deletes older entries and writes an `audit_pruned` entry saying how many |
+| purge expired sessions | `0 * * * *` (hourly) | removes sessions that can no longer authenticate anyone |
+| prune audit log | `0 0 * * *` (daily, midnight), **only if** `--audit-retention-days` is set | deletes older entries and writes an `audit_pruned` entry saying how many |
+
+Schedules are five-field cron expressions in UTC (`minute hour day-of-month month day-of-week`; numeric fields only).
+Your own schedules are declared in code — `Project::schedules()` returning `DeclaredSchedule::job(name, cron, job)`
+(ADR-0023) — and run under the same guarantee: **exactly one enqueue per tick across all worker instances**, via a Redis
+lock keyed by schedule name and tick. Missed ticks (every worker down) are **not** replayed; if a job must not miss a
+tick, make the job itself catch up. Delivery is at-least-once, so job handlers stay idempotent. Cron is minute-granular:
+the first tick after startup is the next minute boundary, not "now".
 
 Run one or several workers; the jobs are idempotent. Stop with `SIGTERM` or Ctrl-C: it finishes cleanly with status 0. A
-`worker` refuses to start while migrations are pending.
+`worker` refuses to start while migrations are pending. An invalid cron expression is a startup error, never a runtime one.
 
 systemd unit (illustrative; adapt and test):
 
@@ -136,7 +143,9 @@ Things to know:
 * Delivery is **at least once**: make handlers idempotent.
 * apalis injects shared state by **type**: two `Arc<AtomicUsize>` values collide, so wrap them in distinct types.
 * Queues are named `<namespace>:<job type>`; applications sharing a Redis must use different `--queue-namespace` values.
-* There is no scheduler for your own jobs yet (only the built-in ones are scheduled) and no job dashboard.
+* Schedules are declared in code: `Project::schedules()` returning `DeclaredSchedule::job(name, cron, job)` (five-field
+  cron, UTC). Across all worker instances exactly one enqueue happens per tick; missed ticks are not replayed. There is
+  no job dashboard yet (M4-22).
 
 Housekeeping without Redis: `caravel_admin::purge_expired_sessions(db, idle_timeout)` and
 `caravel_admin::prune_audit_log(db, days)` are ordinary async functions you can call from cron or a systemd timer.

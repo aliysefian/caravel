@@ -27,7 +27,7 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 | [0020](0020-groups-and-row-level-permissions.md) | Groups and row-level permission hooks | Accepted |
 | [0021](0021-auth-crate.md) | A ninth crate, `caravel-auth`, for identity beyond the admin | Accepted |
 | [0022](0022-release-and-publication.md) | Release and publication process | Accepted |
-| [0023](0023-scheduler-and-jobs-dashboard.md) | Cron-style schedules and a jobs dashboard | Proposed |
+| [0023](0023-scheduler-and-jobs-dashboard.md) | Cron-style schedules and a jobs dashboard | Accepted |
 | [0024](0024-templates-and-forms.md) | Templates and forms outside the admin (`caravel-web`) | Proposed |
 
 Proposed records are preparation for the milestones in [../roadmap.md](../roadmap.md); the tasks they gate are listed in

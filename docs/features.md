@@ -112,7 +112,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | No default credentials | Done | `account_creation_rules` |
 | Per-model permissions, superusers | Done | ADR-0010; `blog/tests/permissions.rs` |
 | Audit log | Partial | model CRUD and account writes atomic; login/logout and CLI best-effort, not tamper-proof. **Retention** via `worker --audit-retention-days` (ADR-0013) |
-| Background jobs (Redis-backed, retried, at-least-once) | Done | ADR-0013: apalis + `caravel worker`; built-in session purge and audit pruning; your own jobs through `Project::run_workers`. No cron scheduler for app jobs, no dashboard |
+| Background jobs (Redis-backed, retried, at-least-once) | Done | ADR-0013: apalis + `caravel worker`; built-in session purge and audit pruning; your own jobs through `Project::run_workers`. Declared cron schedules (`Project::schedules`, ADR-0023): one enqueue per tick across instances. No jobs dashboard yet |
 | Security headers (CSP, nosniff, frame-ancestors none…) | Done | `security_headers_on_every_response` |
 | Body size limit, request timeout | Done | `oversized_bodies_are_refused` |
 | Localhost-only default, `--behind-tls-proxy` gate | Done | `cli.rs`, smoke test |

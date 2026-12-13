@@ -14,7 +14,7 @@ the map, that page is the backlog. Status: ✅ done · 🔧 in progress · ⬜ p
 | [REST](#rest-framework--initial-release-adr-0015) | A native REST framework on the same security model | ✅ |
 | [M2](#m2--trustworthy-enough-for-a-small-team-) | A small team can run it without reading the source | ✅ |
 | [M3](#m3--richer-models-) | Most "CRUD over a few tables" apps need no custom code | ✅ |
-| [M4](#m4--beyond-one-box-identity-distribution-operations-) | Identity beyond the admin, `cargo install`, operations | ⏸ four ADRs proposed, none accepted |
+| [M4](#m4--beyond-one-box-identity-distribution-operations-) | Identity beyond the admin, `cargo install`, operations | 🔧 0021/0022/0023 accepted; 0024 proposed |
 | [M5](#m5--application-layer-) | Pages, forms, email, cache, i18n: a full-stack framework | ⏸ ADR proposed |
 | [M6](#m6--stable-10-) | API stability, audit, 1.0 | ⬜ |
 
@@ -75,8 +75,8 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 ## M4 — Beyond one box: identity, distribution, operations 🔧
 
 Goal: Caravel can be installed with `cargo install`, authenticate callers that are not admin staff, and be operated
-(scheduled jobs, TLS everywhere) without reading the source. Four decisions gate this milestone; each has an ADR ready
-for review (**0022 Accepted**, 0021/0023/0024 Proposed — a Proposed ADR authorizes nothing):
+(scheduled jobs, TLS everywhere) without reading the source. Four decisions gate this milestone: **0021, 0022 and 0023
+are Accepted; 0024 is still Proposed** (a Proposed ADR authorizes nothing):
 
 | Decision | ADR | Unblocks |
 |---|---|---|
@@ -94,8 +94,9 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); nested relation writes (explicit, allowlisted)
 * 🔧 **Distribution** (ADR-0022, accepted): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`
   works without `--framework-path`; `v0.1.0` tagged with changelog, provenance attestations and a security-advisory process
-* ⏸ **Operations** (ADR-0023): declared cron-style schedules with single-enqueuer locking; read-only jobs dashboard in the
-  admin with superuser retry/cancel and audit; TLS to Redis (`rediss://`); MySQL/MariaDB as a third backend (P2)
+* 🔧 **Operations** (ADR-0023, accepted): ✅ declared cron-style schedules with single-enqueuer locking (M4-20/M4-21);
+  ⬜ read-only jobs dashboard in the admin with superuser retry/cancel and audit (M4-22); TLS to Redis (`rediss://`,
+  M4-23); MySQL/MariaDB as a third backend (P2, M4-24, needs an ADR)
 * ⬜ **Evidence**: authenticated admin API benchmarked against an equivalent Django admin; PostgreSQL and write-heavy
   samples; a generated TypeScript client exercised in CI
 
@@ -132,9 +133,9 @@ Goal: an API someone else can depend on.
 
 ## Now / next / later
 
-* **Now:** review ADR-0021…0024 (M2 is closed; the remaining no-decision task is M4-32, nested relation writes).
-* **Next:** whichever of M4's gated items is approved first. The recommended order is ADR-0022 (publication) → ADR-0021
-  (auth) → ADR-0023 (scheduler), because publication makes everything after it testable by outsiders.
+* **Now:** review ADR-0024 (M2 is closed; the remaining no-decision task is M4-32, nested relation writes).
+* **Next:** ADR-0023's jobs dashboard (M4-22) is the next gated item after the scheduler itself; M4-24 (MySQL) needs an
+  ADR. ADR-0021's remaining tasks (M4-02…08) proceed on the accepted skeleton.
 * **Later:** M5 after at least one M4 item has shipped and `v0.1.0` exists; M6 when there are users.
 
 ## Explicitly not planned

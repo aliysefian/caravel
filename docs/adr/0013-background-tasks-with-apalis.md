@@ -33,4 +33,5 @@ SIGTERM.
 * Treat delivery as **at least once** and make your jobs idempotent (apalis re-queues work of dead workers).
 * apalis injects shared state by *type*: two `Arc<AtomicUsize>` data values collide. Wrap them in distinct types.
 * `--audit-retention-days` and the session idle timeout used by the purge job must agree with `AdminConfig` (defaults match).
-* Redis connections are plaintext (see ADR-0012). There is no job UI and no cron-expression scheduler yet.
+* Redis connections are plaintext (see ADR-0012). There is no job UI yet; the cron-expression scheduler arrived with
+  ADR-0023 (M4-21): declare schedules via `Project::schedules()`, one enqueue per tick across instances.

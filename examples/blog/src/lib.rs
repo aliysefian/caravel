@@ -14,7 +14,7 @@ use axum::extract::State;
 use axum::response::{Json, Redirect};
 use axum::routing::get;
 use caravel_admin::{AdminConfig, AdminSite};
-use caravel_cli::{TaskError, WorkerRuntime};
+use caravel_cli::{DeclaredSchedule, TaskError, WorkerRuntime};
 use caravel_orm::SeaAdapter;
 use caravel_rest::{DocsAccess, DocsConfig, RestConfig};
 use caravel_tasks::apalis::layers::retry::RetryPolicy;
@@ -110,7 +110,16 @@ impl caravel_cli::Project for Blog {
         Some(caravel_cli::serde_json::to_value(&*rest_api(&site).openapi).expect("document serializes"))
     }
 
-    /// The built-in maintenance jobs, plus this application's own `PostDigest` worker.
+    /// This application's cron schedules (ADR-0023): a nightly post digest at 03:00 UTC.
+    fn schedules() -> Vec<DeclaredSchedule> {
+        vec![DeclaredSchedule::job(
+            "post-digest",
+            "0 3 * * *",
+            jobs::PostDigest { requested_by: "cron".into() },
+        )]
+    }
+
+    /// The built-in maintenance jobs, this application's cron schedules, and its own `PostDigest` worker.
     async fn run_workers(rt: WorkerRuntime) -> Result<(), TaskError> {
         let digest = WorkerBuilder::new(format!("blog-post-digest-{}", std::process::id()))
             .backend(rt.ctx.queue::<jobs::PostDigest>().await?)
@@ -125,7 +134,7 @@ impl caravel_cli::Project for Blog {
             };
             digest.run_until(signal).await.map_err(|e| TaskError::Worker(e.to_string()))
         };
-        tokio::try_join!(rt.run_maintenance(), digest)?;
+        tokio::try_join!(rt.run_maintenance(), rt.run_schedules(), digest)?;
         Ok(())
     }
 }

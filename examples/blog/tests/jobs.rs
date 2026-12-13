@@ -37,7 +37,8 @@ async fn the_applications_own_job_runs_next_to_the_maintenance_workers() {
         caravel_admin::auth::now()
     ));
     let (stop, shutdown) = watch::channel(false);
-    let rt = WorkerRuntime { ctx: ctx.clone(), maintenance: Default::default(), shutdown };
+    let rt =
+        WorkerRuntime { ctx: ctx.clone(), maintenance: Default::default(), schedules: Vec::new(), shutdown };
     let workers = tokio::spawn(<Blog as Project>::run_workers(rt));
 
     ctx.enqueue(PostDigest { requested_by: "test".into() }).await.unwrap();

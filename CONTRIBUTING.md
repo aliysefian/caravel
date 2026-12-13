@@ -46,7 +46,7 @@ CI runs the same commands ([.github/workflows/ci.yml](.github/workflows/ci.yml))
   were not produced by `bench/run.sh`, with their `environment.txt`.
 * **Significant decisions get an ADR** in `docs/adr/` (copy the structure of an existing one).
 * **No new framework crate** without an ADR and prior agreement (the limit is eight: `core`, `http`, `orm`, `macros`,
-  `admin`, `cli`, `tasks`, `rest`; a ninth, `caravel-auth`, is Proposed as ADR-0021 and authorizes nothing until Accepted).
+  `admin`, `cli`, `tasks`, `rest`; a ninth, `caravel-auth`, is authorized by the Accepted ADR-0021).
 * Frontend components under `src/components/ui/` come from shadcn; check their imports (see ADR-0002). Everything else in
   the UI must stay model-agnostic.
 

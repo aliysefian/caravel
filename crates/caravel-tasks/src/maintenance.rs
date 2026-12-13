@@ -8,7 +8,7 @@ use caravel_admin::{prune_audit_log, purge_expired_sessions};
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 
-use crate::{Shutdown, TaskContext, TaskError, run, wait_for_shutdown};
+use crate::{DeclaredSchedule, Shutdown, TaskContext, TaskError, run, run_scheduler, wait_for_shutdown};
 
 /// Delete admin sessions that can no longer authenticate anyone.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,8 +26,10 @@ pub struct MaintenanceOptions {
     pub session_idle_timeout: Duration,
     /// `None` keeps the audit log forever (the default: deleting evidence is an explicit choice).
     pub audit_retention_days: Option<u32>,
-    pub purge_sessions_every: Duration,
-    pub prune_audit_every: Duration,
+    /// Cron expression (UTC) for the session-purge schedule. Default: hourly.
+    pub purge_sessions_cron: String,
+    /// Cron expression (UTC) for the audit-prune schedule. Default: daily at midnight.
+    pub prune_audit_cron: String,
 }
 
 impl Default for MaintenanceOptions {
@@ -35,8 +37,8 @@ impl Default for MaintenanceOptions {
         Self {
             session_idle_timeout: Duration::from_secs(2 * 60 * 60),
             audit_retention_days: None,
-            purge_sessions_every: Duration::from_secs(60 * 60),
-            prune_audit_every: Duration::from_secs(24 * 60 * 60),
+            purge_sessions_cron: "0 * * * *".into(),
+            prune_audit_cron: "0 0 * * *".into(),
         }
     }
 }
@@ -60,12 +62,14 @@ async fn prune_audit(job: PruneAuditLog, db: Data<DatabaseConnection>) -> Result
     Ok(())
 }
 
-/// Run the maintenance workers and the scheduler that feeds them, until `shutdown` fires.
+/// Run the maintenance workers and the cron schedules that feed them, until `shutdown` fires.
 ///
-/// Every `purge_sessions_every` a [`PurgeExpiredSessions`] job is enqueued; if `audit_retention_days` is
-/// set, a [`PruneAuditLog`] job is enqueued every `prune_audit_every`. The jobs are idempotent, so running
-/// several worker processes (each with its own scheduler) is harmless: it only repeats cheap work.
-/// Failed jobs are retried up to three times.
+/// The built-in jobs run on the same declared-cron mechanism as application schedules (ADR-0023):
+/// `purge_sessions_cron` (default hourly) feeds [`PurgeExpiredSessions`], and — only when
+/// `audit_retention_days` is set — `prune_audit_cron` (default daily) feeds [`PruneAuditLog`].
+/// Across all worker instances exactly one enqueue happens per tick (Redis lock); delivery stays
+/// at-least-once, so the jobs must be idempotent (they are). Failed jobs are retried three times.
+/// Invalid cron expressions are a startup error.
 pub async fn run_maintenance(
     ctx: &TaskContext,
     opts: MaintenanceOptions,
@@ -87,34 +91,15 @@ pub async fn run_maintenance(
         .retry(RetryPolicy::retries(3))
         .build(prune_audit);
 
-    let sched_shutdown = shutdown.clone();
-    let mut purge_push = purge_queue;
-    let mut prune_push = prune_queue;
-    let retention = opts.audit_retention_days;
-    let scheduler = async move {
-        let mut purge_tick = tokio::time::interval(opts.purge_sessions_every);
-        let mut prune_tick = tokio::time::interval(opts.prune_audit_every);
-        let stop = wait_for_shutdown(sched_shutdown);
-        tokio::pin!(stop);
-        loop {
-            tokio::select! {
-                () = &mut stop => break,
-                _ = purge_tick.tick() => {
-                    if let Err(e) = purge_push.push(PurgeExpiredSessions).await {
-                        tracing::warn!(error = %e, "could not enqueue session purge");
-                    }
-                }
-                _ = prune_tick.tick() => {
-                    if let Some(days) = retention
-                        && let Err(e) = prune_push.push(PruneAuditLog { older_than_days: days }).await
-                    {
-                        tracing::warn!(error = %e, "could not enqueue audit prune");
-                    }
-                }
-            }
-        }
-        Ok::<(), std::convert::Infallible>(())
-    };
+    let mut schedules =
+        vec![DeclaredSchedule::job("purge-sessions", &opts.purge_sessions_cron, PurgeExpiredSessions)];
+    if let Some(days) = opts.audit_retention_days {
+        schedules.push(DeclaredSchedule::job(
+            "prune-audit",
+            &opts.prune_audit_cron,
+            PruneAuditLog { older_than_days: days },
+        ));
+    }
 
     // Each worker gets its own clone of the shutdown flag as its stop signal.
     let stop = |rx: Shutdown| async move {
@@ -124,7 +109,7 @@ pub async fn run_maintenance(
     tokio::try_join!(
         run("purge-sessions", purge_worker.run_until(stop(shutdown.clone()))),
         run("prune-audit", prune_worker.run_until(stop(shutdown.clone()))),
-        run("scheduler", scheduler),
+        run_scheduler(ctx, schedules, shutdown),
     )?;
     Ok(())
 }

@@ -8,8 +8,8 @@
   entirely new tables still require a hand-written migration (ADR-0019).
 * **Redis is plaintext.** The `redis` crate is built without TLS features, so `rediss://` URLs do not work; use a private
   network and a password (ADR-0012).
-* **Job delivery is at-least-once** and there is no job dashboard or cron-style scheduler for your own jobs (ADR-0013;
-  [ADR-0023](adr/0023-scheduler-and-jobs-dashboard.md) proposes both).
+* **Job delivery is at-least-once**; declared cron schedules give one enqueue per tick across instances (Redis lock),
+  but missed ticks are not replayed and there is still no job dashboard (ADR-0013; ADR-0023, dashboard = M4-22).
 * **PostgreSQL 17 runs in CI; PostgreSQL 16 passed the local M2 workspace suite**; sequence gaps and non-ASCII case-insensitive search differ from SQLite
   (ADR-0011).
 * **OpenAPI.** The admin's document (3.0.3, `/admin/api/openapi.json`) describes the admin API only; the REST framework publishes its own 3.1

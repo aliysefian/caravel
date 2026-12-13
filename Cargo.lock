@@ -786,6 +786,8 @@ dependencies = [
  "async-trait",
  "caravel-admin",
  "caravel-orm",
+ "chrono",
+ "redis",
  "sea-orm",
  "sea-orm-migration",
  "serde",

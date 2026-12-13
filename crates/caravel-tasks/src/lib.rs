@@ -6,14 +6,17 @@
 //!
 //! * [`TaskContext`]: what a worker process knows (database, Redis URL, queue namespace);
 //! * `caravel worker` (in `caravel-cli`), which runs a project's workers the way `celery worker` does;
-//! * built-in maintenance jobs ([`maintenance`]): purge dead admin sessions, prune old audit entries.
+//! * built-in maintenance jobs ([`maintenance`]): purge dead admin sessions, prune old audit entries;
+//! * declared cron schedules ([`scheduler`], ADR-0023): one enqueue per tick across all worker instances.
 //!
 //! A project's own jobs are plain apalis: a serde type, an `async fn` handler, a worker.
 
 pub use apalis;
 pub use apalis_redis;
 
+mod cron;
 mod maintenance;
+mod scheduler;
 
 use std::future::Future;
 
@@ -23,7 +26,9 @@ use sea_orm::DatabaseConnection;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::watch;
 
+pub use cron::{CronError, CronExpr};
 pub use maintenance::{MaintenanceOptions, PruneAuditLog, PurgeExpiredSessions, run_maintenance};
+pub use scheduler::{DeclaredSchedule, ScheduleEnqueue, run_scheduler};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TaskError {
@@ -33,6 +38,8 @@ pub enum TaskError {
     Enqueue(String),
     #[error("worker failed: {0}")]
     Worker(String),
+    #[error("schedule {name:?}: {reason}")]
+    Schedule { name: String, reason: String },
 }
 
 /// Everything a worker process needs to know.
@@ -51,6 +58,9 @@ pub struct WorkerRuntime {
     pub ctx: TaskContext,
     /// Options for the built-in maintenance jobs, already filled from the command line.
     pub maintenance: MaintenanceOptions,
+    /// The project's declared cron schedules (empty unless [`Project::schedules`](https://docs.rs/caravel-cli)
+    /// declares any). They run under the same one-enqueue-per-tick guarantee as the maintenance jobs.
+    pub schedules: Vec<DeclaredSchedule>,
     /// Fires on Ctrl-C / SIGTERM; workers must stop when it does.
     pub shutdown: Shutdown,
 }
@@ -59,6 +69,12 @@ impl WorkerRuntime {
     /// Run just the built-in maintenance workers (what a project gets by default).
     pub async fn run_maintenance(&self) -> Result<(), TaskError> {
         run_maintenance(&self.ctx, self.maintenance.clone(), self.shutdown.clone()).await
+    }
+
+    /// Run the project's declared cron schedules. With no schedules declared this returns
+    /// immediately without touching Redis.
+    pub async fn run_schedules(&self) -> Result<(), TaskError> {
+        run_scheduler(&self.ctx, self.schedules.clone(), self.shutdown.clone()).await
     }
 }
 

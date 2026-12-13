@@ -210,20 +210,22 @@ async fn the_maintenance_worker_purges_sessions_and_prunes_the_audit_log_then_sh
 
     let opts = MaintenanceOptions {
         audit_retention_days: Some(30),
-        purge_sessions_every: Duration::from_millis(300),
-        prune_audit_every: Duration::from_millis(300),
+        // Cron is minute-granular (ADR-0023): the first tick is the next UTC minute boundary,
+        // up to 60 s away, so the waits below must allow for that.
+        purge_sessions_cron: "* * * * *".into(),
+        prune_audit_cron: "* * * * *".into(),
         ..Default::default()
     };
     let (tx, rx) = watch::channel(false);
     let ctx2 = ctx.clone();
     let handle = tokio::spawn(async move { run_maintenance(&ctx2, opts, rx).await });
 
-    eventually("dead sessions to be purged", Duration::from_secs(30), || async {
+    eventually("dead sessions to be purged", Duration::from_secs(130), || async {
         session::Entity::find().count(db).await.unwrap() == 1
     })
     .await;
     ph.mark("sessions purged");
-    eventually("old audit entries to be pruned", Duration::from_secs(30), || async {
+    eventually("old audit entries to be pruned", Duration::from_secs(130), || async {
         let events: Vec<String> =
             audit_log::Entity::find().all(db).await.unwrap().into_iter().map(|e| e.event).collect();
         !events.contains(&"ancient".to_owned()) && events.contains(&"recent".to_owned())
@@ -262,8 +264,8 @@ async fn without_a_retention_setting_the_audit_log_is_never_pruned() {
 
     let opts = MaintenanceOptions {
         audit_retention_days: None,
-        purge_sessions_every: Duration::from_millis(200),
-        prune_audit_every: Duration::from_millis(200),
+        purge_sessions_cron: "* * * * *".into(),
+        prune_audit_cron: "* * * * *".into(),
         ..Default::default()
     };
     let (tx, rx) = watch::channel(false);

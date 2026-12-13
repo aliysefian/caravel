@@ -68,7 +68,8 @@ Stops cleanly on Ctrl-C / SIGTERM.
 
 ### `worker --redis-url <URL> [--audit-retention-days <N>] [--queue-namespace <NAME>]`
 Runs background workers, like `celery worker`: the built-in maintenance jobs (purge dead sessions hourly; prune the audit log
-daily, only when `--audit-retention-days` is given) plus any workers the project adds in `Project::run_workers`. Needs Redis;
+daily, only when `--audit-retention-days` is given), the project's declared cron schedules (`Project::schedules`,
+five-field expressions in UTC, ADR-0023), and any workers the project adds in `Project::run_workers`. Needs Redis;
 refuses to start while migrations are pending or the URL is malformed. Stops cleanly (exit 0) on SIGTERM / Ctrl-C. See the
 [production guide](/caravel/guides/production/).
 

@@ -84,6 +84,7 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
             let rt = caravel_tasks::WorkerRuntime {
                 ctx: caravel_tasks::TaskContext::new(db, redis_url).with_namespace(queue_namespace),
                 maintenance: caravel_tasks::MaintenanceOptions { audit_retention_days, ..Default::default() },
+                schedules: P::schedules(),
                 shutdown: caravel_tasks::shutdown_on_signal(),
             };
             tracing::info!("worker started; press Ctrl-C to stop");
