@@ -48,6 +48,9 @@ Write your own by implementing `Permission { allows(&Access) -> bool; describe()
   object is a **404**, not a 403, so its existence is not revealed.
 * `ModelResource::object_permission(caller, op, model)` guards one in-scope object for retrieve/update/patch/destroy and custom
   detail actions (false → **403**). It is not applied to lists; use `scope` for that.
+* `ModelResource::row_policy()` may return the same `RowPolicy` the admin adapter uses (ADR-0020). Its `on_create` hook then
+  runs on every create, after `before_create` and before model validation: it can derive editable values from the caller
+  (for example the owner) or reject the request with field errors (**422**). Superusers bypass it. It does not replace `scope`.
 
 ## Writes, concurrency and audit
 

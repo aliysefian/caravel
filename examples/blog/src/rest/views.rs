@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::{Method, StatusCode};
-use caravel_orm::AdminModel;
+use caravel_orm::{AdminModel, RowPolicy};
 use caravel_rest::Grant;
 use caravel_rest::RestError;
 use caravel_rest::permission::{Operation, Permission};
@@ -98,9 +98,9 @@ impl ModelResource for NoteResource {
     }
 
     fn create(&self, dto: NoteCreate) -> note::ActiveModel {
-        // `owner_id` is validated (>= 1) by the DTO; the row policy then decides
-        // who can see the row, so a client assigning ownership elsewhere is not
-        // a privilege: it simply loses sight of the note.
+        // `owner_id` is validated (>= 1) by the DTO; the shared row policy's
+        // create hook (`row_policy` below) then refuses any owner but the caller
+        // for non-superusers, exactly as on the admin surface.
         note::ActiveModel { owner_id: Set(dto.owner_id), body: Set(dto.body), ..Default::default() }
     }
 
@@ -112,6 +112,11 @@ impl ModelResource for NoteResource {
         if let Some(b) = dto.body.value() {
             a.body = Set(b.clone());
         }
+    }
+
+    /// The same policy the admin adapter uses: its create hook runs here too.
+    fn row_policy(&self) -> Option<&dyn RowPolicy> {
+        Some(&note::NoteOwnerPolicy)
     }
 
     /// Row-level scoping: the owner-only condition, shared with the admin's

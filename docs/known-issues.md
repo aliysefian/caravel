@@ -53,7 +53,7 @@
   sqlx buffers query results, and sea-orm's cursor `stream` feature is not enabled. Truncation is signalled with
   `X-Caravel-Truncated`. Exports are read operations and write no audit entries (like list). True server-side row cursors
   would need a sea-orm streaming decision of their own.
-* Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are managed by the CLI and by the superuser-only admin API/UI; the user screens show direct grants only, not the grants a user receives through groups (the CLI's `permissions --username` shows provenance). Row-level rules are application-supplied (`RowPolicy`); `create` is not row-filtered, so deriving ownership server-side needs a future request-context create hook.
+* Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are managed by the CLI and by the superuser-only admin API/UI; the user screens show direct grants only, not the grants a user receives through groups (the CLI's `permissions --username` shows provenance). Row-level rules are application-supplied (`RowPolicy`). On create, the policy's `on_create` hook sees the caller and the validated editable values and may override them or reject the request; it cannot set primary-key or read-only fields, and on REST it runs only when the resource returns the policy from `ModelResource::row_policy` (scoping stays in `scope`).
 * Admin record deep links use hash routing (`#/posts/42`); server routes remain under `/admin/`.
 * **SQLite pool size.** SeaORM opens **one** connection to a SQLite file unless told otherwise, so every query in the process is
   serialized. This is what made the Rust targets slower than Django in the first harness runs (explained 2026-12-08: with 4 connections the
@@ -65,10 +65,9 @@
 ## Repository housekeeping
 
 * **CI did not run on GitHub from 2026-12-09 to 2026-12-13.** `.github/workflows/ci.yml` contained an unquoted `: ` in a step
-  name; GitHub reports such a file as a zero-job *failure* run named after the file path, so the break looked like a test
-  failure nobody could open. Every commit from the REST release to the groups/row-level work was verified locally only.
-  Fixed in the tree; `python3 scripts/check-workflows.py` parses the workflows strictly and must run before pushing a
-  workflow change. The fix itself is unverified until the next push is green (task M2-11).
+  name; GitHub reports such a file as a zero-job *failure* run named after the file path. The commits in that window were
+  verified locally only; CI has been green since the fix. `python3 scripts/check-workflows.py` parses the workflows strictly
+  and must run before pushing a workflow change.
 * Two `ignore`d doctest snippets (illustrative code in `AdminSite` and `migrations()` docs).
 * `/tmp` temp directories from earlier E2E runs (before the cleanup fix) may linger on the dev machine.
 

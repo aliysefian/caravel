@@ -107,7 +107,8 @@ rejected derive-generated policies; row rules stay explicit code).
 * Row-invisible rows answer 404 (never 403), including on writes with a stale `If-Match`: existence is not revealed,
   consistent with ADR-0010's matrix.
 * Row policies govern existing rows only; `create` is unrestricted at row level. Applications that must derive
-  ownership server-side need a request-context create hook — a future decision, not this slice.
+  ownership server-side need a request-context create hook — a future decision, not this slice. *Superseded by the
+  amendment below.*
 * REST row-level enforcement remains the resource's `scope()` hook (application-wired, as it already is for
   published-only visibility); the framework guarantees the admin side and the shared policy type, not injection.
 * Migration names are persisted in user databases: `m20260103_000000_caravel_admin_groups` is final.
@@ -120,3 +121,26 @@ rejected derive-generated policies; row rules stay explicit code).
 * Row level: adapter-level and HTTP-level tests on both backends — list filtering with correct `total`, export
   under the same policy, get/update/delete of foreign rows → 404 (stale `If-Match` included), superuser bypass,
   the blog `notes` demo through the real router.
+
+## Amendment (2026-12-13): the create hook (task M4-31)
+
+The "future request-context create hook" named under *Consequences* is now part of this decision, without a new
+crate or macro:
+
+* `RowPolicy` gains a defaulted method, `on_create(&self, caller: &RowCaller, values: &mut JsonMap) ->
+  Result<(), ValidationErrors>`. It runs after field validation of the payload and **before** model validators,
+  `clean()`, uniqueness checks and the insert, so values it sets are validated like client values. It may override
+  or insert editable values (for example `owner_id = caller.user_id`) or reject the request with field errors (422).
+  Primary-key and read-only fields cannot be set through it. Superusers bypass it, as they bypass `condition`.
+  Existing policies compile unchanged (the default accepts everything).
+* `ModelAdapter::create` and `create_in` now take a `RowCaller`, like every other row-touching method; the admin
+  passes the session's caller. This is a breaking change to the adapter trait (pre-1.0, no external implementors known).
+* REST resources opt in with `ModelResource::row_policy() -> Option<&dyn RowPolicy>`; the generated create handler
+  then runs the same hook after `before_create`. The framework still does not inject policies into `scope`.
+* The shared helper `caravel_core::apply_create_policy` implements the superuser bypass once for both surfaces.
+
+The blog's `NoteOwnerPolicy` uses it to refuse a foreign `owner_id` from non-superusers with a 422 on both the admin
+and REST, replacing the earlier "self-defeating input" behaviour described in §2. Verified on SQLite and PostgreSQL:
+`examples/blog/tests/row_policy.rs` (`create_hook_refuses_foreign_owners_on_both_surfaces`) and
+`crates/caravel-orm/tests/crud.rs` (override, validators after the hook, superuser bypass).
+

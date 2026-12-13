@@ -10,7 +10,7 @@ guard with `If-Match` and an audit row; no new crate or macro without an ADR; `d
 and the CHANGELOG updated in the same change; nothing claimed that is not tested. "Done when" is the acceptance test, not
 a description of the work.
 
-## M2 — Trustworthy for a small team (hardening) 🔧
+## M2 — Trustworthy for a small team (hardening) ✅
 
 | ID | P | Status | Task | Done when | Needs |
 |---|---|---|---|---|---|
@@ -24,8 +24,8 @@ a description of the work.
 | M2-08 | P1 | ✅ | OpenAPI validated against the official 3.1 JSON Schema in CI | `scripts/validate-openapi.py` step | — |
 | M2-09 | P2 | ✅ | Admin UI: deep links, dirty-form warning, dark mode, shortcuts | `m2-admin-ui.spec.ts` | — |
 | M2-10 | P2 | ✅ | Authenticated benchmarks (list, retrieve, create) | `bench/README.md` table with `environment.txt` | — |
-| M2-11 | P0 | 🔧 | **CI green on GitHub.** The workflow was unparsable from 2026-12-09 to 2026-12-13 (zero-job runs); fixed in the tree, `scripts/check-workflows.py` added | one push on `main` green on all five jobs (frontend, Rust ×3, release, macOS, e2e); `docs/features.md` and `development.md` cite the run | push |
-| M2-12 | P2 | 🔧 | macOS leg verified | the `macos` job of M2-11's run is green; `requirements.md` updated | M2-11 |
+| M2-11 | P0 | ✅ | **CI green on GitHub.** The workflow was unparsable from 2026-12-09 to 2026-12-13 (zero-job runs); fixed, `scripts/check-workflows.py` added | all seven jobs green on `5a9b60a` ([run](https://github.com/aliysefian/caravel/actions/runs/49152212041)); the first run after the fix also exposed and led to fixing a broken accounts browser test | — |
+| M2-12 | P2 | ✅ | macOS leg verified | `Rust (macOS, SQLite)` green in M2-11's run; `requirements.md` updated | — |
 
 ## M3 — Richer models ✅
 
@@ -88,7 +88,7 @@ can be picked up at any time.
 | ID | P | Status | Task | Done when | Needs |
 |---|---|---|---|---|---|
 | M4-30 | P1 | ✅ | Group management in the admin UI (create, delete, grant/revoke, membership) | superuser-only `/groups` API with `If-Match` and transactional audit; 401/403/404 matrix and hostile cases in `security.rs` on both databases; Playwright `m4-groups.spec.ts` | — |
-| M4-31 | P1 | ⬜ | Request-context create hook (derive ownership server-side; `RowPolicy` on create) | a client that sets another `owner_id` gets 422 or the value is overridden, per the hook; both surfaces | — |
+| M4-31 | P1 | ✅ | Request-context create hook (derive ownership server-side; `RowPolicy` on create) | `RowPolicy::on_create` runs with the caller on admin and REST creates; blog notes refuse a foreign `owner_id` with 422 on both surfaces (`row_policy.rs`, both databases); override, validators-after-hook and superuser bypass in `orm/tests/crud.rs` | — |
 | M4-32 | P2 | ⬜ | Nested relation writes (explicit allowlist per resource; never implicit) | hostile nested bodies rejected; audit per row; both databases | — |
 | M4-33 | P2 | ⬜ | `HEAD`/`OPTIONS` and content negotiation beyond JSON for REST | documented in OpenAPI; 406 for unsupported `Accept` | — |
 

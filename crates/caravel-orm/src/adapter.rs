@@ -401,8 +401,14 @@ where
         select.one(db).await.map_err(internal)?.ok_or(AdapterError::NotFound)
     }
 
-    async fn create_on(&self, db: &impl ConnectionTrait, payload: JsonMap) -> Result<Record, AdapterError> {
-        let clean = validate_payload(&M::META, &payload, PayloadMode::Full)?;
+    async fn create_on(
+        &self,
+        db: &impl ConnectionTrait,
+        caller: &RowCaller,
+        payload: JsonMap,
+    ) -> Result<Record, AdapterError> {
+        let mut clean = validate_payload(&M::META, &payload, PayloadMode::Full)?;
+        caravel_core::apply_create_policy(self.row_policy.as_deref(), caller, &mut clean)?;
         let mut active = <ActiveOf<M> as ActiveModelTrait>::default();
         M::prepare_create(&mut active);
         M::apply(&mut active, &clean)?;
@@ -564,12 +570,17 @@ where
         Ok(rows.iter().map(M::to_record).collect())
     }
 
-    async fn create(&self, payload: JsonMap) -> Result<Record, AdapterError> {
-        self.create_on(&self.db, payload).await
+    async fn create(&self, caller: &RowCaller, payload: JsonMap) -> Result<Record, AdapterError> {
+        self.create_on(&self.db, caller, payload).await
     }
 
-    async fn create_in(&self, txn: &DatabaseTransaction, payload: JsonMap) -> Result<Record, AdapterError> {
-        self.create_on(txn, payload).await
+    async fn create_in(
+        &self,
+        caller: &RowCaller,
+        txn: &DatabaseTransaction,
+        payload: JsonMap,
+    ) -> Result<Record, AdapterError> {
+        self.create_on(txn, caller, payload).await
     }
 
     async fn update(

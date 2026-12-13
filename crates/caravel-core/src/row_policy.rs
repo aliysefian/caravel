@@ -8,6 +8,8 @@
 
 use sea_orm::query::Condition;
 
+use crate::{JsonMap, ValidationErrors};
+
 /// Whether an adapter call reads existing rows or mutates them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowOp {
@@ -48,4 +50,31 @@ pub trait RowPolicy: Send + Sync + 'static {
     /// for unrestricted. Conditions are combined with AND against the query's
     /// own filters; hidden rows are indistinguishable from missing ones.
     fn condition(&self, caller: &RowCaller, op: RowOp) -> Option<Condition>;
+
+    /// Called on create, with the caller, after the payload has passed field
+    /// validation and before model validators, `clean()`, uniqueness checks and
+    /// the insert. `values` holds the validated, editable field values the row will
+    /// be created with: the policy may override or insert values derived from the
+    /// caller (for example `owner_id`), or reject the request with field errors
+    /// (422). Values it sets still pass the model's validators afterwards. Only
+    /// editable fields can be set this way; primary-key and read-only keys are
+    /// ignored when the row is built. Superusers bypass this hook, as they bypass
+    /// [`condition`](RowPolicy::condition). The default accepts the values unchanged.
+    fn on_create(&self, caller: &RowCaller, values: &mut JsonMap) -> Result<(), ValidationErrors> {
+        let _ = (caller, values);
+        Ok(())
+    }
+}
+
+/// Run a policy's create hook for `caller`, honouring the superuser bypass.
+/// Shared by the admin adapter and REST resources so both surfaces behave alike.
+pub fn apply_create_policy(
+    policy: Option<&dyn RowPolicy>,
+    caller: &RowCaller,
+    values: &mut JsonMap,
+) -> Result<(), ValidationErrors> {
+    match policy {
+        Some(policy) if !caller.is_superuser => policy.on_create(caller, values),
+        _ => Ok(()),
+    }
 }

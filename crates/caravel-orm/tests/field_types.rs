@@ -89,14 +89,17 @@ fn metadata_describes_extended_types() {
 async fn extended_types_crud_roundtrip_and_validate() {
     let (_test, adapter) = setup().await;
     let created = adapter
-        .create(obj(json!({
-            "event_date": "2026-12-11",
-            "event_time": "08:30:15",
-            "occurred_at": "2026-12-11T08:30:00Z",
-            "amount": "1234.50",
-            "status": "draft",
-            "metadata": {"source": "test", "attempt": 1}
-        })))
+        .create(
+            &RowCaller::anonymous(),
+            obj(json!({
+                "event_date": "2026-12-11",
+                "event_time": "08:30:15",
+                "occurred_at": "2026-12-11T08:30:00Z",
+                "amount": "1234.50",
+                "status": "draft",
+                "metadata": {"source": "test", "attempt": 1}
+            })),
+        )
         .await
         .unwrap();
 

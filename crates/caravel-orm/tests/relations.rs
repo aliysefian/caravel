@@ -181,15 +181,15 @@ async fn one_to_one_enforces_uniqueness_and_loads_both_directions() {
     let t = setup().await;
     let people = SeaAdapter::<person::Model>::new(t.db.clone());
     let profiles = SeaAdapter::<profile::Model>::new(t.db.clone());
-    let p = people.create(object(json!({"name": "Ada"}))).await.unwrap();
+    let p = people.create(&RowCaller::anonymous(), object(json!({"name": "Ada"}))).await.unwrap();
     let id = p["id"].as_i64().unwrap();
-    profiles.create(object(json!({"person_id": id, "bio": "First"}))).await.unwrap();
+    profiles.create(&RowCaller::anonymous(), object(json!({"person_id": id, "bio": "First"}))).await.unwrap();
     assert!(matches!(
-        profiles.create(object(json!({"person_id": id, "bio": "Second"}))).await,
+        profiles.create(&RowCaller::anonymous(), object(json!({"person_id": id, "bio": "Second"}))).await,
         Err(AdapterError::Validation(_))
     ));
     assert!(matches!(
-        profiles.create(object(json!({"person_id": 987654, "bio": "Orphan"}))).await,
+        profiles.create(&RowCaller::anonymous(), object(json!({"person_id": 987654, "bio": "Orphan"}))).await,
         Err(AdapterError::Validation(_))
     ));
     let p = person::Entity::find().filter(person::Column::Id.eq(id)).one(&t.db).await.unwrap().unwrap();
@@ -209,17 +209,20 @@ async fn many_to_many_links_are_unique_queryable_and_removed_on_delete() {
     let articles = SeaAdapter::<article::Model>::new(t.db.clone());
     let labels = SeaAdapter::<label::Model>::new(t.db.clone());
     let links = SeaAdapter::<article_label::Model>::new(t.db.clone());
-    let a = articles.create(object(json!({"title": "Rust"}))).await.unwrap();
+    let a = articles.create(&RowCaller::anonymous(), object(json!({"title": "Rust"}))).await.unwrap();
     let a_id = a["id"].as_i64().unwrap();
-    let l = labels.create(object(json!({"name": "Language"}))).await.unwrap();
+    let l = labels.create(&RowCaller::anonymous(), object(json!({"name": "Language"}))).await.unwrap();
     let l_id = l["id"].as_i64().unwrap();
-    let link = links.create(object(json!({"article_id": a_id, "label_id": l_id}))).await.unwrap();
+    let link = links
+        .create(&RowCaller::anonymous(), object(json!({"article_id": a_id, "label_id": l_id})))
+        .await
+        .unwrap();
     assert!(matches!(
-        links.create(object(json!({"article_id": a_id, "label_id": l_id}))).await,
+        links.create(&RowCaller::anonymous(), object(json!({"article_id": a_id, "label_id": l_id}))).await,
         Err(AdapterError::Validation(_))
     ));
     assert!(matches!(
-        links.create(object(json!({"article_id": a_id, "label_id": 987654}))).await,
+        links.create(&RowCaller::anonymous(), object(json!({"article_id": a_id, "label_id": 987654}))).await,
         Err(AdapterError::Validation(_))
     ));
     let article =
@@ -230,7 +233,10 @@ async fn many_to_many_links_are_unique_queryable_and_removed_on_delete() {
     assert!(check_schema::<article_label::Model>(&t.db).await.unwrap().is_empty());
     links.delete(&RowCaller::anonymous(), link["id"].as_i64().unwrap(), None).await.unwrap();
     assert!(article.find_related(label::Entity).all(&t.db).await.unwrap().is_empty());
-    links.create(object(json!({"article_id": a_id, "label_id": l_id}))).await.unwrap();
+    links
+        .create(&RowCaller::anonymous(), object(json!({"article_id": a_id, "label_id": l_id})))
+        .await
+        .unwrap();
     articles.delete(&RowCaller::anonymous(), a_id, None).await.unwrap();
     assert_eq!(
         links.list(&RowCaller::anonymous(), &caravel_orm::ListQuery::default()).await.unwrap().total,

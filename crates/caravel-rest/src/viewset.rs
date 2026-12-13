@@ -17,7 +17,7 @@ use axum::extract::{OriginalUri, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
-use caravel_core::{FieldKind, JsonMap, MAX_BULK_ITEMS, ModelMeta, etag};
+use caravel_core::{FieldKind, JsonMap, MAX_BULK_ITEMS, ModelMeta, RowPolicy, etag};
 use caravel_orm::{AdminModel, unchanged, validate_candidate};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
@@ -109,6 +109,15 @@ pub trait ModelResource: Send + Sync + 'static {
     /// Not applied to list; use [`ModelResource::scope`] to restrict lists.
     fn object_permission(&self, _caller: &Caller, _op: Operation, _model: &Self::Model) -> bool {
         true
+    }
+
+    /// The row policy shared with the admin adapter (ADR-0020), if any. When set, its
+    /// [`on_create`](RowPolicy::on_create) hook runs on every create after
+    /// [`before_create`](ModelResource::before_create) and before model validation, exactly as on the admin
+    /// surface (superusers bypass it). It does **not** replace [`scope`](ModelResource::scope): read and
+    /// write visibility stays in `scope`, which may call the same policy's condition.
+    fn row_policy(&self) -> Option<&dyn RowPolicy> {
+        None
     }
 
     /// Filter / ordering / search allowlists. Default: the model metadata's own flags (equality filters only).
@@ -691,6 +700,15 @@ async fn create_h<R: ModelResource>(
     let mut active = h.resource.create(dto);
     R::Model::prepare_create(&mut active);
     h.resource.before_create(&h.ctx(&caller), &mut active).await?;
+    if let Some(policy) = h.resource.row_policy() {
+        let before = R::Model::active_record(&active);
+        let mut values = before.clone();
+        caravel_core::apply_create_policy(Some(policy), &caller.row_caller(), &mut values)?;
+        let changed: JsonMap = values.into_iter().filter(|(k, v)| before.get(k) != Some(v)).collect();
+        if !changed.is_empty() {
+            R::Model::apply(&mut active, &changed)?;
+        }
+    }
     let txn = h.db.begin().await.map_err(RestError::internal)?;
     let candidate = R::Model::active_record(&active);
     validate_candidate::<R::Model, _>(&txn, &candidate).await?;

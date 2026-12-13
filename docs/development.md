@@ -77,13 +77,13 @@ run accept `SMOKE_DATABASE_URL` / `SMOKE_REDIS_URL` / `E2E_DATABASE_URL` for the
 
 ### Last verified run (2026-12-13)
 
-Locally (aarch64 Linux, Rust stable, PostgreSQL 17, Redis 7), with group management (M4-30) included: **252 Rust tests
-pass on SQLite and the same 252 on PostgreSQL** (6 ignored: illustrative doctests and the scaffold test), nothing skipped;
-`fmt --check` and `clippy -D warnings` are clean; the scaffold test and the benchmark baseline's query-count test pass;
-**28 Playwright tests pass on SQLite and on PostgreSQL** against the release binary. The release smoke script was not
-rerun locally (CI runs it on both databases).
+Locally (aarch64 Linux, Rust stable, PostgreSQL 17, Redis 7), with group management (M4-30) and the row-policy create
+hook (M4-31): **254 Rust tests pass on SQLite and the same 254 on PostgreSQL** (6 ignored: illustrative doctests and the
+scaffold test), nothing skipped; `fmt --check` and `clippy -D warnings` are clean; the scaffold test passes; **28
+Playwright tests pass on SQLite and on PostgreSQL** against the release binary; the docs site builds with no broken links.
+GitHub CI was green on all seven jobs for the group-management commit.
 
-**GitHub Actions did not execute the workflow between 2026-12-09 and 2026-12-13**: `ci.yml` was unparsable (an unquoted
+GitHub Actions did not execute the workflow between 2026-12-09 and 2026-12-13: `ci.yml` was unparsable (an unquoted
 `: ` in a step name), which GitHub shows as a zero-job *failure* run. Run `python3 scripts/check-workflows.py` before
 pushing any workflow change; it fails on the mistake that caused this.
 

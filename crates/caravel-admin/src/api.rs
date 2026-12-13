@@ -388,7 +388,7 @@ async fn create_record(
 ) -> Result<Response, ApiError> {
     let adapter = model(&state, &auth, &slug, Action::Add)?;
     let txn = state.db.begin().await.map_err(account_db_error)?;
-    let created = adapter.create_in(&txn, payload).await?;
+    let created = adapter.create_in(&auth.row_caller(), &txn, payload).await?;
     let id = record_id(&created, adapter);
     let detail = json!({ "after": audit::clip_record(&created) });
     audit::try_record(&txn, actor(&auth.user), "create", Some(&slug), id, Some(detail))

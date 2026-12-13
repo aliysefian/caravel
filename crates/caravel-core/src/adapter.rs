@@ -39,8 +39,10 @@ pub struct Page {
 /// Row-level policies (ADR-0020): the methods that touch existing rows take the
 /// [`RowCaller`] the call is on behalf of; implementations apply the model's
 /// row policy so that a row the policy hides is indistinguishable from a
-/// missing one (404, never 403). [`create`](ModelAdapter::create) takes no
-/// caller: a row that does not exist yet has no row-level identity.
+/// missing one (404, never 403). [`create`](ModelAdapter::create) takes the
+/// caller too: a row that does not exist yet has no row to hide, but the policy's
+/// [`on_create`](crate::RowPolicy::on_create) hook may derive or reject values
+/// from it (for example forcing `owner_id` to the caller).
 #[async_trait]
 pub trait ModelAdapter: Send + Sync {
     fn meta(&self) -> &'static ModelMeta;
@@ -75,9 +77,14 @@ pub trait ModelAdapter: Send + Sync {
         }
         Ok(records)
     }
-    async fn create(&self, payload: JsonMap) -> Result<Record, AdapterError>;
+    async fn create(&self, caller: &RowCaller, payload: JsonMap) -> Result<Record, AdapterError>;
     /// Execute on a caller-owned transaction so the mutation and audit insert commit together.
-    async fn create_in(&self, txn: &DatabaseTransaction, payload: JsonMap) -> Result<Record, AdapterError>;
+    async fn create_in(
+        &self,
+        caller: &RowCaller,
+        txn: &DatabaseTransaction,
+        payload: JsonMap,
+    ) -> Result<Record, AdapterError>;
     /// `partial == false` is a full replacement (all required fields needed).
     ///
     /// `expected_etag` is the [`crate::etag`] of the record as the caller last

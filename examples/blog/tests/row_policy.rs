@@ -326,3 +326,55 @@ async fn ownership_can_be_transferred_through_the_admin_only() {
         StatusCode::NOT_FOUND
     );
 }
+
+/// The policy's create hook (M4-31): a non-superuser can only create notes they
+/// own, on both surfaces, and a refused create writes nothing. Superusers bypass
+/// the hook and may create notes for anyone.
+#[tokio::test]
+async fn create_hook_refuses_foreign_owners_on_both_surfaces() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let carol = app.restricted_session("carol").await;
+    app.restricted_session("dave").await;
+    grant_all_users(&app, &["carol", "dave"]).await;
+    let carol_id = app.user_id("carol").await;
+    let dave_id = app.user_id("dave").await;
+
+    // Hostile owners: another user, a superuser, a non-existent user, a number
+    // encoded as a float. The admin surface answers 422 on `owner_id`.
+    let admin_id = app.user_id("admin").await;
+    for owner in [json!(dave_id), json!(admin_id), json!(987_654), json!(f64::from(dave_id))] {
+        let r = app.post(NOTES, json!({"owner_id": owner, "body": "planted"}), Some(&carol)).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "admin owner {owner}: {:?}", r.body);
+        assert!(r.body.to_string().contains("owner_id"), "{:?}", r.body);
+        let r = app.post(REST_NOTES, json!({"owner_id": owner, "body": "planted"}), Some(&carol)).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "rest owner {owner}: {:?}", r.body);
+        // A float is already refused by the typed DTO (422, schema error); integers reach the policy.
+        if owner.is_i64() {
+            assert_eq!(
+                r.body["errors"]["owner_id"][0], "You can only create notes that you own.",
+                "{:?}",
+                r.body
+            );
+        }
+    }
+
+    // Nothing was written: the superuser, who sees every row, finds no planted note,
+    // and no create audit entry exists for one.
+    let all = app.get(NOTES, Some(&admin)).await;
+    assert_eq!(all.body["total"], 0, "{:?}", all.body);
+    let audit = app.get("/admin/api/audit?per_page=100", Some(&admin)).await;
+    assert!(!audit.body.to_string().contains("planted"));
+
+    // The caller's own id still works on both surfaces.
+    create_note(&app, &carol, carol_id, "admin side").await;
+    let r = app.post(REST_NOTES, json!({"owner_id": carol_id, "body": "rest side"}), Some(&carol)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+
+    // Superusers bypass the hook on both surfaces.
+    let r = app.post(NOTES, json!({"owner_id": dave_id, "body": "for dave"}), Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let r = app.post(REST_NOTES, json!({"owner_id": dave_id, "body": "for dave too"}), Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(app.get(NOTES, Some(&admin)).await.body["total"], 4);
+}

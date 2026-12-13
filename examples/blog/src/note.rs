@@ -5,7 +5,7 @@
 //! It backs both the admin adapter (`SeaAdapter::with_row_policy`) and the
 //! REST resource's `ModelResource::scope`, so the two can never disagree.
 
-use caravel_orm::{AdminModel, RowCaller, RowOp, RowPolicy};
+use caravel_orm::{AdminModel, JsonMap, RowCaller, RowOp, RowPolicy, ValidationErrors};
 use sea_orm::entity::prelude::*;
 use sea_orm::query::Condition;
 
@@ -37,10 +37,24 @@ pub fn owner_condition(user_id: i64) -> Condition {
 
 /// The application-supplied row policy for notes: owner-only, for reads and
 /// writes alike. A hidden row is indistinguishable from a missing one (404).
+/// On create, a non-superuser may only create notes they own: any other
+/// `owner_id` is a 422 on `owner_id` (superusers bypass the hook and may create
+/// notes for anyone).
 pub struct NoteOwnerPolicy;
 
 impl RowPolicy for NoteOwnerPolicy {
     fn condition(&self, caller: &RowCaller, _op: RowOp) -> Option<Condition> {
         if caller.is_superuser { None } else { Some(owner_condition(caller.user_id)) }
+    }
+
+    fn on_create(&self, caller: &RowCaller, values: &mut JsonMap) -> Result<(), ValidationErrors> {
+        match values.get("owner_id").and_then(|v| v.as_i64()) {
+            Some(owner) if owner == caller.user_id => Ok(()),
+            _ => {
+                let mut errors = ValidationErrors::new();
+                errors.add("owner_id", "You can only create notes that you own.");
+                Err(errors)
+            }
+        }
     }
 }

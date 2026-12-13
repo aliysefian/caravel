@@ -88,7 +88,7 @@ async fn declarative_custom_and_model_validation_are_field_keyed() {
         (payload("admin", 5, "a", "1"), "slug", "reserved"),
         (payload("lucky", 7, "a", "1"), ValidationErrors::NON_FIELD, "lucky slug"),
     ] {
-        let errors = validation(adapter.create(input).await.unwrap_err());
+        let errors = validation(adapter.create(&RowCaller::anonymous(), input).await.unwrap_err());
         assert!(errors.get(field).unwrap().iter().any(|item| item.contains(message)), "{errors:?}");
     }
     assert_eq!(adapter.list(&RowCaller::anonymous(), &Default::default()).await.unwrap().total, 0);
@@ -97,13 +97,17 @@ async fn declarative_custom_and_model_validation_are_field_keyed() {
 #[tokio::test]
 async fn uniqueness_is_checked_before_create_and_update() {
     let (_test, adapter) = setup().await;
-    let first = adapter.create(payload("first", 2, "group", "one")).await.unwrap();
-    let second = adapter.create(payload("second", 3, "group", "two")).await.unwrap();
+    let first = adapter.create(&RowCaller::anonymous(), payload("first", 2, "group", "one")).await.unwrap();
+    let second = adapter.create(&RowCaller::anonymous(), payload("second", 3, "group", "two")).await.unwrap();
 
-    let errors = validation(adapter.create(payload("first", 4, "other", "three")).await.unwrap_err());
+    let errors = validation(
+        adapter.create(&RowCaller::anonymous(), payload("first", 4, "other", "three")).await.unwrap_err(),
+    );
     assert!(errors.get("slug").unwrap()[0].contains("already exists"));
 
-    let errors = validation(adapter.create(payload("third", 4, "group", "one")).await.unwrap_err());
+    let errors = validation(
+        adapter.create(&RowCaller::anonymous(), payload("third", 4, "group", "one")).await.unwrap_err(),
+    );
     assert!(errors.get(ValidationErrors::NON_FIELD).unwrap()[0].contains("category, serial"));
 
     let second_id = second["id"].as_i64().unwrap();

@@ -94,10 +94,10 @@ fn message(e: AdapterError) -> String {
 #[tokio::test]
 async fn unique_violation_on_create_and_update() {
     let (_db, authors, _books) = setup("").await;
-    authors.create(obj(json!({"name": "Ada"}))).await.unwrap();
-    let grace = authors.create(obj(json!({"name": "Grace"}))).await.unwrap();
+    authors.create(&RowCaller::anonymous(), obj(json!({"name": "Ada"}))).await.unwrap();
+    let grace = authors.create(&RowCaller::anonymous(), obj(json!({"name": "Grace"}))).await.unwrap();
 
-    let e = authors.create(obj(json!({"name": "Ada"}))).await.unwrap_err();
+    let e = authors.create(&RowCaller::anonymous(), obj(json!({"name": "Ada"}))).await.unwrap_err();
     assert_eq!(message(e), "A record with the same unique value already exists.");
 
     let e = authors
@@ -146,12 +146,18 @@ async fn schema_check_verifies_declared_foreign_keys() {
 #[tokio::test]
 async fn declared_relations_load_both_directions_and_keep_fk_writable() {
     let (t, authors, books) = setup("ON DELETE RESTRICT").await;
-    let ada = authors.create(obj(json!({"name": "Ada"}))).await.unwrap();
-    let grace = authors.create(obj(json!({"name": "Grace"}))).await.unwrap();
+    let ada = authors.create(&RowCaller::anonymous(), obj(json!({"name": "Ada"}))).await.unwrap();
+    let grace = authors.create(&RowCaller::anonymous(), obj(json!({"name": "Grace"}))).await.unwrap();
     let ada_id = ada["id"].as_i64().unwrap();
     let grace_id = grace["id"].as_i64().unwrap();
-    let first = books.create(obj(json!({"title": "First", "author_id": ada_id}))).await.unwrap();
-    books.create(obj(json!({"title": "Second", "author_id": ada_id}))).await.unwrap();
+    let first = books
+        .create(&RowCaller::anonymous(), obj(json!({"title": "First", "author_id": ada_id})))
+        .await
+        .unwrap();
+    books
+        .create(&RowCaller::anonymous(), obj(json!({"title": "Second", "author_id": ada_id})))
+        .await
+        .unwrap();
     let book_id = first["id"].as_i64().unwrap();
 
     let book = book::Entity::find().filter(book::Column::Id.eq(book_id)).one(&t.db).await.unwrap().unwrap();
@@ -208,7 +214,12 @@ async fn declared_relations_load_both_directions_and_keep_fk_writable() {
 
     // Unknown relations and forged field names are still rejected by the normal allowlist.
     assert!(matches!(
-        books.create(obj(json!({"title": "Bad", "author_id": ada_id, "author": {"id": ada_id}}))).await,
+        books
+            .create(
+                &RowCaller::anonymous(),
+                obj(json!({"title": "Bad", "author_id": ada_id, "author": {"id": ada_id}}))
+            )
+            .await,
         Err(AdapterError::Validation(_))
     ));
 }
@@ -216,15 +227,21 @@ async fn declared_relations_load_both_directions_and_keep_fk_writable() {
 /// `RESTRICT` makes SQLite report extended code 1811 instead of 787; both must be 422s.
 async fn foreign_keys(on_delete: &str) {
     let (_db, authors, books) = setup(on_delete).await;
-    let ada = authors.create(obj(json!({"name": "Ada"}))).await.unwrap();
+    let ada = authors.create(&RowCaller::anonymous(), obj(json!({"name": "Ada"}))).await.unwrap();
     let author_id = ada["id"].as_i64().unwrap();
 
     // Pointing at a parent that does not exist.
-    let e = books.create(obj(json!({"title": "Orphan", "author_id": 99}))).await.unwrap_err();
+    let e = books
+        .create(&RowCaller::anonymous(), obj(json!({"title": "Orphan", "author_id": 99})))
+        .await
+        .unwrap_err();
     assert_eq!(message(e), "A related record does not exist.");
 
     // (A failed insert may still consume a sequence value on PostgreSQL, so never assume ids.)
-    let book = books.create(obj(json!({"title": "Notes", "author_id": author_id}))).await.unwrap();
+    let book = books
+        .create(&RowCaller::anonymous(), obj(json!({"title": "Notes", "author_id": author_id})))
+        .await
+        .unwrap();
     let book_id = book["id"].as_i64().unwrap();
     let e = books
         .update(&RowCaller::anonymous(), book_id, obj(json!({"author_id": 99})), true, Some(&etag(&book)))

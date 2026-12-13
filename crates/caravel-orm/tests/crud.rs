@@ -81,7 +81,10 @@ fn metadata_is_generated() {
 #[tokio::test]
 async fn crud_roundtrip() {
     let (_db, a) = setup().await;
-    let created = a.create(obj(json!({"title":"first","body":"hello","pinned":false}))).await.unwrap();
+    let created = a
+        .create(&RowCaller::anonymous(), obj(json!({"title":"first","body":"hello","pinned":false})))
+        .await
+        .unwrap();
     assert_eq!(created["id"], 1);
     assert_eq!(created["score"], Value::Null);
     assert_eq!(created["internal"], "x");
@@ -121,7 +124,7 @@ async fn create_rejects_invalid_and_mass_assignment() {
         json!({"title":"ok","body":"b","pinned":true,"internal":"pwn"}), // read-only
         json!({"title":"ok","body":"b","pinned":true,"nope":1}),
     ] {
-        match a.create(obj(payload.clone())).await {
+        match a.create(&RowCaller::anonymous(), obj(payload.clone())).await {
             Err(AdapterError::Validation(e)) => assert!(!e.is_empty()),
             other => panic!("{payload} -> {other:?}"),
         }
@@ -133,11 +136,16 @@ async fn create_rejects_invalid_and_mass_assignment() {
 async fn list_pagination_sort_filter_search() {
     let (_db, a) = setup().await;
     for i in 0..7 {
-        a.create(obj(json!({"title":format!("n{i}"),"body":"b","pinned":i % 2 == 0,"score":i})))
-            .await
-            .unwrap();
+        a.create(
+            &RowCaller::anonymous(),
+            obj(json!({"title":format!("n{i}"),"body":"b","pinned":i % 2 == 0,"score":i})),
+        )
+        .await
+        .unwrap();
     }
-    a.create(obj(json!({"title":"100%_sure","body":"b","pinned":false}))).await.unwrap();
+    a.create(&RowCaller::anonymous(), obj(json!({"title":"100%_sure","body":"b","pinned":false})))
+        .await
+        .unwrap();
 
     let p = a
         .list(&RowCaller::anonymous(), &ListQuery { per_page: 3, page: 2, ..Default::default() })
@@ -241,9 +249,12 @@ async fn list_pagination_sort_filter_search() {
 async fn export_is_bounded_and_reports_truncation() {
     let (_db, a) = setup().await;
     for i in 0..7 {
-        a.create(obj(json!({"title": format!("n{i}"), "body": "b", "pinned": i % 2 == 0, "score": i})))
-            .await
-            .unwrap();
+        a.create(
+            &RowCaller::anonymous(),
+            obj(json!({"title": format!("n{i}"), "body": "b", "pinned": i % 2 == 0, "score": i})),
+        )
+        .await
+        .unwrap();
     }
 
     // Default order is newest first; the cap keeps the first `max` rows and flags truncation.
@@ -305,7 +316,7 @@ async fn sql_injection_attempts_are_inert() {
     let (t, a) = setup().await;
     let evil = "x'); DROP TABLE notes; --";
     // Stored as data (too long for title, so use body).
-    a.create(obj(json!({"title":"t","body":evil,"pinned":false}))).await.unwrap();
+    a.create(&RowCaller::anonymous(), obj(json!({"title":"t","body":evil,"pinned":false}))).await.unwrap();
 
     for q in [
         ListQuery { search: Some(evil.into()), ..Default::default() },
@@ -352,7 +363,10 @@ async fn sql_injection_attempts_are_inert() {
 #[tokio::test]
 async fn conditional_writes_detect_changes_atomically() {
     let (_db, a) = setup().await;
-    let c = a.create(obj(json!({"title":"v1","body":"b","pinned":false}))).await.unwrap();
+    let c = a
+        .create(&RowCaller::anonymous(), obj(json!({"title":"v1","body":"b","pinned":false})))
+        .await
+        .unwrap();
     let tag = etag(&c);
 
     // Matching etag: write succeeds and the etag moves.
@@ -379,7 +393,10 @@ async fn racing_writers_with_the_same_etag_cannot_both_win() {
     let (_db, a) = setup().await;
     let a = std::sync::Arc::new(a);
     for round in 0..20 {
-        let c = a.create(obj(json!({"title":"t","body":"b","pinned":false}))).await.unwrap();
+        let c = a
+            .create(&RowCaller::anonymous(), obj(json!({"title":"t","body":"b","pinned":false})))
+            .await
+            .unwrap();
         let (id, tag) = (c["id"].as_i64().unwrap(), etag(&c));
         let writers = (0..8).map(|i| {
             let (a, tag) = (a.clone(), tag.clone());
@@ -443,4 +460,48 @@ fn macro_ui() {
     let t = trybuild::TestCases::new();
     t.pass("tests/ui/pass_*.rs");
     t.compile_fail("tests/ui/fail_*.rs");
+}
+
+/// A create hook (M4-31) that stamps `score` with the caller's id, overrides a
+/// client-supplied title that would exceed the model's max length (to prove the
+/// model validators still run on values the policy sets), and tries to set the
+/// read-only `internal` field (ignored when the row is built).
+struct StampPolicy;
+
+impl caravel_orm::RowPolicy for StampPolicy {
+    fn condition(&self, _: &RowCaller, _: caravel_orm::RowOp) -> Option<caravel_orm::sea_orm::Condition> {
+        None
+    }
+
+    fn on_create(
+        &self,
+        caller: &RowCaller,
+        values: &mut caravel_orm::JsonMap,
+    ) -> Result<(), caravel_orm::ValidationErrors> {
+        values.insert("score".into(), json!(caller.user_id));
+        values.insert("internal".into(), json!("set by policy"));
+        if values.get("title") == Some(&json!("too long please")) {
+            values.insert("title".into(), json!("x".repeat(21)));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn create_hook_derives_values_validators_still_run_and_superusers_bypass() {
+    let (t, _) = setup().await;
+    let a = SeaAdapter::<note::Model>::new(t.db.clone()).with_row_policy(StampPolicy);
+    let user = RowCaller::new(false, 42, "carol");
+    // The client's score is overridden by the caller's id; `internal` stays the column default.
+    let created =
+        a.create(&user, obj(json!({"title":"t","body":"b","pinned":false,"score":7}))).await.unwrap();
+    assert_eq!(created["score"], 42);
+    assert_eq!(created["internal"], "x", "read-only fields cannot be set by the hook");
+    // Values set by the hook still go through the model's validators (max_length = 20).
+    let err = a.create(&user, obj(json!({"title":"too long please","body":"b","pinned":false}))).await;
+    assert!(matches!(err, Err(AdapterError::Validation(ref e)) if e.get("title").is_some()), "{err:?}");
+    // Superusers bypass the hook: their score is kept.
+    let su = RowCaller::new(true, 1, "admin");
+    let created = a.create(&su, obj(json!({"title":"s","body":"b","pinned":false,"score":7}))).await.unwrap();
+    assert_eq!(created["score"], 7);
 }

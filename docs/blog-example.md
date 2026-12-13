@@ -77,7 +77,9 @@ whose `owner_id` is theirs; superusers see everything. One definition, `note::ow
 the admin adapter enforces it through `SeaAdapter::with_row_policy` (`note::NoteOwnerPolicy`), and `NoteResource::scope`
 applies the same condition to REST lists and lookups. A hidden row is indistinguishable from a missing one on every
 verb — 404, never 412 — and anonymous callers match no row (fail closed). `owner_id` is writable at creation only
-(REST: `NoteCreate` validates ≥ 1; the admin's create form too), so ownership cannot be transferred through the REST
-API; staff can reassign it through the admin, after which the former owner loses sight of the note. Tested by
+(REST: `NoteCreate` validates ≥ 1; the admin's create form too), and the policy's `on_create` hook refuses any owner but
+the caller for non-superusers on both surfaces (422), so a user cannot plant notes on someone else. Ownership cannot
+be transferred through the REST API; staff can reassign it through the admin, after which the former owner loses sight
+of the note. Tested by
 `examples/blog/tests/row_policy.rs` on both databases.
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
-use caravel_core::ValidationErrors;
+use caravel_core::{RowCaller, ValidationErrors};
 use caravel_http::{AuditEvent, AuditSink, Authenticator, Principal};
 use serde::de::DeserializeOwned;
 use utoipa::ToSchema;
@@ -37,6 +37,15 @@ impl Caller {
 
     pub fn require_authenticated(&self) -> Result<&Principal, RestError> {
         self.0.as_ref().ok_or(RestError::Unauthenticated)
+    }
+
+    /// The row-policy view of this caller (ADR-0020). Anonymous callers become
+    /// [`RowCaller::anonymous`], which matches no real owner.
+    pub fn row_caller(&self) -> RowCaller {
+        match &self.0 {
+            Some(p) => RowCaller::new(p.is_superuser, p.id, p.username.clone()),
+            None => RowCaller::anonymous(),
+        }
     }
 
     /// Apply a policy. Anonymous + denied → 401, authenticated + denied → 403.

@@ -2,7 +2,7 @@
 
 ## To run a built binary
 
-* Linux (tested: aarch64, kernel 6.17; x86_64 is expected to work but is not yet verified). macOS/Windows: untested.
+* Linux (tested locally on aarch64; CI on x86_64) and macOS (CI: the SQLite and Redis suite on macOS 15). Windows: untested.
 * Nothing else. SQLite is linked in; the admin UI (and Swagger UI) is embedded. **No Node.js, no Python.**
 * *Optional:* a **PostgreSQL** server (tested on 17), and a **Redis** server (for shared login limits and `worker`). See [production setup](production.md).
 * Write access to the directory holding the SQLite file (WAL creates `-wal` and `-shm` files next to it).

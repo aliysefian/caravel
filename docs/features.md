@@ -119,7 +119,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | TLS in-process | Planned (maybe never) | a reverse proxy is the intended design |
 | Password change / reset | Done | current-password self change and superuser reset; old sessions revoked |
 | MFA | Planned | roadmap M4 (ADR-0021 proposed, task M4-06) |
-| Groups; row-level permission hook | Done | ADR-0020: groups merged in `Permissions::load`, managed by CLI and by the superuser-only admin API/UI (`/groups`, `If-Match`, transactional audit; `security.rs` matrix on both databases, Playwright `m4-groups.spec.ts`); application-supplied `RowPolicy` enforced at the `ModelAdapter` boundary (hidden rows are 404, never 412). Field-level rules: no |
+| Groups; row-level permission hook | Done | ADR-0020: groups merged in `Permissions::load`, managed by CLI and by the superuser-only admin API/UI (`/groups`, `If-Match`, transactional audit; `security.rs` matrix on both databases, Playwright `m4-groups.spec.ts`); application-supplied `RowPolicy` enforced at the `ModelAdapter` boundary (hidden rows are 404, never 412); its `on_create` hook derives or rejects values from the caller on admin and REST creates (`row_policy.rs`, `orm/tests/crud.rs`). Field-level rules: no |
 | `cargo audit` / `npm audit` in CI | Implemented | CI audits the Rust lockfile and both npm lockfiles; documented build-time exceptions for the docs site |
 
 ## Tooling
@@ -130,6 +130,6 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Project commands (`migrate`, `runserver`, users, permissions) | Done | `blog/tests/cli.rs` |
 | Global tool forwards project commands | Done | runs `cargo run -- <cmd>` in the current directory |
 | Published crates (crates.io) | Planned | roadmap M4 (ADR-0022 proposed, tasks M4-10…13) |
-| CI workflow | Partial | Jobs defined: frontend, Rust on SQLite/PostgreSQL/Rust 1.98, release smoke on both databases, macOS, browser tests; fails if a service-backed test is skipped. **GitHub did not execute the workflow between 2026-12-09 and 2026-12-13** (the file was unparsable; every push was a zero-job failure). Fixed in the tree and guarded by `scripts/check-workflows.py`; becomes Done when a push is green (task M2-11) |
+| CI workflow | Done | frontend, Rust on SQLite/PostgreSQL/Rust 1.98, macOS, release smoke on both databases, browser tests on both databases; fails if a service-backed test is skipped. Green on GitHub since 2026-12-13 ([run](https://github.com/aliysefian/caravel/actions/runs/49152212041)); the workflow did not run between 2026-12-09 and 2026-12-13 (unparsable file, now guarded by `scripts/check-workflows.py`) |
 | Benchmark harness | Done | measured results with environment details in `bench/README.md`; the SQLite-pool anomaly is explained (ADR-0017). Cross-framework authenticated and write workloads are not measured (task M4-25) |
 | Release process, MSRV policy | Partial | Rust 1.98 declared and checked in CI; release process is M4 (ADR-0022 proposed) |

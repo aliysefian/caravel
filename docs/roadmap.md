@@ -12,7 +12,7 @@ the map, that page is the backlog. Status: ✅ done · 🔧 in progress · ⬜ p
 |---|---|---|
 | [M1](#m1--vertical-slice-) | One model, one database, one admin, end to end | ✅ |
 | [REST](#rest-framework--initial-release-adr-0015) | A native REST framework on the same security model | ✅ |
-| [M2](#m2--trustworthy-enough-for-a-small-team-) | A small team can run it without reading the source | 🔧 one blocker: a green GitHub CI run |
+| [M2](#m2--trustworthy-enough-for-a-small-team-) | A small team can run it without reading the source | ✅ |
 | [M3](#m3--richer-models-) | Most "CRUD over a few tables" apps need no custom code | ✅ |
 | [M4](#m4--beyond-one-box-identity-distribution-operations-) | Identity beyond the admin, `cargo install`, operations | ⏸ four ADRs proposed, none accepted |
 | [M5](#m5--application-layer-) | Pages, forms, email, cache, i18n: a full-stack framework | ⏸ ADR proposed |
@@ -44,7 +44,7 @@ Details in [features.md](features.md) and the [CHANGELOG](../CHANGELOG.md).
   `startapp`, `openapi export`
 * ⬜ Bearer / API-key authentication and a generated client are M4 work (they wait for the auth crate, ADR-0021)
 
-## M2 — Trustworthy enough for a small team 🔧
+## M2 — Trustworthy enough for a small team ✅
 
 Goal: a team can run it on an internal network without reading the source first.
 
@@ -52,12 +52,9 @@ Goal: a team can run it on an internal network without reading the source first.
   transaction of the write they describe (ADR-0018)
 * ✅ UI: deep links, dirty-form warning, keyboard shortcuts, dark mode; Vite leftovers removed; licences, `SECURITY.md`
 * ✅ `cargo audit` and `npm audit` gates; SQLite pool default decided (ADR-0017) and re-benchmarked
-* ✅ Rust 1.98 pinned as MSRV; x86_64 Linux and macOS legs **defined** in `.github/workflows/ci.yml`
-* 🔧 **Blocker — CI has not run on GitHub since 2026-12-09.** The workflow file was unparsable (an unquoted `: ` in a
-  step name), so every push from the REST release to the groups/row-level work produced a zero-job failure. The fix
-  is in the tree (2026-12-13, `scripts/check-workflows.py` now catches it locally); M2 closes when one push is green on
-  all five jobs, including the Rust 1.98 and macOS legs. Everything since M1 is verified locally on both databases
-  ([development.md](development.md)), not yet on GitHub.
+* ✅ Rust 1.98 pinned as MSRV; x86_64 Linux (stable and 1.98) and macOS legs green on GitHub
+* ✅ CI green on GitHub (2026-12-13, [run](https://github.com/aliysefian/caravel/actions/runs/49152212041)). The workflow file had been unparsable from 2026-12-09, so no
+  push ran there in that window; it is fixed, and `scripts/check-workflows.py` catches that mistake locally.
 * ↪ Optional TOTP moved to M4: it belongs to the auth crate rather than to the admin's account tables.
 
 ## M3 — Richer models ✅
@@ -72,8 +69,8 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 * ✅ REST limit/offset and cursor pagination; explicit `include=` expansion
 * ✅ Reviewable `makemigrations` (ADR-0019)
 * ✅ Groups and the row-level permission hook (ADR-0020)
-* Follow-ups carried into M4 (small, no new crate): ✅ group management in the admin UI (2026-12-13); a request-context
-  create hook so ownership can be derived server-side; nested relation writes.
+* Follow-ups carried into M4 (small, no new crate): ✅ group management in the admin UI (2026-12-13); ✅ a request-context
+  create hook so ownership can be derived server-side (2026-12-13); nested relation writes.
 
 ## M4 — Beyond one box: identity, distribution, operations ⏸
 
@@ -94,7 +91,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   `is_staff` gates the admin; REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
   rate-limited issuance) behind the existing `Authenticator` trait; optional TOTP; admin-issued single-use recovery links
   (email-based recovery waits for M5's email backend)
-* 🔧 **M3 follow-ups**: ✅ group management UI; request-context create hook for ownership; nested relation writes (explicit, allowlisted)
+* 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); nested relation writes (explicit, allowlisted)
 * ⏸ **Distribution** (ADR-0022): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`
   works without `--framework-path`; `v0.1.0` tagged with changelog, provenance attestations and a security-advisory process
 * ⏸ **Operations** (ADR-0023): declared cron-style schedules with single-enqueuer locking; read-only jobs dashboard in the
@@ -135,7 +132,7 @@ Goal: an API someone else can depend on.
 
 ## Now / next / later
 
-* **Now:** push the CI fix and get a green run (closes M2); review ADR-0021…0024.
+* **Now:** review ADR-0021…0024 (M2 is closed; the remaining no-decision task is M4-32, nested relation writes).
 * **Next:** whichever of M4's gated items is approved first. The recommended order is ADR-0022 (publication) → ADR-0021
   (auth) → ADR-0023 (scheduler), because publication makes everything after it testable by outsiders.
 * **Later:** M5 after at least one M4 item has shipped and `v0.1.0` exists; M6 when there are users.

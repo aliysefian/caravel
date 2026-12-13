@@ -8,6 +8,18 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — row-policy create hook (2026-12-13)
+
+* `RowPolicy::on_create` (task M4-31, amending ADR-0020): runs with the caller on every create, after field validation
+  and before model validators and the insert, and may derive editable values (an owner) or reject the request with
+  field errors. **Breaking:** `ModelAdapter::create` / `create_in` now take a `RowCaller`. REST resources opt in with
+  `ModelResource::row_policy()`. Superusers bypass the hook. The blog's notes now refuse a foreign `owner_id` from
+  non-superusers with 422 on the admin and REST, tested on SQLite and PostgreSQL.
+
+### Changed — M2 closed (2026-12-13)
+
+* GitHub CI is green on all seven jobs, including the Rust 1.98 and macOS legs, for the first time since 2026-12-09.
+
 ### Added — group management in the admin (2026-12-13)
 
 * Superuser-only `GET/POST /admin/api/groups` and `GET/PUT/DELETE /admin/api/groups/{id}` (task M4-30, the ADR-0020
