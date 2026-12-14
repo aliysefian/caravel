@@ -204,7 +204,11 @@ fn record_response(status: StatusCode, record: JsonMap) -> Response {
 
 /// The ETag the client says it holds. Mandatory for every update and delete.
 /// Only a single strong validator is accepted (`*` and lists are not).
-pub(crate) fn if_match(headers: &HeaderMap) -> Result<String, ApiError> {
+///
+/// Re-exported as [`caravel_admin::if_match`]; API crates outside this one that
+/// follow the admin's `If-Match` conventions (for example `caravel_tasks`'s jobs
+/// dashboard) use it instead of reimplementing the 428/400 rules.
+pub fn if_match(headers: &HeaderMap) -> Result<String, ApiError> {
     let raw = headers.get(header::IF_MATCH).ok_or(ApiError::PreconditionRequired)?;
     let raw = raw.to_str().map_err(|_| ApiError::BadRequest("Malformed If-Match header.".into()))?.trim();
     let tag = raw.strip_prefix("W/").unwrap_or(raw);

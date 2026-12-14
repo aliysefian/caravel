@@ -20,10 +20,11 @@ pub mod permissions;
 mod session;
 mod site;
 
+pub use api::if_match;
 pub use assets::Assets;
 pub use caravel_core::JsonMap;
 pub use config::AdminConfig;
 pub use maintenance::{prune_audit_log, purge_expired_sessions};
 pub use migration::migrations;
-pub use session::{AdminAuditSink, SessionAuthenticator};
-pub use site::{AdminSite, RegisterError, RegisteredModel};
+pub use session::{AdminAuditSink, Authed, SessionAuthenticator};
+pub use site::{AdminSite, AdminState, RegisterError, RegisteredModel};

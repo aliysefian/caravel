@@ -95,7 +95,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
 * 🔧 **Distribution** (ADR-0022, accepted): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`
   works without `--framework-path`; `v0.1.0` tagged with changelog, provenance attestations and a security-advisory process
 * 🔧 **Operations** (ADR-0023, accepted): ✅ declared cron-style schedules with single-enqueuer locking (M4-20/M4-21);
-  ⬜ read-only jobs dashboard in the admin with superuser retry/cancel and audit (M4-22); TLS to Redis (`rediss://`,
+  🔧 read-only jobs dashboard in the admin with superuser retry/cancel and audit (M4-22; only the `AdminSite::merge_api` groundwork exists); TLS to Redis (`rediss://`,
   M4-23); MySQL/MariaDB as a third backend (P2, M4-24, needs an ADR)
 * ⬜ **Evidence**: authenticated admin API benchmarked against an equivalent Django admin; PostgreSQL and write-heavy
   samples; a generated TypeScript client exercised in CI

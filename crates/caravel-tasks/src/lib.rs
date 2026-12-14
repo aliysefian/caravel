@@ -106,12 +106,20 @@ impl TaskContext {
     }
 
     /// Push one job. For many pushes, keep the [`Queue`] from [`TaskContext::queue`] and reuse it.
+    ///
+    /// Stamps the job's metadata with `enqueued_at` (Unix seconds), which the planned jobs dashboard (M4-22) will use to show a run's duration. Jobs
+    /// jobs dashboard show a run's duration. Jobs pushed straight through apalis (bypassing
+    /// this method) carry no stamp and show no duration.
     pub async fn enqueue<T>(&self, job: T) -> Result<(), TaskError>
     where
         T: Serialize + DeserializeOwned + Send + Sync + Unpin + 'static,
     {
         let mut queue = self.queue::<T>().await?;
-        queue.push(job).await.map_err(|e| TaskError::Enqueue(e.to_string()))
+        let mut metadata = apalis::prelude::MetadataStore::new();
+        // Never fails for a `String` value (only duplicate keys do, and this is a fresh store).
+        let _ = metadata.insert("enqueued_at", caravel_admin::auth::now().to_string());
+        let task = apalis::prelude::TaskBuilder::new(job).with_metadata(metadata).build();
+        queue.push_task(task).await.map_err(|e| TaskError::Enqueue(e.to_string()))
     }
 }
 

@@ -9,12 +9,15 @@ publish.workspace = true
 
 [dependencies]
 caravel-admin = { workspace = true }
+caravel-http = { workspace = true }
 apalis = "1"
 apalis-redis = "1"
+axum = { workspace = true }
 chrono = { workspace = true }
 redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager"] }
 sea-orm = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

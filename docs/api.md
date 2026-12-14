@@ -170,3 +170,10 @@ Long string values are clipped to 1000 characters. Passwords and tokens are neve
 
 `GET /api/posts` — newest 25 published posts, unauthenticated. Part of the example application and the benchmark,
 not of the admin.
+
+## Mounting extra API trees in the admin
+
+`AdminSite::merge_api(router)` merges a `Router<AdminState>` into the admin's router, so its routes get the admin's
+base layers. Handlers use the exported `Authed` extractor for session/CSRF authentication, and
+`caravel_admin::if_match` for the `If-Match` rules (428/400). The `merge_api` extension point is groundwork for the
+jobs dashboard (M4-22); no jobs endpoint exists yet.

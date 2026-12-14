@@ -27,6 +27,10 @@ pub struct AdminConfig {
     pub redis_url: Option<String>,
     /// Namespace for this application's Redis keys, so several apps can share one Redis.
     pub redis_prefix: String,
+    /// Queue-name prefix for this application's background jobs, matching
+    /// `caravel worker --queue-namespace`. The jobs dashboard (ADR-0023) reads the
+    /// queue keys under this namespace, so it must be the namespace the workers use.
+    pub queue_namespace: String,
 }
 
 impl Default for AdminConfig {
@@ -42,6 +46,7 @@ impl Default for AdminConfig {
             login_window: Duration::from_secs(15 * 60),
             redis_url: None,
             redis_prefix: "caravel".to_owned(),
+            queue_namespace: "caravel".to_owned(),
         }
     }
 }

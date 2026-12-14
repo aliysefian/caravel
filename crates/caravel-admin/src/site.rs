@@ -42,7 +42,11 @@ pub struct RegisteredModel {
     pub table: String,
 }
 
-pub(crate) struct Inner {
+/// Shared handler state for the admin API: the database, the model registry, the
+/// configuration, and the login rate limiters. Handed to API routers mounted with
+/// [`AdminSite::merge_api`] (for example `caravel_tasks::jobs::router`), which
+/// extract it as axum's `State<AdminState>`.
+pub struct Inner {
     pub db: DatabaseConnection,
     pub models: Vec<Arc<dyn ModelAdapter>>,
     pub config: AdminConfig,
@@ -50,7 +54,8 @@ pub(crate) struct Inner {
     pub user_limiter: Arc<dyn RateLimit>,
 }
 
-pub(crate) type AdminState = Arc<Inner>;
+/// The admin's shared state: [`Inner`] behind an `Arc`.
+pub type AdminState = Arc<Inner>;
 
 impl AdminSite {
     pub fn new(db: DatabaseConnection, config: AdminConfig) -> Self {
@@ -99,6 +104,17 @@ impl AdminSite {
     /// Router serving `/admin/api/*` and the embedded UI under `/admin/`.
     /// Wrapped in the framework's base layers (tracing, limits, security headers).
     pub fn router(self) -> Router {
+        self.merge_api(Router::<AdminState>::new())
+    }
+
+    /// Like [`AdminSite::router`], but merges `extra` — an API router sharing the
+    /// admin's state type — into the same top-level tree before the state is applied.
+    /// The merged routes get the admin's session/CSRF authentication (through the
+    /// [`Authed`](crate::Authed) extractor), its base layers, and its ETag conventions.
+    ///
+    /// Use this to mount additional API trees under the admin's protection, e.g. the
+    /// jobs dashboard: `site.merge_api(caravel_tasks::jobs::router(&config))`.
+    pub fn merge_api(self, extra: Router<AdminState>) -> Router {
         let c = &self.config;
         let state: AdminState = Arc::new(Inner {
             ip_limiter: limiter(c, "login:ip", c.login_attempts_per_ip),
@@ -112,6 +128,7 @@ impl AdminSite {
             .route("/admin", get(assets::redirect_to_slash))
             .route("/admin/", get(assets::index))
             .route("/admin/{*path}", get(assets::asset))
+            .merge(extra)
             .with_state(state);
 
         // Swagger UI (assets are vendored in the binary). It only serves static files; the OpenAPI

@@ -8,6 +8,15 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — extension point for API trees mounted in the admin (2026-12-14)
+
+* `AdminSite::merge_api(router)` merges an extra API router that shares the admin's state into the admin's
+  router, so it gets the admin's base layers and (through the now-exported `Authed` extractor) its session/CSRF
+  authentication. `caravel_admin::if_match`, `Authed` and `AdminState` are public so such routers follow the
+  admin's `If-Match` rules. `AdminConfig::queue_namespace` records the worker queue namespace, and
+  `TaskContext::enqueue` stamps jobs with `enqueued_at`. This is groundwork for the jobs dashboard (M4-22),
+  which is **not implemented yet**: no jobs endpoint or UI exists.
+
 ### Added — declared cron schedules (2026-12-13)
 
 * ADR-0023 is **Accepted** and the scheduler exists (tasks M4-20/M4-21): `Project::schedules()` declares
