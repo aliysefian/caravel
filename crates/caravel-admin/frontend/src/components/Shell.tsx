@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { api } from '@/api'
 import { AuditPage } from '@/components/AuditPage'
 import { GroupsPage } from '@/components/GroupsPage'
+import { JobsPage } from '@/components/JobsPage'
 import { ModelPage } from '@/components/ModelPage'
 import { PasswordDialog } from '@/components/PasswordDialog'
 import { UsersPage } from '@/components/UsersPage'
@@ -19,6 +20,7 @@ import type { ModelMeta } from '@/api'
 const AUDIT_ROUTE = '_/audit'
 const USERS_ROUTE = '_/users'
 const GROUPS_ROUTE = '_/groups'
+const JOBS_ROUTE = '_/jobs'
 
 function Nav({
   models,
@@ -36,6 +38,7 @@ function Nav({
     ...(showAudit ? [{ key: AUDIT_ROUTE, label: 'Audit log' }] : []),
     ...(showAudit ? [{ key: USERS_ROUTE, label: 'Users and permissions' }] : []),
     ...(showAudit ? [{ key: GROUPS_ROUTE, label: 'Groups' }] : []),
+    ...(showAudit ? [{ key: JOBS_ROUTE, label: 'Jobs' }] : []),
   ]
   return (
     <nav aria-label="Models" className="grid gap-1">
@@ -83,9 +86,10 @@ export function Shell({ username }: { username: string }) {
   const auditActive = isSuper && route.slug === AUDIT_ROUTE
   const usersActive = isSuper && route.slug === USERS_ROUTE
   const groupsActive = isSuper && route.slug === GROUPS_ROUTE
-  const special = auditActive || usersActive || groupsActive
+  const jobsActive = isSuper && route.slug === JOBS_ROUTE
+  const special = auditActive || usersActive || groupsActive || jobsActive
   const active = special ? undefined : (list.find((m) => m.slug === route.slug) ?? list[0])
-  const activeKey = auditActive ? AUDIT_ROUTE : usersActive ? USERS_ROUTE : groupsActive ? GROUPS_ROUTE : (active?.slug ?? '')
+  const activeKey = auditActive ? AUDIT_ROUTE : usersActive ? USERS_ROUTE : groupsActive ? GROUPS_ROUTE : jobsActive ? JOBS_ROUTE : (active?.slug ?? '')
 
   const select = (slug: string) => {
     navigate(slug)
@@ -149,6 +153,8 @@ export function Shell({ username }: { username: string }) {
             <UsersPage models={list} currentUser={username} />
           ) : groupsActive ? (
             <GroupsPage models={list} />
+          ) : jobsActive ? (
+            <JobsPage />
           ) : active ? (
             <ModelPage
               key={active.slug}

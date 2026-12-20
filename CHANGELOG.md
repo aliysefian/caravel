@@ -8,6 +8,15 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — read-only jobs dashboard (2026-12-20)
+
+* `caravel_tasks::jobs::router(&config, schedules)` serves `GET /admin/api/jobs` (queue depth per state, registered
+  workers, declared schedules with next tick) and `GET /admin/api/jobs/runs` (recent runs per status: attempts, duration,
+  truncated error; payloads never returned), superusers only, plus a *Jobs* page in the admin UI (task M4-22, first half).
+  `runserver` gains `--queue-namespace` (must match the workers'). The blog example mounts it. Tested against a real Redis
+  (401/403/404 matrix, hostile queue names and pages) and in Playwright (CI's browser job now has a Redis service).
+  **Not done:** retry/cancel. Runs are read from apalis-redis 1.x's key layout.
+
 ### Added — extension point for API trees mounted in the admin (2026-12-14)
 
 * `AdminSite::merge_api(router)` merges an extra API router that shares the admin's state into the admin's
@@ -15,7 +24,7 @@ Nothing has been released. Everything below is on `main`.
   authentication. `caravel_admin::if_match`, `Authed` and `AdminState` are public so such routers follow the
   admin's `If-Match` rules. `AdminConfig::queue_namespace` records the worker queue namespace, and
   `TaskContext::enqueue` stamps jobs with `enqueued_at`. This is groundwork for the jobs dashboard (M4-22),
-  which is **not implemented yet**: no jobs endpoint or UI exists.
+  which now exists (see above).
 
 ### Added — declared cron schedules (2026-12-13)
 

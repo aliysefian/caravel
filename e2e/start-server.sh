@@ -5,7 +5,13 @@ BIN="${BLOG_BIN:-$(dirname "$0")/../target/release/blog}"
 PORT="${E2E_PORT:-18900}"
 WORK="$(mktemp -d)"
 child=""
-cleanup() { [ -n "$child" ] && kill "$child" 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"; }
+worker=""
+cleanup() {
+  [ -n "$worker" ] && kill "$worker" 2>/dev/null
+  [ -n "$child" ] && kill "$child" 2>/dev/null
+  wait 2>/dev/null
+  rm -rf "$WORK"
+}
 trap cleanup EXIT TERM INT
 # SQLite by default; E2E_DATABASE_URL points the run at an empty PostgreSQL database instead.
 export DATABASE_URL="${E2E_DATABASE_URL:-sqlite://$WORK/e2e.sqlite3?mode=rwc}"
@@ -14,7 +20,15 @@ printf '%s\n' "${E2E_PASSWORD:-e2e correct horse battery}" | "$BIN" createsuperu
 # A restricted account that may only view posts.
 printf '%s\n' "${E2E_PASSWORD:-e2e correct horse battery}" | "$BIN" createuser --username e2e-viewer
 "$BIN" grant --username e2e-viewer --model posts --actions view
+# E2E_REDIS_URL turns on the jobs dashboard: the server reads the queues of a real worker run beside it.
+redis_args=()
+if [ -n "${E2E_REDIS_URL:-}" ]; then
+  ns="e2e-$$"
+  redis_args=(--redis-url "$E2E_REDIS_URL" --queue-namespace "$ns")
+  "$BIN" worker --redis-url "$E2E_REDIS_URL" --queue-namespace "$ns" &
+  worker=$!
+fi
 # Not `exec`: the shell must survive to run the cleanup trap.
-"$BIN" runserver --addr "127.0.0.1:$PORT" &
+"$BIN" runserver --addr "127.0.0.1:$PORT" "${redis_args[@]}" &
 child=$!
 wait "$child"

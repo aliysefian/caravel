@@ -69,9 +69,11 @@ pub fn router(db: DatabaseConnection, mut config: AdminConfig) -> Router {
             .route("/api/posts", get(published_posts))
             .with_state(db.clone()),
     );
+    // The jobs dashboard (ADR-0023) lives under /admin/api/jobs, behind the admin's session auth.
+    let jobs = caravel_tasks::jobs::router(&config, <Blog as caravel_cli::Project>::schedules());
     let site = admin_site(db, config);
     let rest = rest_api(&site).router.with_state(site.database());
-    site.router().merge(public).merge(rest)
+    site.merge_api(jobs).merge(public).merge(rest)
 }
 
 /// Public, unauthenticated read-only endpoint: the 25 newest published posts.

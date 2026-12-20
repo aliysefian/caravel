@@ -113,7 +113,7 @@ impl AdminSite {
     /// [`Authed`](crate::Authed) extractor), its base layers, and its ETag conventions.
     ///
     /// Use this to mount additional API trees under the admin's protection, e.g. the
-    /// jobs dashboard: `site.merge_api(caravel_tasks::jobs::router(&config))`.
+    /// jobs dashboard: `site.merge_api(caravel_tasks::jobs::router(&config, schedules))`.
     pub fn merge_api(self, extra: Router<AdminState>) -> Router {
         let c = &self.config;
         let state: AdminState = Arc::new(Inner {

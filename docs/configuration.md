@@ -31,6 +31,7 @@ Passed to `AdminSite::new(db, config)`; the CLI builds it from the flags above a
 | `login_window: Duration` | 15 min | sliding window for both limits |
 | `redis_url: Option<String>` | `None` | share the login limits between instances through Redis (falls back to per-process if unreachable) |
 | `redis_prefix: String` | `"caravel"` | namespace for this app's Redis keys |
+| `queue_namespace: String` | `"caravel"` | queue-name prefix the jobs dashboard reads (`runserver --queue-namespace`); must be the namespace the workers use |
 
 ## Fixed limits (constants, change requires a rebuild)
 

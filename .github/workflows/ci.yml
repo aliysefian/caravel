@@ -233,6 +233,11 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U caravel" --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 12
     defaults:
       run:
         working-directory: e2e
@@ -255,11 +260,14 @@ jobs:
         run: npx playwright test
         env:
           BLOG_BIN: ${{ runner.temp }}/bin/blog
+          # A Redis database of its own per run, so login-limiter state never carries over between runs.
+          E2E_REDIS_URL: redis://127.0.0.1:6379/1
       - name: Playwright on PostgreSQL
         env:
           BLOG_BIN: ${{ runner.temp }}/bin/blog
           PGPASSWORD: caravel
           E2E_DATABASE_URL: postgres://caravel:caravel@127.0.0.1:5432/e2e_pg
+          E2E_REDIS_URL: redis://127.0.0.1:6379/2
         run: |
           psql -h 127.0.0.1 -U caravel -d caravel -c 'CREATE DATABASE e2e_pg'
           npx playwright test

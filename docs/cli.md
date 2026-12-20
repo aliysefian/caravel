@@ -62,7 +62,8 @@ Starts the server. Refuses to start while migrations are pending.
 | `--addr` | `127.0.0.1:8000` | Non-loopback addresses are **refused** unless `--behind-tls-proxy` is given |
 | `--behind-tls-proxy` | off | Asserts a TLS-terminating proxy fronts the process; allows non-loopback bind and sets `Secure` on the session cookie |
 | `--trusted-origin` | none | Extra `Origin` values accepted for state-changing requests (repeatable); use when the proxy rewrites `Host` |
-| `--redis-url` / `REDIS_URL` | none | Share the login rate limits between instances via Redis; a malformed URL stops startup |
+| `--redis-url` / `REDIS_URL` | none | Share the login rate limits between instances via Redis; a malformed URL stops startup. Also enables the jobs dashboard in projects that mount it |
+| `--queue-namespace` | `caravel` | Queue-name prefix the jobs dashboard reads; must equal `worker --queue-namespace` |
 
 Stops cleanly on Ctrl-C / SIGTERM.
 

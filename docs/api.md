@@ -176,4 +176,15 @@ not of the admin.
 `AdminSite::merge_api(router)` merges a `Router<AdminState>` into the admin's router, so its routes get the admin's
 base layers. Handlers use the exported `Authed` extractor for session/CSRF authentication, and
 `caravel_admin::if_match` for the `If-Match` rules (428/400). The `merge_api` extension point is groundwork for the
-jobs dashboard (M4-22); no jobs endpoint exists yet.
+jobs dashboard (M4-22).
+
+### Jobs dashboard (superusers, read-only)
+
+Mounted by `caravel_tasks::jobs::router`; absent unless the project merges it and the server has `--redis-url`.
+
+| Method and path | Returns |
+|---|---|
+| `GET /admin/api/jobs` | `{queues: [{name, pending, running, retrying, done, failed, workers}], schedules: [{name, cron, next_run}]}` for this application's queue namespace |
+| `GET /admin/api/jobs/runs?queue=&status=&page=` | 25 runs, newest first: `{id, status, attempts, enqueued_at, started_at, finished_at, duration_secs, error}`. `status` is `done` (default), `failed`, `retrying`, `running` or `pending`; `page` 1–100 |
+
+401 without a session, 403 for non-superusers, 404 for a queue that is not registered in the namespace, 400/422 for a bad `page` or `status`. Payloads are never returned and `error` is truncated to 300 characters.

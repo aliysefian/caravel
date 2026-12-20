@@ -85,6 +85,41 @@ export interface AuditPage {
   per_page: number
 }
 
+export interface JobQueue {
+  name: string
+  pending: number
+  running: number
+  retrying: number
+  done: number
+  failed: number
+  workers: string[]
+}
+
+export interface JobsOverview {
+  queues: JobQueue[]
+  schedules: { name: string; cron: string; next_run: number | null }[]
+}
+
+export type JobStatus = 'done' | 'failed' | 'pending' | 'running' | 'retrying'
+
+export interface JobRun {
+  id: string
+  status: string
+  attempts: number | null
+  enqueued_at: number | null
+  started_at: number | null
+  finished_at: number | null
+  duration_secs: number | null
+  error: string | null
+}
+
+export interface JobRuns {
+  queue: string
+  page: number
+  page_size: number
+  runs: JobRun[]
+}
+
 export interface AdminUser {
   id: number
   username: string
@@ -293,6 +328,10 @@ export const api = {
   bulkDelete: (slug: string, items: BulkTarget[]) =>
     request<{ deleted: number }>('DELETE', `/models/${encodeURIComponent(slug)}/records/bulk`, { items }),
   audit: (page: number) => request<AuditPage>('GET', `/audit?page=${page}&per_page=25`),
+  /** `null` when the project did not mount the jobs dashboard (the server then answers with the UI shell). */
+  jobs: () => request<JobsOverview | null>('GET', '/jobs'),
+  jobRuns: (queue: string, status: JobStatus, page: number) =>
+    request<JobRuns>('GET', `/jobs/runs?queue=${encodeURIComponent(queue)}&status=${status}&page=${page}`),
   users: () => request<{ results: AdminUser[] }>('GET', '/users'),
   createUser: (username: string, password: string) => request<AdminUser>('POST', '/users', { username, password }),
   async user(id: number): Promise<{ user: AdminUser; etag: string }> {

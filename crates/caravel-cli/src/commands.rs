@@ -47,7 +47,7 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
             .await?;
             Ok(())
         }
-        Command::Runserver { addr, behind_tls_proxy, trusted_origins, redis_url } => {
+        Command::Runserver { addr, behind_tls_proxy, trusted_origins, redis_url, queue_namespace } => {
             caravel_http::check_bind_policy(addr, behind_tls_proxy)?;
             let pending = P::Migrator::get_pending_migrations(&db).await?;
             if !pending.is_empty() {
@@ -65,6 +65,7 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
                 secure_cookies: behind_tls_proxy,
                 trusted_origins,
                 redis_url,
+                queue_namespace,
                 ..Default::default()
             };
             let app = P::router(db, config);

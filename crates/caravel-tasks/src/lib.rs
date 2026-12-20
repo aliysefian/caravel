@@ -7,7 +7,9 @@
 //! * [`TaskContext`]: what a worker process knows (database, Redis URL, queue namespace);
 //! * `caravel worker` (in `caravel-cli`), which runs a project's workers the way `celery worker` does;
 //! * built-in maintenance jobs ([`maintenance`]): purge dead admin sessions, prune old audit entries;
-//! * declared cron schedules ([`scheduler`], ADR-0023): one enqueue per tick across all worker instances.
+//! * declared cron schedules ([`scheduler`], ADR-0023): one enqueue per tick across all worker instances;
+//! * the read-only jobs dashboard API ([`jobs`], ADR-0023), merged into the admin with
+//!   [`AdminSite::merge_api`](caravel_admin::AdminSite::merge_api).
 //!
 //! A project's own jobs are plain apalis: a serde type, an `async fn` handler, a worker.
 
@@ -15,6 +17,7 @@ pub use apalis;
 pub use apalis_redis;
 
 mod cron;
+pub mod jobs;
 mod maintenance;
 mod scheduler;
 

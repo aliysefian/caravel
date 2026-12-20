@@ -120,6 +120,9 @@ pub enum Command {
         /// Share login rate limits between instances via Redis, e.g. `redis://127.0.0.1:6379/0`.
         #[arg(long, env = "REDIS_URL")]
         redis_url: Option<String>,
+        /// Queue-name prefix the workers use (`worker --queue-namespace`); the jobs dashboard reads this namespace.
+        #[arg(long, default_value = "caravel")]
+        queue_namespace: String,
     },
     /// Run background workers (like `celery worker`): the built-in maintenance jobs plus any the project
     /// adds. Needs Redis. Stops cleanly on Ctrl-C / SIGTERM.
