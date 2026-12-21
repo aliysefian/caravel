@@ -75,6 +75,32 @@ We built something real, but it is worth being clear about the edges:
 The [roadmap](/caravel/project/roadmap/) and the [feature matrix](/caravel/project/features/) say which of these are
 done, partial or planned, and name the test behind each *done* line.
 
+## Optional: watch background jobs
+
+If you run background jobs (see [Production setup](/caravel/guides/production/)), the admin can show them. Newsroom does not
+need this, so treat it as a preview of what a larger project does. Add `caravel-tasks` to `Cargo.toml` and mount the jobs
+router next to the admin, in the `router` function from Part 6:
+
+```rust title="src/lib.rs"
+let jobs = caravel_tasks::jobs::router(&config, <App as caravel_cli::Project>::schedules());
+Self::admin_site(db, config).merge_api(jobs).merge(public)
+```
+
+Start the server with Redis and the same queue namespace as your workers:
+
+```bash title="Terminal" frame="terminal"
+mysite worker --redis-url redis://127.0.0.1:6379/0 --queue-namespace mysite
+mysite runserver --redis-url redis://127.0.0.1:6379/0 --queue-namespace mysite
+```
+
+Superusers now get a **Jobs** page: one row per queue (pending, running, retrying, done, failed, workers), your declared
+schedules with their next run, and the recent runs of each queue filtered by status, with attempts, duration and a truncated
+error. Job payloads are never shown. Without `--redis-url` the page says the dashboard is not enabled.
+
+<Aside type="note" title="Read-only for now">
+You cannot retry or cancel a job from the page yet. A queue also appears only after a worker has started on it.
+</Aside>
+
 ## Where to read next
 
 * **[Reference](/caravel/reference/models/)**: every model attribute, the full [API](/caravel/reference/api/), every
