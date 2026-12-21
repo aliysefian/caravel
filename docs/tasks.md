@@ -78,7 +78,7 @@ can be picked up at any time.
 |---|---|---|---|---|---|
 | M4-20 | P1 | ✅ | Accept [ADR-0023](adr/0023-scheduler-and-jobs-dashboard.md) | status Accepted | approval |
 | M4-21 | P1 | ✅ | Declared cron-style schedules for application jobs | one enqueue per tick across N worker instances (Redis lock), tested with two workers; missed ticks are not replayed; built-in purge/prune jobs move onto it | M4-20 |
-| M4-22 | P1 | 🔧 | (read-only part done: `/admin/api/jobs`, Jobs page, tests on real Redis, Playwright; **retry/cancel still open**) Read-only jobs dashboard in the admin (queues, recent runs, failures); superuser retry/cancel | permission guard; `If-Match` on mutations; audit rows; SQLite + PostgreSQL + real Redis; Playwright | M4-21 |
+| M4-22 | P1 | ✅ | Jobs dashboard in the admin (queues, recent runs, failures); superuser retry/cancel | permission guard; `If-Match` on mutations; audit rows; SQLite + PostgreSQL + real Redis; Playwright | M4-21 |
 | M4-23 | P1 | ⬜ | TLS to Redis (`rediss://`) | `redis` crate TLS feature; smoke against a TLS Redis in CI; plaintext still allowed on loopback only | — |
 | M4-24 | P2 | ⬜ | MySQL / MariaDB | full suite on a third backend; `CARAVEL_TEST_DATABASE_URL=mysql://`; integer-width and FTS strategies documented | ADR |
 | M4-25 | P2 | ⬜ | Benchmarks: authenticated admin API vs an equivalent Django admin; PostgreSQL; write-heavy | `bench/run.sh` variants; numbers only with `environment.txt` | — |

@@ -178,13 +178,23 @@ base layers. Handlers use the exported `Authed` extractor for session/CSRF authe
 `caravel_admin::if_match` for the `If-Match` rules (428/400). The `merge_api` extension point is groundwork for the
 jobs dashboard (M4-22).
 
-### Jobs dashboard (superusers, read-only)
+### Jobs dashboard (superusers)
 
 Mounted by `caravel_tasks::jobs::router`; absent unless the project merges it and the server has `--redis-url`.
 
 | Method and path | Returns |
 |---|---|
-| `GET /admin/api/jobs` | `{queues: [{name, pending, running, retrying, done, failed, workers}], schedules: [{name, cron, next_run}]}` for this application's queue namespace |
-| `GET /admin/api/jobs/runs?queue=&status=&page=` | 25 runs, newest first: `{id, status, attempts, enqueued_at, started_at, finished_at, duration_secs, error}`. `status` is `done` (default), `failed`, `retrying`, `running` or `pending`; `page` 1–100 |
+| `GET /admin/api/jobs` | `{queues: [{name, pending, running, done, failed, workers}], schedules: [{name, cron, next_run}]}` for this application's queue namespace |
+| `GET /admin/api/jobs/runs?queue=&status=&page=` | 25 runs, newest first: `{id, status, attempts, enqueued_at, started_at, finished_at, duration_secs, error, version}`. `status` is `done` (default), `failed`, `running` or `pending`; `page` 1–100 |
+| `POST /admin/api/jobs/retry` | 200. Body `{"queue": …, "task_id": …}` plus `If-Match: "<version>"`; revives a dead run (resets `attempts`, re-enqueues it) |
+| `DELETE /admin/api/jobs/runs?queue=&task_id=` | 200 with `If-Match: "<version>"`; cancels a pending run (files it as `Killed` in the dead set, revivable by retry) |
 
-401 without a session, 403 for non-superusers, 404 for a queue that is not registered in the namespace, 400/422 for a bad `page` or `status`. Payloads are never returned and `error` is truncated to 300 characters.
+401 without a session, 403 for non-superusers, 404 for a queue that is not registered in the namespace or an
+unknown/malformed `task_id`, 400/422 for a bad `page`, `status`, `If-Match` or `task_id`, 428 without `If-Match`,
+412 when the version no longer matches, 429 when a user exceeds 60 mutations per 15 minutes. Payloads are never
+returned and `error` is truncated to 300 characters. Mutations write an audit row (`job_retry`/`job_cancel`).
+
+`pending` counts the jobs waiting to run — apalis files every pushed job in the queue's `scheduled` sorted set and
+the `active` list is transient staging, so "pending" is their union; a failed run awaiting its retry backoff is
+pending as well (only its `attempts` count differs). `version` is the hex of the run's canonical state string
+(`status|attempts|done_at`) and is the `If-Match` token for mutations (sent quoted, as any ETag is).

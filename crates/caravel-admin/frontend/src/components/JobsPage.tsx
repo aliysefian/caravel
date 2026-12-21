@@ -1,7 +1,7 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api } from '@/api'
-import type { JobQueue, JobStatus } from '@/api'
+import type { JobQueue, JobRun, JobStatus } from '@/api'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -10,7 +10,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 const STATUSES: { value: JobStatus; label: string }[] = [
   { value: 'done', label: 'Done' },
   { value: 'failed', label: 'Failed' },
-  { value: 'retrying', label: 'Retrying' },
   { value: 'running', label: 'Running' },
   { value: 'pending', label: 'Pending' },
 ]
@@ -95,7 +94,6 @@ function QueueTable({
             <TableHead>Queue</TableHead>
             <TableHead>Pending</TableHead>
             <TableHead>Running</TableHead>
-            <TableHead>Retrying</TableHead>
             <TableHead>Done</TableHead>
             <TableHead>Failed</TableHead>
             <TableHead>Workers</TableHead>
@@ -104,7 +102,7 @@ function QueueTable({
         <TableBody>
           {queues.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
+              <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
                 No queues yet. Queues appear once a worker has started on them.
               </TableCell>
             </TableRow>
@@ -123,7 +121,6 @@ function QueueTable({
                 </TableCell>
                 <TableCell>{q.pending}</TableCell>
                 <TableCell>{q.running}</TableCell>
-                <TableCell>{q.retrying}</TableCell>
                 <TableCell>{q.done}</TableCell>
                 <TableCell>{q.failed}</TableCell>
                 <TableCell>{q.workers.length}</TableCell>
@@ -137,8 +134,10 @@ function QueueTable({
 }
 
 function Runs({ queue }: { queue: string }) {
+  const qc = useQueryClient()
   const [status, setStatus] = useState<JobStatus>('done')
   const [page, setPage] = useState(1)
+  const [mutationError, setMutationError] = useState('')
   const q = useQuery({
     queryKey: ['jobs', 'runs', queue, status, page],
     queryFn: () => api.jobRuns(queue, status, page),
@@ -146,6 +145,15 @@ function Runs({ queue }: { queue: string }) {
     refetchInterval: 10_000,
   })
   const runs = q.data?.runs ?? []
+  // Retry is only possible from the dead set, so the button shows on failed/killed runs.
+  const retry = useMutation({
+    mutationFn: (run: JobRun) => api.retryJob(queue, run.id, run.version),
+    onSuccess: () => {
+      setMutationError('')
+      void qc.invalidateQueries({ queryKey: ['jobs'] })
+    },
+    onError: (e: Error) => setMutationError(e.message),
+  })
 
   return (
     <div className="grid gap-2">
@@ -173,6 +181,11 @@ function Runs({ queue }: { queue: string }) {
           <AlertDescription>Could not load the runs. {q.error.message}</AlertDescription>
         </Alert>
       )}
+      {mutationError !== '' && (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>Could not retry the run. {mutationError}</AlertDescription>
+        </Alert>
+      )}
       <div className="overflow-x-auto rounded-md border">
         <Table aria-label="Runs">
           <TableHeader>
@@ -184,18 +197,19 @@ function Runs({ queue }: { queue: string }) {
               <TableHead>Finished</TableHead>
               <TableHead>Duration</TableHead>
               <TableHead>Error</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {q.isPending ? (
               <TableRow>
-                <TableCell colSpan={7}>
+                <TableCell colSpan={8}>
                   <Skeleton className="h-6 w-full" />
                 </TableCell>
               </TableRow>
             ) : runs.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
+                <TableCell colSpan={8} className="h-24 text-center text-muted-foreground">
                   No {status} runs.
                 </TableCell>
               </TableRow>
@@ -210,6 +224,21 @@ function Runs({ queue }: { queue: string }) {
                   <TableCell>{r.duration_secs === null ? '—' : `${r.duration_secs}s`}</TableCell>
                   {/* Rendered as text; error strings come from job handlers. */}
                   <TableCell className="max-w-md text-xs break-words whitespace-pre-wrap">{r.error ?? '—'}</TableCell>
+                  <TableCell className="text-right">
+                    {r.status === 'Failed' || r.status === 'Killed' ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={retry.isPending}
+                        aria-label={`Retry run ${r.id}`}
+                        onClick={() => retry.mutate(r)}
+                      >
+                        Retry
+                      </Button>
+                    ) : (
+                      '—'
+                    )}
+                  </TableCell>
                 </TableRow>
               ))
             )}

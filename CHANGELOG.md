@@ -8,6 +8,20 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — jobs dashboard retry/cancel (2026-12-22)
+
+* The jobs dashboard (M4-22, second half) can now change job state: `POST /admin/api/jobs/retry` revives a dead
+  run (resets `attempts`, re-enqueues it) and `DELETE /admin/api/jobs/runs` cancels a pending one (files it as
+  `Killed`, still revivable by retry). Mutations require `If-Match` carrying the run's `version` — the hex of its
+  canonical state string, served alongside each run — so a run that changed underneath the client fails with 412;
+  428 without the header, 429 past 60 mutations per user per 15 minutes (shared budget, Redis-backed like the
+  login limiters), and each mutation writes a best-effort audit row (`job_retry`/`job_cancel`). The admin UI offers
+  retry on failed runs; cancel is API-only for now.
+* The run-status taxonomy lost its phantom "retrying" category: apalis files every pushed job in the queue's
+  `scheduled` set (the `active` list is transient staging), so "pending" now means the union of the two — every job
+  waiting to run — and a failed run awaiting its retry backoff is pending as well; its `attempts` count is what
+  tells the two apart.
+
 ### Added — read-only jobs dashboard (2026-12-20)
 
 * `caravel_tasks::jobs::router(&config, schedules)` serves `GET /admin/api/jobs` (queue depth per state, registered
@@ -15,7 +29,7 @@ Nothing has been released. Everything below is on `main`.
   truncated error; payloads never returned), superusers only, plus a *Jobs* page in the admin UI (task M4-22, first half).
   `runserver` gains `--queue-namespace` (must match the workers'). The blog example mounts it. Tested against a real Redis
   (401/403/404 matrix, hostile queue names and pages) and in Playwright (CI's browser job now has a Redis service).
-  **Not done:** retry/cancel. Runs are read from apalis-redis 1.x's key layout.
+  Runs are read from apalis-redis 1.x's key layout.
 
 ### Added — extension point for API trees mounted in the admin (2026-12-14)
 

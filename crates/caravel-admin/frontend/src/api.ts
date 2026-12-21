@@ -89,7 +89,6 @@ export interface JobQueue {
   name: string
   pending: number
   running: number
-  retrying: number
   done: number
   failed: number
   workers: string[]
@@ -100,7 +99,7 @@ export interface JobsOverview {
   schedules: { name: string; cron: string; next_run: number | null }[]
 }
 
-export type JobStatus = 'done' | 'failed' | 'pending' | 'running' | 'retrying'
+export type JobStatus = 'done' | 'failed' | 'pending' | 'running'
 
 export interface JobRun {
   id: string
@@ -111,6 +110,8 @@ export interface JobRun {
   finished_at: number | null
   duration_secs: number | null
   error: string | null
+  /** The `If-Match` token for mutations on this run (sent quoted; the server requires quotes). */
+  version: string
 }
 
 export interface JobRuns {
@@ -332,6 +333,14 @@ export const api = {
   jobs: () => request<JobsOverview | null>('GET', '/jobs'),
   jobRuns: (queue: string, status: JobStatus, page: number) =>
     request<JobRuns>('GET', `/jobs/runs?queue=${encodeURIComponent(queue)}&status=${status}&page=${page}`),
+  /** Revive a dead run. The version token goes on the wire quoted, as the admin's `If-Match` rules require. */
+  retryJob: (queue: string, taskId: string, version: string) =>
+    request<{ queue: string; task_id: string; status: string }>(
+      'POST',
+      '/jobs/retry',
+      { queue, task_id: taskId },
+      `"${version}"`,
+    ),
   users: () => request<{ results: AdminUser[] }>('GET', '/users'),
   createUser: (username: string, password: string) => request<AdminUser>('POST', '/users', { username, password }),
   async user(id: number): Promise<{ user: AdminUser; etag: string }> {

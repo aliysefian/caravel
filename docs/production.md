@@ -145,12 +145,18 @@ Things to know:
 * Queues are named `<namespace>:<job type>`; applications sharing a Redis must use different `--queue-namespace` values.
 * Schedules are declared in code: `Project::schedules()` returning `DeclaredSchedule::job(name, cron, job)` (five-field
   cron, UTC). Across all worker instances exactly one enqueue happens per tick; missed ticks are not replayed.
-* **Jobs dashboard (read-only, superusers):** mount it with `site.merge_api(caravel_tasks::jobs::router(&config, schedules))`
+* **Jobs dashboard (superusers):** mount it with `site.merge_api(caravel_tasks::jobs::router(&config, schedules))`
   (the blog example does) and start the server with `--redis-url` and the workers' `--queue-namespace`. The admin then has a
-  *Jobs* page: per-queue counts (pending, running, retrying, done, failed), registered workers, declared schedules with their
+  *Jobs* page: per-queue counts (pending, running, done, failed), registered workers, declared schedules with their
   next tick, and recent runs per status with attempts, duration and a truncated error. Job payloads are never shown. It reads
   the Redis keys apalis-redis 1.x keeps (tested against a real Redis, so an apalis upgrade that changes the layout fails the
-  suite). A queue is listed once a worker has registered on it. **Retry and cancel are not implemented yet** (rest of M4-22).
+  suite). A queue is listed once a worker has registered on it. "Pending" counts the jobs waiting to run: apalis files every
+  pushed job in the queue's `scheduled` set and the `active` list is transient staging, so pending is their union — a failed run
+  awaiting its retry backoff is pending as well; its `attempts` count is what tells the two apart.
+* **Job mutations (superusers, M4-22).** `POST /admin/api/jobs/retry` revives a dead run and `DELETE /admin/api/jobs/runs`
+  cancels a pending one (files it as `Killed`, still revivable by retry). The UI offers retry on failed runs; cancel is
+  API-only for now. Mutations require `If-Match` with the run's `version` token (428/400/412 as everywhere else), are limited
+  to 60 per user per 15 minutes (429, shared budget across both endpoints), and write an audit row (`job_retry`/`job_cancel`).
 
 Housekeeping without Redis: `caravel_admin::purge_expired_sessions(db, idle_timeout)` and
 `caravel_admin::prune_audit_log(db, days)` are ordinary async functions you can call from cron or a systemd timer.
