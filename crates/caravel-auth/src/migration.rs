@@ -1,16 +1,20 @@
 use sea_orm_migration::prelude::*;
 
-/// Migrations for the admin's own tables. Include them in the application's
-/// `MigratorTrait::migrations()` so that one `migrate` command applies
-/// everything:
+/// Migrations for the identity tables (accounts, sessions, grants, groups).
+/// Include them in the application's `MigratorTrait::migrations()` so that one
+/// `migrate` command applies everything:
 ///
 /// ```ignore
 /// fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-///     let mut m = caravel_admin::migrations();
+///     let mut m = caravel_auth::migrations();
 ///     m.push(Box::new(m20240101_create_post::Migration));
 ///     m
 /// }
 /// ```
+///
+/// The applied names (`m2026…_caravel_admin_*`) are persisted in user
+/// databases and must never change; `caravel_admin::migrations` re-exports
+/// this function for projects that already call it.
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![Box::new(CreateAdminAuth), Box::new(PermissionsAndAudit), Box::new(Groups)]
 }

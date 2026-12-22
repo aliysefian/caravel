@@ -69,7 +69,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | No N+1 queries | Done | `query_count_is_constant_no_n_plus_one` |
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |
 | CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
-| Bearer / API-key / OAuth authentication | Planned | `Authenticator` trait is the extension point; roadmap M4 (ADR-0021 proposed, task M4-04) |
+| Bearer / API-key / OAuth authentication | Planned | `Authenticator` trait is the extension point; roadmap M4 (ADR-0021 accepted, task M4-04) |
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
 | Related-object serializers | Done | explicit `include=` allowlist, one batch serializer call per page, scoped related queries, scalar-id writes and hostile-input coverage in `related.rs` |
@@ -118,7 +118,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Localhost-only default, `--behind-tls-proxy` gate | Done | `cli.rs`, smoke test |
 | TLS in-process | Planned (maybe never) | a reverse proxy is the intended design |
 | Password change / reset | Done | current-password self change and superuser reset; old sessions revoked |
-| MFA | Planned | roadmap M4 (ADR-0021 proposed, task M4-06) |
+| MFA | Planned | roadmap M4 (ADR-0021 accepted, task M4-06) |
 | Groups; row-level permission hook | Done | ADR-0020: groups merged in `Permissions::load`, managed by CLI and by the superuser-only admin API/UI (`/groups`, `If-Match`, transactional audit; `security.rs` matrix on both databases, Playwright `m4-groups.spec.ts`); application-supplied `RowPolicy` enforced at the `ModelAdapter` boundary (hidden rows are 404, never 412); its `on_create` hook derives or rejects values from the caller on admin and REST creates (`row_policy.rs`, `orm/tests/crud.rs`). Field-level rules: no |
 | `cargo audit` / `npm audit` in CI | Implemented | CI audits the Rust lockfile and both npm lockfiles; documented build-time exceptions for the docs site |
 

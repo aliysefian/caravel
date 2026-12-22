@@ -16,7 +16,6 @@ caravel-auth = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
 sea-orm = { workspace = true }
-sea-orm-migration = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -24,9 +23,7 @@ tracing = { workspace = true }
 async-trait = { workspace = true }
 futures-core = "0.3"
 rust-embed = { workspace = true, features = ["debug-embed", "mime-guess"] }
-argon2 = "0.6"
 utoipa-swagger-ui = { version = "10", default-features = false, features = ["axum", "vendored"] }
-sha2 = "0.11"
 
 [dev-dependencies]
 openapiv3 = "2"
@@ -34,9 +31,3 @@ caravel-orm = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"
 tokio = { workspace = true }
-
-# The `admin → auth` edge is part of the accepted crate graph (ADR-0021,
-# task M4-01); the identity code that uses it moves into `caravel-auth` in
-# task M4-02. Until then cargo would warn about the unused dependency.
-[lints.cargo]
-unused_dependencies = "allow"

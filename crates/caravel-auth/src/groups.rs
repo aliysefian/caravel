@@ -41,7 +41,7 @@ pub enum GroupError {
 
 // The three tables are separate `DeriveEntityModel` structs; each needs its own
 // module because the derive generates a `Column` enum named after the module.
-pub(crate) mod group_entity {
+pub mod group_entity {
     use super::*;
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -59,7 +59,7 @@ pub(crate) mod group_entity {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-pub(crate) mod group_permission_entity {
+pub mod group_permission_entity {
     use super::*;
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -77,7 +77,7 @@ pub(crate) mod group_permission_entity {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-pub(crate) mod user_group_entity {
+pub mod user_group_entity {
     use super::*;
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -121,7 +121,7 @@ pub async fn create_group(db: &DatabaseConnection, name: &str) -> Result<(), Gro
 }
 
 /// [`create_group`] on any connection or transaction, returning the row.
-pub(crate) async fn create_group_in(
+pub async fn create_group_in(
     db: &impl ConnectionTrait,
     name: &str,
 ) -> Result<group_entity::Model, GroupError> {
@@ -156,7 +156,7 @@ pub async fn delete_group(db: &DatabaseConnection, name: &str) -> Result<(), Gro
 
 /// Delete a group's memberships, grant rows and the group itself on the given
 /// transaction (the caller commits). Explicit, cascade-free (see module docs).
-pub(crate) async fn delete_group_in(txn: &impl ConnectionTrait, group_id: i32) -> Result<(), DbErr> {
+pub async fn delete_group_in(txn: &impl ConnectionTrait, group_id: i32) -> Result<(), DbErr> {
     user_group_entity::Entity::delete_many()
         .filter(user_group_entity::Column::GroupId.eq(group_id))
         .exec(txn)
@@ -170,25 +170,19 @@ pub(crate) async fn delete_group_in(txn: &impl ConnectionTrait, group_id: i32) -
 }
 
 /// All groups, oldest first.
-pub(crate) async fn list_groups(db: &impl ConnectionTrait) -> Result<Vec<group_entity::Model>, DbErr> {
+pub async fn list_groups(db: &impl ConnectionTrait) -> Result<Vec<group_entity::Model>, DbErr> {
     use sea_orm::QueryOrder;
     group_entity::Entity::find().order_by_asc(group_entity::Column::Id).all(db).await
 }
 
-pub(crate) async fn group_by_id(
-    db: &impl ConnectionTrait,
-    id: i32,
-) -> Result<Option<group_entity::Model>, DbErr> {
+pub async fn group_by_id(db: &impl ConnectionTrait, id: i32) -> Result<Option<group_entity::Model>, DbErr> {
     group_entity::Entity::find_by_id(id).one(db).await
 }
 
 /// The JSON view of a group used by the admin API: identity, grants (sorted by
 /// model then action) and members (sorted by id). The ETag is computed over it,
 /// so any grant or membership change invalidates a previously fetched version.
-pub(crate) async fn group_details(
-    db: &impl ConnectionTrait,
-    g: &group_entity::Model,
-) -> Result<Value, DbErr> {
+pub async fn group_details(db: &impl ConnectionTrait, g: &group_entity::Model) -> Result<Value, DbErr> {
     let mut grants: Vec<(String, String)> = group_permission_entity::Entity::find()
         .filter(group_permission_entity::Column::GroupId.eq(g.id))
         .all(db)
@@ -228,7 +222,7 @@ pub(crate) async fn group_details(
 /// Replace a group's grants and memberships atomically on the given transaction.
 /// The caller validates the vocabulary (registered models, known actions, existing
 /// users) and commits.
-pub(crate) async fn replace_grants_and_members(
+pub async fn replace_grants_and_members(
     txn: &impl ConnectionTrait,
     group_id: i32,
     grants: &BTreeSet<(String, Action)>,

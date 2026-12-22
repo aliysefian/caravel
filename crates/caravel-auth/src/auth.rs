@@ -1,4 +1,4 @@
-//! Administrator accounts and sessions.
+//! Accounts and sessions (ADR-0021).
 //!
 //! * Passwords: Argon2id (library defaults), PHC strings, 12-char minimum.
 //! * Sessions: 256-bit random token in an `HttpOnly; SameSite=Strict` cookie;
@@ -6,6 +6,10 @@
 //!   sessions. Idle and absolute expiry are enforced server-side.
 //! * CSRF: per-session synchronizer token, required in `X-CSRF-Token` on every
 //!   state-changing request, plus an `Origin` check.
+//!
+//! The cookie/CSRF enforcement itself lives in `caravel-admin`'s session glue
+//! (`caravel_admin::SessionAuthenticator`); this module owns the tables, the
+//! password rules and account creation.
 
 use std::sync::OnceLock;
 
@@ -97,13 +101,13 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
 
 /// Verify against a throwaway hash so unknown usernames cost the same as
 /// wrong passwords.
-pub(crate) fn burn_verify(password: &str) {
+pub fn burn_verify(password: &str) {
     static DUMMY: OnceLock<String> = OnceLock::new();
     let dummy = DUMMY.get_or_init(|| hash_password("dummy-password-for-timing").unwrap_or_default());
     let _ = verify_password(password, dummy);
 }
 
-pub(crate) fn validate_username(username: &str) -> Result<(), AuthError> {
+pub fn validate_username(username: &str) -> Result<(), AuthError> {
     let ok = !username.is_empty()
         && username.len() <= MAX_USERNAME_LEN
         && username.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-' | '+'));
@@ -116,7 +120,7 @@ pub(crate) fn validate_username(username: &str) -> Result<(), AuthError> {
     }
 }
 
-pub(crate) fn validate_new_password(username: &str, password: &str) -> Result<(), AuthError> {
+pub fn validate_new_password(username: &str, password: &str) -> Result<(), AuthError> {
     if password.chars().count() < MIN_PASSWORD_LEN {
         return Err(AuthError::Invalid(format!("password must be at least {MIN_PASSWORD_LEN} characters")));
     }
@@ -172,7 +176,7 @@ pub async fn create_user(
     })
 }
 
-pub(crate) fn hash_token(token: &str) -> String {
+pub fn hash_token(token: &str) -> String {
     use std::fmt::Write;
     Sha256::digest(token.as_bytes()).iter().fold(String::with_capacity(64), |mut s, b| {
         let _ = write!(s, "{b:02x}");

@@ -8,6 +8,18 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Changed — identity moved into `caravel-auth` (2026-12-22)
+
+* Accounts, sessions, grants and groups now live in `crates/caravel-auth` (task M4-02): `caravel_auth::{auth,
+  permissions, groups, migrations}`. `caravel-admin` consumes the crate and re-exports those modules, so every
+  existing path (`caravel_admin::{auth, permissions, groups, migrations}`) keeps compiling and no consumer had to
+  change. Migration names are byte-identical (`m2026…_caravel_admin_*`): applied names are persisted in user
+  databases, and a fresh database records exactly the same strings. Table names and the session cookie are
+  untouched. The cookie/CSRF request glue (`Authed`, `SessionAuthenticator`, login rate limiting) stays in
+  `caravel-admin`, which owns the `/admin/` surface; bearer tokens and TOTP authenticators join `caravel-auth` in
+  M4-04/M4-06. `caravel-rest` still depends on neither `admin` nor `auth` (verified with `cargo tree`). The
+  workspace suite passes unchanged on SQLite and PostgreSQL.
+
 ### Added — TLS to Redis (2026-12-22)
 
 * Redis connections can now be TLS (M4-23): `rediss://…` URLs work everywhere a `redis://…` URL is accepted — the login

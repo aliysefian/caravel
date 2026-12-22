@@ -632,7 +632,6 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 name = "caravel-admin"
 version = "0.0.1"
 dependencies = [
- "argon2",
  "async-trait",
  "axum",
  "caravel-auth",
@@ -644,10 +643,8 @@ dependencies = [
  "openapiv3",
  "rust-embed",
  "sea-orm",
- "sea-orm-migration",
  "serde",
  "serde_json",
- "sha2",
  "thiserror",
  "tokio",
  "tower",
@@ -659,9 +656,16 @@ dependencies = [
 name = "caravel-auth"
 version = "0.0.1"
 dependencies = [
+ "argon2",
  "caravel-core",
  "caravel-http",
  "caravel-orm",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

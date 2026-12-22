@@ -3,28 +3,29 @@
 //!
 //! Nothing is exposed automatically: only models passed to
 //! [`AdminSite::register`] appear.
+//!
+//! Identity itself (accounts, sessions, grants, groups) lives in
+//! `caravel-auth` (ADR-0021); this crate consumes it and re-exports the
+//! modules ([`auth`], [`permissions`], [`groups`], [`migrations`]) so
+//! existing projects keep compiling.
 
 mod accounts;
 mod api;
 mod assets;
 pub mod audit;
-pub mod auth;
 mod config;
 mod export;
 mod group_api;
-pub mod groups;
 mod maintenance;
-mod migration;
 pub mod openapi;
-pub mod permissions;
 mod session;
 mod site;
 
 pub use api::if_match;
 pub use assets::Assets;
+pub use caravel_auth::{auth, groups, migrations, permissions};
 pub use caravel_core::JsonMap;
 pub use config::AdminConfig;
 pub use maintenance::{prune_audit_log, purge_expired_sessions};
-pub use migration::migrations;
 pub use session::{AdminAuditSink, Authed, SessionAuthenticator};
 pub use site::{AdminSite, AdminState, RegisterError, RegisteredModel};

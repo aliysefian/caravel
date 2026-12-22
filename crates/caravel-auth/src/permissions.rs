@@ -112,7 +112,7 @@ impl Permissions {
 /// direct grants and the union of the member groups' grants are merged here, so
 /// every enforcement point inherits group grants unchanged. Permissions are loaded
 /// per request, so a group change takes effect on the caller's very next request.
-pub(crate) async fn load(db: &DatabaseConnection, u: &user::Model) -> Result<Permissions, DbErr> {
+pub async fn load(db: &DatabaseConnection, u: &user::Model) -> Result<Permissions, DbErr> {
     let mut grants: Vec<(String, Action)> = entity::Entity::find()
         .filter(entity::Column::UserId.eq(u.id))
         .all(db)

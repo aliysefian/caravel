@@ -21,7 +21,8 @@ Status legend: everything here is **implemented** unless marked *(proposed)*.
 sits between `admin` and `cli`. An eighth, **`caravel-rest`** ([ADR-0015](adr/0015-native-rest-framework.md)), depends on `core`, `http` and `orm` —
 **never on `admin`**: it reaches accounts, sessions, grants and the audit log through the `Authenticator` / `AuditSink` traits in
 `caravel-http`, which `admin` implements (`AdminSite::authenticator()`, `::audit_sink()`). A ninth, **`caravel-auth`**
-([ADR-0021](adr/0021-auth-crate.md)), owns identity — accounts, sessions, grants, groups, tokens — and depends only downward
+([ADR-0021](adr/0021-auth-crate.md)), owns identity — accounts, sessions, grants and groups (bearer tokens and TOTP
+join it in M4-04/M4-06) — and depends only downward
 (`core`, `http`, `orm`); `admin` consumes it, `rest` depends on neither. The application (e.g. `examples/blog`) wires the two together.)
 Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md), [ADR-0021](adr/0021-auth-crate.md).
 

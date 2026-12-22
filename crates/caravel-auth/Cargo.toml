@@ -11,10 +11,17 @@ publish.workspace = true
 caravel-core = { workspace = true }
 caravel-http = { workspace = true }
 caravel-orm = { workspace = true }
+sea-orm = { workspace = true }
+sea-orm-migration = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+argon2 = "0.6"
+sha2 = "0.11"
 
-# The skeleton's downward dependencies are intentional (ADR-0021 pins the
-# graph `auth → core, http, orm`); they are exercised as the identity code
-# moves out of `caravel-admin` (task M4-02). Until then cargo would warn
-# about unused ones.
+# The `auth → core, http, orm` edges are the accepted dependency rule (ADR-0021);
+# `http` is consumed once the bearer authenticator lands (M4-04), and `core`/`orm`
+# with the identity work that follows. Until then cargo would warn about the
+# unused ones.
 [lints.cargo]
 unused_dependencies = "allow"

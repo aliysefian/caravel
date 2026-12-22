@@ -24,9 +24,10 @@
   JSON Schema in CI; Spectral is not used, and no client has been generated from it.
 * **Single-declaration entity generation** (one macro producing the whole SeaORM entity) was **not prototyped**
   (ADR-0003). Open whether it is worth it.
-* **Admin owns the auth tables.** REST reaches them through the `Authenticator`/`AuditSink` traits (ADR-0015), so it never depends on
-  the admin crate, but accounts are still admin accounts. [ADR-0021](adr/0021-auth-crate.md) proposes moving identity to a ninth
-  crate (`caravel-auth`); it needs approval.
+* **Identity lives in `caravel-auth`.** Accounts, sessions, grants and groups are owned by the ninth crate
+  ([ADR-0021](adr/0021-auth-crate.md)); `caravel-admin` consumes it and re-exports the modules, and migration names
+  moved unchanged. REST still reaches identity only through the `Authenticator`/`AuditSink` traits (ADR-0015), so it
+  depends on neither `admin` nor `auth`. Bearer tokens and TOTP join the auth crate in M4-04/M4-06.
 * **ID model.** Admin models support one auto-increment integer or framework-generated UUID primary key. Composite and
   application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
   integer `record_id` column is null.

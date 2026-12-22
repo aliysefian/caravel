@@ -100,7 +100,8 @@ cd mysite && cargo run -- migrate && cargo run -- createsuperuser --username adm
 | `crates/caravel-macros` | `#[derive(AdminModel)]`. Depends only on syn/quote. |
 | `crates/caravel-orm` | `AdminModel` trait, generic `SeaAdapter<M>`, SQLite connection helper. |
 | `crates/caravel-http` | `ApiError`, security headers/base layers, rate limiter, serving/bind policy. |
-| `crates/caravel-admin` | Registry (`AdminSite`), JSON API, auth/sessions, embedded UI (`frontend/`). |
+| `crates/caravel-auth` | Identity (ADR-0021): account and session tables, Argon2id passwords, grants, groups, their migrations. |
+| `crates/caravel-admin` | Registry (`AdminSite`), JSON API, session/CSRF glue (`Authed`), embedded UI (`frontend/`). Consumes `caravel-auth`. |
 | `crates/caravel-tasks` | Background jobs: thin glue over apalis, `worker`, built-in maintenance jobs. |
 | `crates/caravel-rest` | REST framework: DTOs, views, ViewSets, `RestRouter`, pagination/filtering, Problem Details, OpenAPI + embedded Swagger UI. Never depends on `caravel-admin`. |
 | `crates/caravel-cli` | Project-side command runner and the `caravel` tool (`new`, `startapp`, `openapi export`, …). |
