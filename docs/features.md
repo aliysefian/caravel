@@ -108,7 +108,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Hashed server-side sessions, idle + absolute expiry | Done | `sessions_expire_server_side` |
 | HttpOnly / SameSite=Strict cookies, `Secure` behind TLS | Done | `login_logout_and_session_cookie_attributes` |
 | CSRF token + Origin check; JSON-only content type | Done | `csrf_is_required_for_every_state_changing_request` |
-| Login rate limiting (per user, per IP) | Done | per process by default; **shared across instances with Redis** (ADR-0012; atomic, tested with two instances and 60 concurrent attempts). Redis connections are plaintext |
+| Login rate limiting (per user, per IP) | Done | per process by default; **shared across instances with Redis** (ADR-0012; atomic, tested with two instances and 60 concurrent attempts). Redis connections can be TLS (`rediss://`, verified against the system trust store) |
 | No default credentials | Done | `account_creation_rules` |
 | Per-model permissions, superusers | Done | ADR-0010; `blog/tests/permissions.rs` |
 | Audit log | Partial | model CRUD and account writes atomic; login/logout and CLI best-effort, not tamper-proof. **Retention** via `worker --audit-retention-days` (ADR-0013) |

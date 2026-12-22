@@ -1,5 +1,6 @@
 //! The blog's own background job, run through the same `Project::run_workers` hook `caravel worker` uses.
-//! Needs `CARAVEL_TEST_REDIS_URL`; skipped with a message otherwise.
+//! Needs `CARAVEL_TEST_REDIS_URL`; skipped with a message otherwise. The TLS variant
+//! (`the_applications_own_job_runs_over_tls`) needs `CARAVEL_TEST_REDIS_TLS_URL` instead.
 
 use std::time::Duration;
 
@@ -11,12 +12,16 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use sea_orm_migration::MigratorTrait;
 use tokio::sync::watch;
 
-#[tokio::test]
-async fn the_applications_own_job_runs_next_to_the_maintenance_workers() {
-    let Some(url) = std::env::var("CARAVEL_TEST_REDIS_URL").ok().filter(|u| !u.is_empty()) else {
-        eprintln!("SKIPPED: set CARAVEL_TEST_REDIS_URL to run the background-job tests");
-        return;
-    };
+fn env_url(var: &str) -> Option<String> {
+    let url = std::env::var(var).ok().filter(|u| !u.is_empty());
+    if url.is_none() {
+        eprintln!("SKIPPED: set {var} to run the background-job tests");
+    }
+    url
+}
+
+/// Enqueue the blog's own job, run the real workers, and assert the run completed (its audit row).
+async fn the_applications_own_job_runs(url: &str, ns_label: &str) {
     let t = TestDatabase::new().await;
     Migrator::up(&t.db, None).await.unwrap();
     for (title, published) in [("a", true), ("b", true), ("draft", false)] {
@@ -32,7 +37,7 @@ async fn the_applications_own_job_runs_next_to_the_maintenance_workers() {
     }
 
     let ctx = TaskContext::new(t.db.clone(), url).with_namespace(format!(
-        "caravel-test:blog-jobs:{}:{}",
+        "caravel-test:{ns_label}:{}:{}",
         std::process::id(),
         caravel_admin::auth::now()
     ));
@@ -67,4 +72,16 @@ async fn the_applications_own_job_runs_next_to_the_maintenance_workers() {
         .expect("workers stop on shutdown")
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn the_applications_own_job_runs_next_to_the_maintenance_workers() {
+    let Some(url) = env_url("CARAVEL_TEST_REDIS_URL") else { return };
+    the_applications_own_job_runs(&url, "blog-jobs").await;
+}
+
+#[tokio::test]
+async fn the_applications_own_job_runs_over_tls() {
+    let Some(url) = env_url("CARAVEL_TEST_REDIS_TLS_URL") else { return };
+    the_applications_own_job_runs(&url, "blog-jobs-tls").await;
 }

@@ -62,6 +62,11 @@ Without those variables the suite runs on SQLite and the Redis tests print `SKIP
 run accept `SMOKE_DATABASE_URL` / `SMOKE_REDIS_URL` / `E2E_DATABASE_URL` for the same purpose. Remove the containers with
 `docker rm -f caravel-test-pg caravel-test-redis`.
 
+The `rediss://` tests (`tests/redis_tls.rs` and the TLS job test) additionally need `CARAVEL_TEST_REDIS_TLS_URL`, and a
+self-signed server certificate is trusted by pointing `SSL_CERT_FILE` at it (the native-certs loader honours that variable
+on every platform; nothing in the system trust store is touched). CI starts such a Redis on every leg — the "Start a TLS
+Redis" steps in `.github/workflows/ci.yml` are the reference recipe.
+
 ## Test suites
 
 | Suite | Command | What it covers |

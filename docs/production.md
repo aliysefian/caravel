@@ -39,8 +39,10 @@ myapp runserver --redis-url redis://127.0.0.1:6379/0      # or REDIS_URL=...
 * Only the **login rate limiter** uses Redis. Sessions stay in the database; nothing sensitive is cached in Redis.
 * Keys are prefixed (`caravel` by default; set `AdminConfig::redis_prefix`) and expire with the window.
 * If Redis becomes unreachable, logins keep working with a per-process limit and a warning is logged.
-* **Redis connections are plain TCP; `rediss://` (TLS) is not supported yet.** Keep Redis on a private network, require a
-  password in the URL (`redis://:password@host:6379/0`), and do not expose it to the internet.
+* **Redis connections can be TLS.** `rediss://…` verifies the server certificate against the system trust store
+  (`SSL_CERT_FILE`/`SSL_CERT_DIR` honoured; the insecure `#insecure` mode is not compiled in). `redis://…` stays plaintext
+  for loopback and private networks. Either way, keep Redis on a private network, require a password in the URL
+  (`redis://:password@host:6379/0`), and do not expose it to the internet (ADR-0012).
 
 ## Background worker
 

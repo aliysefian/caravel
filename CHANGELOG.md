@@ -8,6 +8,17 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — TLS to Redis (2026-12-22)
+
+* Redis connections can now be TLS (M4-23): `rediss://…` URLs work everywhere a `redis://…` URL is accepted — the login
+  rate limiter, the jobs queue and `caravel worker`. The `redis` crate is built with its pure-Rust rustls backend (no
+  OpenSSL system dependency); server certificates are verified against the system trust store, which honours
+  `SSL_CERT_FILE`/`SSL_CERT_DIR`, so trusting a private CA is an environment matter, not a code one. Verification stays
+  strict: the insecure `#insecure` mode is deliberately not compiled in, and an untrusted certificate fails the
+  connection (the login limiter then degrades to its documented per-process fallback, never a lockout). Plaintext
+  `redis://` is unchanged. Tested against a TLS Redis on every CI suite leg (Linux and macOS), including a hostile
+  case: a `rediss://` client aimed at a plaintext server must not silently downgrade.
+
 ### Added — jobs dashboard retry/cancel (2026-12-22)
 
 * The jobs dashboard (M4-22, second half) can now change job state: `POST /admin/api/jobs/retry` revives a dead

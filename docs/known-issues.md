@@ -6,8 +6,12 @@
   `makemigrations` inspects only explicitly registered models, does not infer renames/defaults/backfills, and emits a
   non-runnable review placeholder for destructive or application-dependent changes. Cyclic foreign keys between two
   entirely new tables still require a hand-written migration (ADR-0019).
-* **Redis is plaintext.** The `redis` crate is built without TLS features, so `rediss://` URLs do not work; use a private
-  network and a password (ADR-0012).
+* **Redis TLS verifies against the system trust store.** The `redis` crate is built with its rustls backend (pure Rust, no
+  OpenSSL system dependency); `rediss://` server certificates are verified against the trust store, which honours
+  `SSL_CERT_FILE`/`SSL_CERT_DIR`. An untrusted certificate fails verification and the login limiter degrades to the
+  per-process fallback — indistinguishable from an unreachable Redis except in the warning log. The `#insecure` escape
+  hatch is deliberately not compiled in (`tls-rustls-insecure` stays off), so verification cannot be waived by URL
+  (ADR-0012).
 * **Job delivery is at-least-once**; declared cron schedules give one enqueue per tick across instances (Redis lock),
   but missed ticks are not replayed. The jobs dashboard reads apalis-redis 1.x's key layout and lists only queues with a
   registered worker; cancelling is API-only (no UI control yet) (ADR-0013; ADR-0023).

@@ -66,6 +66,7 @@ connection would see its own empty DB). PostgreSQL uses sqlx's default pool. The
 |---|---|
 | `CARAVEL_TEST_DATABASE_URL` | a PostgreSQL URL with `CREATEDB` rights: every test gets its own fresh database there instead of a SQLite file |
 | `CARAVEL_TEST_REDIS_URL` | enables the Redis-backed tests (skipped with a message otherwise; CI fails if any are skipped) |
+| `CARAVEL_TEST_REDIS_TLS_URL` | enables the `rediss://` tests the same way; with a self-signed server certificate, trust it via `SSL_CERT_FILE` (CI starts such a Redis on every leg — see the "Start a TLS Redis" steps in `.github/workflows/ci.yml`) |
 | `SMOKE_DATABASE_URL`, `SMOKE_REDIS_URL` | the smoke script uses an empty PostgreSQL database / also exercises `worker` |
 | `E2E_DATABASE_URL` | the Playwright run uses an empty PostgreSQL database |
 

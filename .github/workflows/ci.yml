@@ -90,6 +90,42 @@ jobs:
       - if: matrix.database == 'sqlite' && matrix.toolchain == 'stable'
         name: Audit Rust dependencies
         run: cargo install cargo-audit --locked && cargo audit
+      - name: Start a TLS Redis for the rediss:// tests
+        run: |
+          set -euo pipefail
+          TLS_DIR="$RUNNER_TEMP/tls-redis"
+          mkdir -p "$TLS_DIR"
+          printf '%s\n' \
+            '[req]' \
+            'distinguished_name = dn' \
+            'x509_extensions = ext' \
+            'prompt = no' \
+            '[dn]' \
+            'CN = localhost' \
+            '[ext]' \
+            'basicConstraints = critical, CA:FALSE' \
+            'keyUsage = critical, digitalSignature, keyEncipherment' \
+            'extendedKeyUsage = serverAuth' \
+            'subjectAltName = DNS:localhost,IP:127.0.0.1' > "$TLS_DIR/req.cnf"
+          openssl req -x509 -newkey rsa:2048 -keyout "$TLS_DIR/key.pem" -out "$TLS_DIR/cert.pem" \
+            -days 1 -nodes -config "$TLS_DIR/req.cnf"
+          chmod 644 "$TLS_DIR/key.pem"  # the redis container runs as a non-root user
+          docker run -d --name tls-redis -p 16380:16380 -v "$TLS_DIR:/tls:ro" redis:7-alpine \
+            redis-server --port 0 --tls-port 16380 --tls-cert-file /tls/cert.pem --tls-key-file /tls/key.pem \
+            --tls-auth-clients no --protected-mode no --save '' --appendonly no
+          ready=""
+          for _ in $(seq 1 30); do
+            if docker exec tls-redis redis-cli --tls --cacert /tls/cert.pem -p 16380 ping 2>/dev/null | grep -q PONG; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          [ -n "$ready" ] || { echo "TLS Redis did not become ready" >&2; docker logs tls-redis >&2; exit 1; }
+          # The tests trust the server certificate through SSL_CERT_FILE (rustls-native-certs honours it
+          # on every platform); nothing in the system trust store is touched.
+          echo "CARAVEL_TEST_REDIS_TLS_URL=rediss://127.0.0.1:16380/0" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=$TLS_DIR/cert.pem" >> "$GITHUB_ENV"
       - name: Unit, macro (compile-pass / compile-fail), integration and embedded-asset tests
         shell: bash
         run: |
@@ -207,6 +243,40 @@ jobs:
           path: crates/caravel-admin/frontend/dist
       - run: brew install redis
       - run: redis-server --daemonize yes && redis-cli ping
+      - name: Start a TLS Redis for the rediss:// tests
+        run: |
+          set -euo pipefail
+          TLS_DIR="$RUNNER_TEMP/tls-redis"
+          mkdir -p "$TLS_DIR"
+          printf '%s\n' \
+            '[req]' \
+            'distinguished_name = dn' \
+            'x509_extensions = ext' \
+            'prompt = no' \
+            '[dn]' \
+            'CN = localhost' \
+            '[ext]' \
+            'basicConstraints = critical, CA:FALSE' \
+            'keyUsage = critical, digitalSignature, keyEncipherment' \
+            'extendedKeyUsage = serverAuth' \
+            'subjectAltName = DNS:localhost,IP:127.0.0.1' > "$TLS_DIR/req.cnf"
+          openssl req -x509 -newkey rsa:2048 -keyout "$TLS_DIR/key.pem" -out "$TLS_DIR/cert.pem" \
+            -days 1 -nodes -config "$TLS_DIR/req.cnf"
+          redis-server --port 0 --tls-port 16380 --tls-cert-file "$TLS_DIR/cert.pem" --tls-key-file "$TLS_DIR/key.pem" \
+            --tls-auth-clients no --protected-mode no --save '' --appendonly no --daemonize yes
+          ready=""
+          for _ in $(seq 1 30); do
+            if redis-cli --tls --cacert "$TLS_DIR/cert.pem" -p 16380 ping 2>/dev/null | grep -q PONG; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          [ -n "$ready" ] || { echo "TLS Redis did not become ready" >&2; exit 1; }
+          # The tests trust the server certificate through SSL_CERT_FILE (rustls-native-certs honours it
+          # on every platform); nothing in the system trust store is touched.
+          echo "CARAVEL_TEST_REDIS_TLS_URL=rediss://127.0.0.1:16380/0" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=$TLS_DIR/cert.pem" >> "$GITHUB_ENV"
       - name: Test SQLite and Redis on macOS
         env:
           CARAVEL_TEST_REDIS_URL: redis://127.0.0.1:6379/0

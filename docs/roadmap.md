@@ -95,8 +95,8 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
 * 🔧 **Distribution** (ADR-0022, accepted): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`
   works without `--framework-path`; `v0.1.0` tagged with changelog, provenance attestations and a security-advisory process
 * 🔧 **Operations** (ADR-0023, accepted): ✅ declared cron-style schedules with single-enqueuer locking (M4-20/M4-21);
-  ✅ jobs dashboard in the admin (M4-22): queues/runs/schedules page, superuser retry/cancel with audit; TLS to Redis (`rediss://`,
-  M4-23); MySQL/MariaDB as a third backend (P2, M4-24, needs an ADR)
+  ✅ jobs dashboard in the admin (M4-22): queues/runs/schedules page, superuser retry/cancel with audit; ✅ TLS to Redis
+  (`rediss://`, M4-23); MySQL/MariaDB as a third backend (P2, M4-24, needs an ADR)
 * ⬜ **Evidence**: authenticated admin API benchmarked against an equivalent Django admin; PostgreSQL and write-heavy
   samples; a generated TypeScript client exercised in CI
 
@@ -134,7 +134,7 @@ Goal: an API someone else can depend on.
 ## Now / next / later
 
 * **Now:** review ADR-0024 (M2 is closed; the remaining no-decision task is M4-32, nested relation writes).
-* **Next:** M4-23 (TLS to Redis) is the next gated M4 item; M4-24 (MySQL) needs an
+* **Next:** M4-25 (benchmarks) is the next gated M4 item; M4-24 (MySQL) needs an
   ADR. ADR-0021's remaining tasks (M4-02…08) proceed on the accepted skeleton.
 * **Later:** M5 after at least one M4 item has shipped and `v0.1.0` exists; M6 when there are users.
 

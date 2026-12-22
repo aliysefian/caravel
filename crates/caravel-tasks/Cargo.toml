@@ -14,7 +14,7 @@ apalis = "1"
 apalis-redis = "1"
 axum = { workspace = true }
 chrono = { workspace = true }
-redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager"] }
+redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager", "tokio-rustls-comp"] }
 sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

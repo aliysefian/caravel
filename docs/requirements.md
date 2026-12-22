@@ -27,6 +27,7 @@ Everything above, plus:
 * *Optional:* Docker (or local servers) for PostgreSQL 17 and Redis 7 to run the full test matrix:
   `docker run -d -p 127.0.0.1:15432:5432 -e POSTGRES_USER=caravel -e POSTGRES_PASSWORD=caravel postgres:17-alpine` and
   `docker run -d -p 127.0.0.1:16379:6379 redis:7-alpine`, then set `CARAVEL_TEST_DATABASE_URL` and `CARAVEL_TEST_REDIS_URL`
+  (the `rediss://` tests additionally want `CARAVEL_TEST_REDIS_TLS_URL` + `SSL_CERT_FILE`; see docs/development.md)
 * `curl` — `scripts/smoke.sh`
 * Playwright's Chromium — `npx playwright install chromium` inside `e2e/`
 * Disk: a clean debug + release build of the workspace is several GB in `target/`.
