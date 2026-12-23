@@ -5,7 +5,6 @@ description = "Native REST framework for Caravel: typed DTOs, generic views, Mod
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
 
 [dependencies]
 caravel-core = { workspace = true }

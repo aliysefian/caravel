@@ -5,7 +5,6 @@ description = "Procedural macros for Caravel (independent of every runtime crate
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
 
 [lib]
 proc-macro = true

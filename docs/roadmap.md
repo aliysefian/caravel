@@ -91,11 +91,15 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   ✅ `is_staff` gates the admin (M4-03); ✅ REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
   rate-limited issuance) behind the existing `Authenticator` trait (M4-04); ✅ tokens are manageable in the admin UI and
   CLI (`createtoken`/`revoketoken`/list, secret shown once, M4-05); ✅ admin-issued single-use password-reset tokens
-  (M4-07: hashed at rest, one-hour expiry, single use, audited; email delivery waits for M5-03); optional TOTP deferred
-  (M4-06, open, unscheduled)
+  (M4-07: hashed at rest, one-hour expiry, single use, audited; email delivery waits for M5-03); ✅ own-session
+  management in the admin UI and API (list/revoke own sessions, a revoked session is 401 on its next request, M4-08);
+  optional TOTP deferred (M4-06, open, unscheduled)
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); nested relation writes (explicit, allowlisted)
-* 🔧 **Distribution** (ADR-0022, accepted): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`
-  works without `--framework-path`; `v0.1.0` tagged with changelog, provenance attestations and a security-advisory process
+* 🔧 **Distribution** (ADR-0022, accepted): ✅ `caravel-admin` ships `frontend/dist` (packaging proven with
+  `cargo package --list`) and the release workflow builds the UI before publishing (M4-11; ADR-0022 amended —
+  packaging verifies in debug, so the workflow enforces "no UI, no publish"); ⏸ publish the nine crates in lockstep
+  (M4-12, blocked on crates.io credentials); `caravel new` works without `--framework-path`; `v0.1.0` tagged with
+  changelog, provenance attestations and a security-advisory process
 * 🔧 **Operations** (ADR-0023, accepted): ✅ declared cron-style schedules with single-enqueuer locking (M4-20/M4-21);
   ✅ jobs dashboard in the admin (M4-22): queues/runs/schedules page, superuser retry/cancel with audit; ✅ TLS to Redis
   (`rediss://`, M4-23); MySQL/MariaDB as a third backend (P2, M4-24, needs an ADR)

@@ -5,7 +5,6 @@ description = "Axum building blocks for Caravel: API errors, security headers, r
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
 
 [dependencies]
 caravel-core = { workspace = true }

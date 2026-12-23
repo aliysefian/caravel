@@ -5,7 +5,7 @@ description = "Example Caravel application: a blog with a Post model managed thr
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = false
 
 [dependencies]
 caravel-admin = { workspace = true }

@@ -59,7 +59,7 @@ can be picked up at any time.
 | M4-05 | P1 | ✅ | Token management in the admin UI and CLI (`createtoken`, `revoketoken`, list) | secret shown once; audit entries; Playwright | M4-04 |
 | M4-06 | P1 | ⬜ | Optional TOTP second factor (RFC 6238) | enrolment confirmed with a valid code before activation; hashed recovery codes; login becomes a two-step flow with a short-lived pre-auth state; rate-limited; replay of a used code rejected; e2e | M4-02 |
 | M4-07 | P1 | ✅ | Account recovery: admin-issued single-use reset links | token hashed, expires, single use; audited; email delivery arrives with M5-03 | M4-02 |
-| M4-08 | P2 | ⬜ | Session management UI (list and revoke own sessions) | revoked session is a 401 on its next request | M4-02 |
+| M4-08 | P2 | ✅ | Session management UI (list and revoke own sessions) | revoked session is a 401 on its next request | M4-02 |
 
 > **M4-06 (TOTP) is deferred** (maintainer decision, 2026-12-23): the framework ships one identity story — passwords,
 > sessions, grants and bearer tokens; a second OTP factor is a deployment choice rather than a framework default. The
@@ -70,11 +70,16 @@ can be picked up at any time.
 | ID | P | Status | Task | Done when | Needs |
 |---|---|---|---|---|---|
 | M4-10 | P0 | ✅ | Accept [ADR-0022](adr/0022-release-and-publication.md) | status Accepted; version and MSRV policy written into `CONTRIBUTING.md` | approval |
-| M4-11 | P0 | ⏸ | `caravel-admin` package includes `frontend/dist`; `cargo package --list` proves it | a release workflow builds the UI before `cargo publish --dry-run`; packaging fails if `dist/index.html` is missing | M4-10 |
+| M4-11 | P0 | ✅ | `caravel-admin` package includes `frontend/dist`; `cargo package --list` proves it | a release workflow builds the UI before `cargo publish --dry-run`; packaging fails if `dist/index.html` is missing | M4-10 |
 | M4-12 | P0 | ⏸ | Publish the eight crates in lockstep; `cargo install caravel-cli` | `caravel new demo` (no `--framework-path`) compiles, migrates and serves on a clean machine; `scaffold_e2e` gains a registry-mode variant | M4-11 |
 | M4-13 | P1 | ⏸ | `v0.1.0`: tag, CHANGELOG section, GitHub Release with CLI binaries (Linux x86_64/aarch64, macOS) and build-provenance attestations | release workflow green; `SECURITY.md` names the supported version | M4-12 |
 | M4-14 | P1 | ⏸ | Security advisory process | GitHub private reporting enabled; RustSec advisory template; documented in `SECURITY.md` | M4-10 |
 | M4-15 | P2 | ⬜ | Generated TypeScript client exercised in CI | client generated from the exported document calls the blog API in a test | — |
+
+> **M4-11's "packaging fails if `dist/index.html` is missing"** is enforced by the workflow, not by cargo (verified
+> 2026-12-23): `cargo package` verifies with a *debug* build, so the release-only `build.rs` guard never fires during
+> packaging. `.github/workflows/release.yml` builds the UI, asserts `frontend/dist/index.html`, proves
+> `cargo package --list` carries it, and publishes the nine crates in dependency order (ADR-0022 amended).
 
 ### Operations (ADR-0023 and ADR-0012 follow-up)
 

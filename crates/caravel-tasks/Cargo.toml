@@ -5,7 +5,6 @@ description = "Background jobs for Caravel: thin glue over apalis (Redis-backed)
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
 
 [dependencies]
 caravel-admin = { workspace = true }

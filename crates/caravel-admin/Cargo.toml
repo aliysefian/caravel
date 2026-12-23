@@ -5,9 +5,10 @@ description = "Metadata-driven admin: explicit registry, JSON API, auth, embedde
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
 build = "build.rs"
-# `frontend/dist` is generated (npm run build) and must be present when packaging.
+# `frontend/dist` is generated (npm run build) and gitignored; `include` is what makes
+# `cargo package` see it (cargo applies VCS ignore rules unless `include` is set, ADR-0022).
+include = ["src/**", "build.rs", "tests/**", "frontend/dist/**"]
 
 [dependencies]
 caravel-core = { workspace = true }

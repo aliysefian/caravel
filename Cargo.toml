@@ -19,18 +19,21 @@ version = "0.0.1"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT OR Apache-2.0"
-publish = false
 
+# The framework crates are published together (ADR-0022), so each one carries a
+# version requirement for the others: `cargo package`/`publish` strip the `path`
+# and resolve these from the registry. The release process bumps `[workspace.package].version`
+# and these requirements together. `examples/blog` stays unpublished (its own manifest).
 [workspace.dependencies]
-caravel-core = { path = "crates/caravel-core" }
-caravel-http = { path = "crates/caravel-http" }
-caravel-orm = { path = "crates/caravel-orm" }
-caravel-macros = { path = "crates/caravel-macros" }
-caravel-admin = { path = "crates/caravel-admin" }
-caravel-auth = { path = "crates/caravel-auth" }
-caravel-cli = { path = "crates/caravel-cli" }
-caravel-tasks = { path = "crates/caravel-tasks" }
-caravel-rest = { path = "crates/caravel-rest" }
+caravel-core = { path = "crates/caravel-core", version = "0.0.1" }
+caravel-http = { path = "crates/caravel-http", version = "0.0.1" }
+caravel-orm = { path = "crates/caravel-orm", version = "0.0.1" }
+caravel-macros = { path = "crates/caravel-macros", version = "0.0.1" }
+caravel-admin = { path = "crates/caravel-admin", version = "0.0.1" }
+caravel-auth = { path = "crates/caravel-auth", version = "0.0.1" }
+caravel-cli = { path = "crates/caravel-cli", version = "0.0.1" }
+caravel-tasks = { path = "crates/caravel-tasks", version = "0.0.1" }
+caravel-rest = { path = "crates/caravel-rest", version = "0.0.1" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing", "matched-path"] }

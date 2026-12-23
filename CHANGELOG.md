@@ -8,6 +8,30 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — own-session management (2026-12-23)
+
+* Session self-service (task M4-08): every staff account lists and revokes **its own** sessions, through the admin API
+  (`GET /admin/api/sessions`, `GET/DELETE /admin/api/sessions/{id}`) and the new "My sessions" page in the admin UI.
+  The list is own-sessions-only, oldest first, with a `current` flag on the row the calling request authenticated
+  with; another account's session id is a **404** (existence is not revealed), exactly like the model surface. The
+  lifecycle view never contains the session secret or the CSRF token. `DELETE /sessions/{id}` requires `If-Match`
+  (428 without, 400 malformed, 412 stale, as everywhere) and writes its `session_revoked` audit row (`detail.before` =
+  the revoked row) in the same transaction. Revoking a session makes it a **401 on its very next request** on both
+  SQLite and PostgreSQL; revoking your *current* session signs you out of the UI immediately. No new migration: the
+  endpoint reads and destroys `admin_sessions` rows the login flow already writes.
+
+### Changed — packaging and the release workflow (2026-12-23)
+
+* Distribution groundwork (task M4-11, ADR-0022): the `caravel-admin` package includes `frontend/dist` and its
+  integration tests via `package.include` — `cargo package --list` proves the gitignored dist files ship even though
+  they are not committed. Internal path dependencies now carry version requirements, as packaging needs to resolve
+  them. ADR-0022 is **amended** with what packaging actually enforces: `cargo package` verifies with a *debug* build,
+  so the release-only `build.rs` guard never fires during packaging. The new `.github/workflows/release.yml` (tag
+  `v*` only) builds the UI, asserts `frontend/dist/index.html`, proves the packaged crate carries it, and publishes the
+  nine crates in internal-dependency order (`core`, `macros`, `http`, `orm`, `auth`, `admin`, `tasks`, `rest`, `cli`) —
+  a fresh version of an unpublished internal dependency can never resolve from the registry, so "dry-run everything
+  first" is impossible for the first release of a version.
+
 ### Added — admin-issued single-use password-reset tokens (2026-12-23)
 
 * Account recovery (task M4-07): a superuser can issue a single-use password-reset token for an account
