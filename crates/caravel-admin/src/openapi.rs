@@ -496,6 +496,16 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
                 "type": "object", "properties": { "models": { "type": "array", "items": { "$ref": "#/components/schemas/ModelMeta" } } } } } } },
                            "401": r("Unauthorized") } } }),
     );
+    paths.insert("/sessions".into(), json!({
+        "get": {"tags":["Sessions"],"operationId":"sessions_list","summary":"List your own sessions","security":security(),
+            "responses":{"200":{"description":"Your sessions, oldest first; `current` marks the one this request authenticated with","content":{"application/json":{"schema":{"type":"object","properties":{"results":{"type":"array","items":{"$ref":"#/components/schemas/UserSession"}}}}}}},"401":r("Unauthorized"),"403":r("Forbidden")}}
+    }));
+    paths.insert("/sessions/{id}".into(), json!({
+        "get":{"tags":["Sessions"],"operationId":"sessions_get","summary":"Get one of your sessions and its ETag","security":security(),"parameters":[param_ref("Id")],
+            "responses":{"200":{"description":"Session","content":{"application/json":{"schema":{"$ref":"#/components/schemas/UserSession"}}}},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound")}},
+        "delete":{"tags":["Sessions"],"operationId":"sessions_revoke","summary":"Revoke one of your sessions; its next request is a 401","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
+            "responses":{"204":{"description":"Revoked"},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}
+    }));
 
     for meta in models {
         model_paths(meta, perms, &mut paths, &mut schemas);
@@ -578,6 +588,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
     all_schemas.insert("Grant".into(),json!({"type":"object","required":["model","action"],"properties":{"model":{"type":"string"},"action":{"type":"string","enum":["view","add","change","delete"]}}}));
     all_schemas.insert("Group".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}},"members":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"}}}}}}));
     all_schemas.insert("Token".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"user_id":{"type":"integer"},"name":{"type":"string"},"prefix":{"type":"string","description":"First 8 characters of the secret: a lookup hint, not a credential"},"created_at":{"type":"integer"},"expires_at":{"type":"integer"},"last_used_at":{"type":"integer","nullable":true},"revoked_at":{"type":"integer","nullable":true}}}));
+    all_schemas.insert("UserSession".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"created_at":{"type":"integer"},"last_seen_at":{"type":"integer"},"expires_at":{"type":"integer"},"current":{"type":"boolean","description":"True for the session the calling request authenticated with"}}}));
     all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
     let mut model_meta_schema = json!({
         "type": "object", "properties": {

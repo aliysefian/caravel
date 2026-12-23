@@ -91,6 +91,20 @@ themselves authenticate with a session: bearer headers on `/admin/` routes are i
 Expiry is absolute (`created_at + ttl_seconds`); an expired token is **401** and audited (`token_expired_use`), while
 use after revocation is **401** without an audit row (ADR-0021). Failed lookups are rate-limited, not audited.
 
+## Own sessions (every staff account)
+
+Session self-service (M4-08): every staff account lists and revokes **its own** sessions — there is no cross-account
+view, and another account's session id is **404** (existence is not revealed), exactly like the model surface.
+
+| Method & path | Body / headers | Response |
+|---|---|---|
+| `GET /sessions` | session | `{"results":[{id,created_at,last_seen_at,expires_at,current}]}`, oldest first; `current` marks the session the calling request authenticated with |
+| `GET /sessions/{id}` | session | the session's lifecycle view + current `ETag`; **404** when missing or belonging to another account |
+| `DELETE /sessions/{id}` | CSRF + `If-Match` | **204**; the revoked session is **401** on its very next request. Revoking your *current* session is allowed: it signs you out here and now. A replayed `DELETE` is **404** (the row is destroyed, not marked) |
+
+The lifecycle view never contains the session secret or the CSRF token. Revocation is audited as `session_revoked`
+(`detail.before` = the revoked row's lifecycle), in the same transaction as the delete.
+
 ## Models
 
 | Method & path | Response |
@@ -164,7 +178,8 @@ Events: `login`, `login_failed`, `logout`, `create` (`detail.after`), `update` (
 `delete` (`detail.before`), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`,
 `group_created`, `group_deleted`, `group_updated` (admin API: `detail.before` / `detail.after`),
 `group_permission_granted` (`detail.actions`), `group_permission_revoked` (`detail.actions`), `group_joined`,
-`group_left` (CLI), `token_created`, `token_revoked` (admin API: `detail.before`), `token_expired_use`.
+`group_left` (CLI), `token_created`, `token_revoked` (admin API: `detail.before`), `token_expired_use`,
+`session_revoked` (admin API: `detail.before`).
 Long string values are clipped to 1000 characters. Passwords and tokens are never recorded.
 
 ## OpenAPI and Swagger UI

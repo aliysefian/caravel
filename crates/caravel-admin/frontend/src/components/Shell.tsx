@@ -7,6 +7,7 @@ import { GroupsPage } from '@/components/GroupsPage'
 import { JobsPage } from '@/components/JobsPage'
 import { ModelPage } from '@/components/ModelPage'
 import { PasswordDialog } from '@/components/PasswordDialog'
+import { SessionsPage } from '@/components/SessionsPage'
 import { TokensPage } from '@/components/TokensPage'
 import { UsersPage } from '@/components/UsersPage'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -23,6 +24,7 @@ const USERS_ROUTE = '_/users'
 const GROUPS_ROUTE = '_/groups'
 const TOKENS_ROUTE = '_/tokens'
 const JOBS_ROUTE = '_/jobs'
+const SESSIONS_ROUTE = '_/sessions'
 
 function Nav({
   models,
@@ -37,6 +39,8 @@ function Nav({
 }) {
   const items = [
     ...models.map((m) => ({ key: m.slug, label: m.verbose_name_plural })),
+    // Personal, not superuser-gated: every staff account manages own sessions.
+    { key: SESSIONS_ROUTE, label: 'My sessions' },
     ...(showAudit ? [{ key: AUDIT_ROUTE, label: 'Audit log' }] : []),
     ...(showAudit ? [{ key: USERS_ROUTE, label: 'Users and permissions' }] : []),
     ...(showAudit ? [{ key: GROUPS_ROUTE, label: 'Groups' }] : []),
@@ -70,17 +74,19 @@ export function Shell({ username }: { username: string }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [passwordOpen, setPasswordOpen] = useState(false)
   const models = useQuery({ queryKey: ['models'], queryFn: api.models })
+  const signOutLocally = () => {
+    // Drop cached data first, then flip the (still observed) session query,
+    // so App re-renders to the login screen. qc.clear() would detach it.
+    qc.removeQueries({ queryKey: ['records'] })
+    qc.removeQueries({ queryKey: ['record'] })
+    qc.removeQueries({ queryKey: ['choices'] })
+    qc.removeQueries({ queryKey: ['models'] })
+    qc.removeQueries({ queryKey: ['sessions'] })
+    qc.setQueryData(['session'], null)
+  }
   const logout = useMutation({
     mutationFn: api.logout,
-    onSettled: () => {
-      // Drop cached data first, then flip the (still observed) session query,
-      // so App re-renders to the login screen. qc.clear() would detach it.
-      qc.removeQueries({ queryKey: ['records'] })
-      qc.removeQueries({ queryKey: ['record'] })
-      qc.removeQueries({ queryKey: ['choices'] })
-      qc.removeQueries({ queryKey: ['models'] })
-      qc.setQueryData(['session'], null)
-    },
+    onSettled: signOutLocally,
   })
 
   const list = models.data?.models ?? []
@@ -91,9 +97,23 @@ export function Shell({ username }: { username: string }) {
   const groupsActive = isSuper && route.slug === GROUPS_ROUTE
   const tokensActive = isSuper && route.slug === TOKENS_ROUTE
   const jobsActive = isSuper && route.slug === JOBS_ROUTE
-  const special = auditActive || usersActive || groupsActive || tokensActive || jobsActive
+  // Own sessions are personal: every staff account has this page, no gate.
+  const sessionsActive = route.slug === SESSIONS_ROUTE
+  const special = auditActive || usersActive || groupsActive || tokensActive || jobsActive || sessionsActive
   const active = special ? undefined : (list.find((m) => m.slug === route.slug) ?? list[0])
-  const activeKey = auditActive ? AUDIT_ROUTE : usersActive ? USERS_ROUTE : groupsActive ? GROUPS_ROUTE : tokensActive ? TOKENS_ROUTE : jobsActive ? JOBS_ROUTE : (active?.slug ?? '')
+  const activeKey = auditActive
+    ? AUDIT_ROUTE
+    : usersActive
+      ? USERS_ROUTE
+      : groupsActive
+        ? GROUPS_ROUTE
+        : tokensActive
+          ? TOKENS_ROUTE
+          : jobsActive
+            ? JOBS_ROUTE
+            : sessionsActive
+              ? SESSIONS_ROUTE
+              : (active?.slug ?? '')
 
   const select = (slug: string) => {
     navigate(slug)
@@ -161,6 +181,8 @@ export function Shell({ username }: { username: string }) {
             <TokensPage />
           ) : jobsActive ? (
             <JobsPage />
+          ) : sessionsActive ? (
+            <SessionsPage onCurrentRevoked={signOutLocally} />
           ) : active ? (
             <ModelPage
               key={active.slug}

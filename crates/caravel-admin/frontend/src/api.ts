@@ -154,6 +154,19 @@ export interface AdminToken {
   revoked_at: number | null
 }
 
+/**
+ * One of the caller's own admin sessions (M4-08). A lifecycle view only — the
+ * session secret and the CSRF token never appear in it.
+ */
+export interface AdminSession {
+  id: number
+  created_at: number
+  last_seen_at: number
+  expires_at: number
+  /** True for the session the current request authenticated with. */
+  current: boolean
+}
+
 /** A record together with the ETag that must accompany any update or delete of it. */
 export interface Versioned {
   record: RecordData
@@ -386,6 +399,13 @@ export const api = {
   },
   /** The ETag comes from the single-token GET (the list endpoint carries none). */
   revokeToken: (id: number, etag: string) => request<void>('DELETE', `/tokens/${id}`, undefined, etag),
+  sessions: () => request<{ results: AdminSession[] }>('GET', '/sessions'),
+  async adminSession(id: number): Promise<{ session: AdminSession; etag: string }> {
+    const r = await requestRaw<AdminSession>('GET', `/sessions/${id}`)
+    return { session: r.data, etag: r.etag }
+  },
+  /** The ETag comes from the single-session GET (the list endpoint carries none). */
+  revokeSession: (id: number, etag: string) => request<void>('DELETE', `/sessions/${id}`, undefined, etag),
   async account(): Promise<string> {
     return (await requestRaw<AdminUser>('GET', '/account')).etag
   },

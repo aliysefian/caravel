@@ -20,6 +20,7 @@ mod maintenance;
 pub mod openapi;
 mod reset_api;
 mod session;
+mod session_api;
 mod site;
 mod token_api;
 
