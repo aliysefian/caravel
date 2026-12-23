@@ -3,6 +3,7 @@ use serde::Serialize;
 /// Logical type of a model field, as understood by the admin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum FieldKind {
     Integer,
     /// Single-line string; requires `max_length`.

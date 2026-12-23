@@ -62,6 +62,36 @@ CI runs the same commands ([.github/workflows/ci.yml](.github/workflows/ci.yml))
 * Once published: never rename an applied migration and never break a published API without a minor bump.
   `SECURITY.md` names the supported versions.
 
+## Public API stability and deprecation (M6-01)
+
+The public surface is everything `pub` that a project depending on the framework crates can reach. The rules
+that keep additions non-breaking:
+
+* **Open sets are `#[non_exhaustive]`.** Every enum whose variant set may grow carries the attribute: all error
+  types (`AdapterError`, `ApiError`, `BindError`, `RestError`, `BuildError`, `AuthError`, `TokenError`,
+  `GroupError`, `ResetError`, `PermissionError`, `CliError`, `ScaffoldError`, `RegisterError`, `TaskError`,
+  `CronError`), the field vocabulary (`FieldKind`, `FilterOperator`, `FilterOp`), the permission vocabulary
+  (`Action`, `Grant`, `Operation`) and the CLI commands (`Command`, `OpenapiCommand`). Adding a variant to one
+  of these is a **minor** release; downstream code matching them must already carry a wildcard arm, and every
+  cross-crate match in this repository does.
+* **Closed enums stay exhaustive.** `SortDirection`, `RowOp`, `PayloadMode`, `Patch`, `IfMatch`, `TrailingSlash`,
+  `DocsAccess` and `Scope` have mathematically closed variant sets; adding a variant to any of them is a breaking
+  change and needs an ADR first.
+* **Config structs grow behind `Default`.** `AdminConfig` is `#[non_exhaustive]`: build it with
+  `AdminConfig::default()` and set the fields — struct literals are a compile error outside the defining crate,
+  now and forever. Metadata structs (`ModelMeta`, `FieldMeta`) are constructed only by the derive macro, which
+  ships in lockstep with the crate that defines them; application code never literals them.
+* **Extension-point traits stay open.** `ModelAdapter`, `RowPolicy`, `Authenticator`, `AuditSink`, `RateLimit`,
+  `Project`, `AdminModel`, `Validate`, `Permission`, `ModelResource`, `Pagination`, `ActionInput` and
+  `ActionOutput` are seams for application code (ADR-0004, ADR-0021, ADR-0023). Never seal one and never add a
+  *required* method to it: grow the surface with a new trait or a defaulted method instead.
+* **Deprecation.** Anything removed or changed incompatibly is first marked `#[deprecated]` (or announced in the
+  CHANGELOG) for at least one minor release, with a migration note. Removal never happens in the same release
+  that announces the deprecation.
+* **Enforcement.** The CI `semver` job runs `cargo semver-checks` against the latest `v*` tag (pinned to a
+  known-good version, forced to a minor release type so checks run even without a version bump); it skips until
+  the first release tag exists (M4-13). A breaking change that reaches `main` without an ADR fails that job.
+
 ## Commits and pull requests
 
 * Small, focused commits with a message that explains *why*.

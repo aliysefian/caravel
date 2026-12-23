@@ -129,8 +129,9 @@ the admin and REST unchanged behind it.
 
 Goal: an API someone else can depend on.
 
-* ⬜ Public API review and freeze (`#[non_exhaustive]`, sealed traits where needed), documented deprecation policy,
-  MSRV policy applied in practice
+* ✅ Public API review and freeze (`#[non_exhaustive]` on every open enum — error types, field/filter and permission
+  vocabularies, CLI commands; `AdminConfig` behind `Default`; extension-point traits stay open), deprecation policy
+  in CONTRIBUTING.md, `cargo semver-checks` in CI (skips until the first tag); MSRV policy applied in practice
 * ⬜ Independent security review / penetration test of the admin, REST and auth surfaces; fixes shipped
 * ⬜ Field-level permissions and time-limited grants; composite / application-assigned primary keys (or a documented "never")
 * ⬜ Plugin points (admin pages, CLI subcommands, REST authenticators) — explicit registration, still no global registries

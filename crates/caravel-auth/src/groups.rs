@@ -25,6 +25,7 @@ use crate::auth::{self, user};
 use crate::permissions::Action;
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum GroupError {
     #[error("no such group '{0}'")]
     NoSuchGroup(String),

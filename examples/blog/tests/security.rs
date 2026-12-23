@@ -443,7 +443,10 @@ async fn login_logout_and_session_cookie_attributes() {
 
 #[tokio::test]
 async fn secure_flag_when_configured() {
-    let app = TestApp::with_config(AdminConfig { secure_cookies: true, ..Default::default() }).await;
+    // `AdminConfig` is `#[non_exhaustive]`: build it from `Default` and set the fields.
+    let mut cfg = AdminConfig::default();
+    cfg.secure_cookies = true;
+    let app = TestApp::with_config(cfg).await;
     let r = app.login_as("admin", PASSWORD, "10.0.0.1:1").await;
     assert!(r.headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("; Secure"));
 }
@@ -604,12 +607,11 @@ async fn cross_origin_requests_are_rejected() {
 
 #[tokio::test]
 async fn login_is_rate_limited_per_user_and_per_ip() {
-    let cfg = AdminConfig {
-        login_attempts_per_user: 3,
-        login_attempts_per_ip: 6,
-        login_window: Duration::from_secs(600),
-        ..Default::default()
-    };
+    // `AdminConfig` is `#[non_exhaustive]`: build it from `Default` and set the fields.
+    let mut cfg = AdminConfig::default();
+    cfg.login_attempts_per_user = 3;
+    cfg.login_attempts_per_ip = 6;
+    cfg.login_window = Duration::from_secs(600);
     let app = TestApp::with_config(cfg).await;
 
     // Per user, even when the attacker rotates source addresses.

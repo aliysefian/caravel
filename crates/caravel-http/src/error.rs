@@ -13,6 +13,7 @@ use serde_json::json;
 /// `Internal` never carries detail: it is logged where it happens and the
 /// client only ever sees a generic message.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ApiError {
     Validation(ValidationErrors),
     BadRequest(String),
@@ -40,6 +41,9 @@ impl From<AdapterError> for ApiError {
             AdapterError::BadRequest(m) => ApiError::BadRequest(m),
             // Already logged by the adapter; deliberately drop the detail.
             AdapterError::Internal(_) => ApiError::Internal,
+            // `AdapterError` is `#[non_exhaustive]`: a variant added in a future framework release
+            // must fail closed here, never leak detail.
+            _ => ApiError::Internal,
         }
     }
 }

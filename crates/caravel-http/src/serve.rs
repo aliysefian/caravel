@@ -4,6 +4,7 @@ use axum::Router;
 use tokio::net::TcpListener;
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum BindError {
     #[error(
         "refusing to bind to non-loopback address {0}: the admin has no TLS of its own. \

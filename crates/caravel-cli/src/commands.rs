@@ -12,6 +12,7 @@ use sea_orm_migration::{MigrationStatus, MigratorTrait};
 use crate::{Cli, Command, OpenapiCommand, Project};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum CliError {
     #[error("database: {0}")]
     Db(#[from] sea_orm::DbErr),
@@ -75,13 +76,11 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
                 redis::Client::open(url.as_str())
                     .map_err(|e| CliError::Input(format!("invalid --redis-url: {e}")))?;
             }
-            let config = AdminConfig {
-                secure_cookies: behind_tls_proxy,
-                trusted_origins,
-                redis_url,
-                queue_namespace,
-                ..Default::default()
-            };
+            let mut config = AdminConfig::default();
+            config.secure_cookies = behind_tls_proxy;
+            config.trusted_origins = trusted_origins;
+            config.redis_url = redis_url;
+            config.queue_namespace = queue_namespace;
             let app = P::router(db, config);
             caravel_http::serve(addr, behind_tls_proxy, app).await?;
             Ok(())

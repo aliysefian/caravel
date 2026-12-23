@@ -34,6 +34,7 @@ pub use maintenance::{MaintenanceOptions, PruneAuditLog, PurgeExpiredSessions, r
 pub use scheduler::{DeclaredSchedule, ScheduleEnqueue, run_scheduler};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum TaskError {
     #[error("redis: {0}")]
     Redis(String),

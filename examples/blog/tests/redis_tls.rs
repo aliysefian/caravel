@@ -19,13 +19,13 @@ fn tls_url() -> Option<String> {
 }
 
 fn config(url: &str, prefix: &str) -> AdminConfig {
-    AdminConfig {
-        redis_url: Some(url.to_owned()),
-        redis_prefix: prefix.to_owned(),
-        login_attempts_per_user: 3,
-        login_attempts_per_ip: 1000,
-        ..Default::default()
-    }
+    // `AdminConfig` is `#[non_exhaustive]`: build it from `Default` and set the fields.
+    let mut config = AdminConfig::default();
+    config.redis_url = Some(url.to_owned());
+    config.redis_prefix = prefix.to_owned();
+    config.login_attempts_per_user = 3;
+    config.login_attempts_per_ip = 1000;
+    config
 }
 
 #[tokio::test]

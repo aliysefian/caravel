@@ -8,6 +8,22 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — public API freeze and deprecation policy (2026-12-23)
+
+* M6-01: the public API surface is audited and frozen. Every open enum is `#[non_exhaustive]`: all error types
+  (`AdapterError`, `ApiError`, `BindError`, `RestError`, `BuildError`, `AuthError`, `TokenError`, `GroupError`,
+  `ResetError`, `PermissionError`, `CliError`, `ScaffoldError`, `RegisterError`, `TaskError`, `CronError`), the
+  field/filter vocabulary (`FieldKind`, `FilterOperator`, `FilterOp`), the permission vocabulary (`Action`,
+  `Grant`, `Operation`) and the CLI commands (`Command`, `OpenapiCommand`). Adding a variant to one of these is a
+  minor release; downstream matches must carry wildcard arms (every cross-crate match in the repository does).
+  Closed enums (`SortDirection`, `RowOp`, `PayloadMode`, `Patch`, `IfMatch`, `TrailingSlash`, `DocsAccess`,
+  `Scope`) stay exhaustive by design. `AdminConfig` is `#[non_exhaustive]`: build it with
+  `AdminConfig::default()` and set the fields. Extension-point traits (`ModelAdapter`, `RowPolicy`,
+  `Authenticator`, `AuditSink`, `RateLimit`, `Project`, `AdminModel`, `Validate`, `Permission`, `ModelResource`,
+  `Pagination`, `ActionInput`, `ActionOutput`) stay open seams; the full policy is in CONTRIBUTING.md. CI gained a
+  `semver` job running `cargo semver-checks` against the latest `v*` tag (it skips until the first release tag
+  exists).
+
 ### Added — nested relation writes (2026-12-23)
 
 * A parent model may declare child records it accepts in the create body with the repeatable struct attribute

@@ -54,6 +54,9 @@ fn group_error(e: GroupError) -> ApiError {
         GroupError::NoSuchGroup(_) => ApiError::NotFound,
         GroupError::NoSuchUser(_) => ApiError::BadRequest("Unknown user.".into()),
         GroupError::Db(e) => internal(e),
+        // `GroupError` is `#[non_exhaustive]`: a variant added in a future framework release must
+        // fail closed (logged, generic 500), never leak detail.
+        _ => internal(e),
     }
 }
 

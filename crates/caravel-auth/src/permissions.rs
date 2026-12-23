@@ -14,6 +14,7 @@ use sea_orm::{ActiveValue::Set, DatabaseConnection, QueryFilter, TransactionTrai
 use crate::auth::user;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum Action {
     View,
     Add,
@@ -133,6 +134,7 @@ pub async fn load(db: &DatabaseConnection, u: &user::Model) -> Result<Permission
 }
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum PermissionError {
     #[error("no such user '{0}'")]
     NoSuchUser(String),

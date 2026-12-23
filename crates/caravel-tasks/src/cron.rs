@@ -33,6 +33,7 @@ pub struct CronExpr {
 /// Why an expression failed to parse.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid cron expression {expression:?}: {reason}")]
+#[non_exhaustive]
 pub struct CronError {
     pub expression: String,
     pub reason: String,

@@ -32,6 +32,7 @@ use crate::schema::Schemas;
 use crate::{RestError, ViewSet, viewset::ModelResource};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum BuildError {
     #[error("route conflict: {method} {path} is registered more than once")]
     RouteConflict { method: String, path: String },

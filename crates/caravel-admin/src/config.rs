@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AdminConfig {
     /// Set the `Secure` cookie attribute. Must be true whenever the admin is
     /// reached over HTTPS (i.e. behind a TLS-terminating proxy).

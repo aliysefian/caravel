@@ -25,6 +25,7 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, 
 pub const RESET_TTL_SECS: i64 = 3_600;
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ResetError {
     #[error("database error: {0}")]
     Db(#[from] DbErr),

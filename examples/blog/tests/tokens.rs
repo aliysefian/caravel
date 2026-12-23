@@ -468,7 +468,10 @@ async fn non_superusers_cannot_manage_tokens() {
 
 #[tokio::test]
 async fn issuance_and_failed_lookups_are_rate_limited() {
-    let app = TestApp::with_config(AdminConfig { login_attempts_per_ip: 3, ..AdminConfig::default() }).await;
+    // `AdminConfig` is `#[non_exhaustive]`: build it from `Default` and set the fields.
+    let mut config = AdminConfig::default();
+    config.login_attempts_per_ip = 3;
+    let app = TestApp::with_config(config).await;
     let admin = app.login().await;
     let ip_a = "10.9.8.7:4321";
     let ip_b = "10.9.8.8:4321";

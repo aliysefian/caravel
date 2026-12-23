@@ -45,6 +45,7 @@ impl ValidationErrors {
 
 /// Failure of a CRUD operation. Variants map to HTTP statuses in the admin.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum AdapterError {
     #[error("validation failed")]
     Validation(ValidationErrors),

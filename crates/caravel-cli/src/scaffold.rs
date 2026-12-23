@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ScaffoldError {
     #[error("invalid project name '{0}': use lowercase letters, digits, '-' and '_', starting with a letter")]
     InvalidName(String),

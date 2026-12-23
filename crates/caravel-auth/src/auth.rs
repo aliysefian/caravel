@@ -72,6 +72,7 @@ pub mod session {
 }
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum AuthError {
     #[error("{0}")]
     Invalid(String),

@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 pub const PROBLEM_CONTENT_TYPE: &str = "application/problem+json";
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum RestError {
     /// 400: malformed request (bad JSON, bad query parameter, unknown filter/ordering field ...).
     #[error("invalid request: {0}")]
@@ -216,6 +217,9 @@ impl From<AdapterError> for RestError {
             AdapterError::BadRequest(m) => Self::InvalidRequest(m),
             AdapterError::Conflict => Self::PreconditionFailed,
             AdapterError::Internal(_) => Self::Internal,
+            // `AdapterError` is `#[non_exhaustive]`: a variant added in a future framework release
+            // must fail closed, never leak detail.
+            _ => Self::Internal,
         }
     }
 }
@@ -235,6 +239,9 @@ impl From<ApiError> for RestError {
             ApiError::PayloadTooLarge => Self::PayloadTooLarge,
             ApiError::UnsupportedMediaType => Self::UnsupportedMediaType,
             ApiError::Internal => Self::Internal,
+            // `ApiError` is `#[non_exhaustive]`: a variant added in a future framework release must
+            // fail closed, never leak detail.
+            _ => Self::Internal,
         }
     }
 }

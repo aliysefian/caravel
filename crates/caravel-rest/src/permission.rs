@@ -8,6 +8,7 @@ use caravel_http::Principal;
 
 /// What the caller is trying to do. Drives both policies and the model grant that is required.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Operation {
     List,
     Retrieve,
@@ -27,6 +28,7 @@ pub enum Operation {
 
 /// The admin's four model grants, shared by admin and REST.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Grant {
     View,
     Add,

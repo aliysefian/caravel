@@ -14,6 +14,7 @@ pub enum SortDirection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FilterOperator {
     Exact,
     Gte,

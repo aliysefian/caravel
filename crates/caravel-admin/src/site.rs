@@ -16,6 +16,7 @@ use crate::tokens::BearerAuthenticator;
 use crate::{AdminConfig, api, assets};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum RegisterError {
     #[error("a model with slug '{0}' is already registered")]
     DuplicateSlug(&'static str),

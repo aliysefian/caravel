@@ -76,16 +76,15 @@ async fn dashboard_shows_runs_and_is_superuser_only() {
         return;
     };
     let ns = namespace("jobs-api");
-    let app = TestApp::with_config(AdminConfig {
-        redis_url: Some(url.clone()),
-        // A private limiter namespace (the pattern redis.rs uses): the login and mutation
-        // budgets are keyed by prefix, so a test must never inherit one spent by an
-        // earlier run against the same Redis.
-        redis_prefix: ns.clone(),
-        queue_namespace: ns.clone(),
-        ..Default::default()
-    })
-    .await;
+    // `AdminConfig` is `#[non_exhaustive]`: build it from `Default` and set the fields.
+    let mut config = AdminConfig::default();
+    config.redis_url = Some(url.clone());
+    // A private limiter namespace (the pattern redis.rs uses): the login and mutation
+    // budgets are keyed by prefix, so a test must never inherit one spent by an
+    // earlier run against the same Redis.
+    config.redis_prefix = ns.clone();
+    config.queue_namespace = ns.clone();
+    let app = TestApp::with_config(config).await;
     let admin = app.login().await;
     let ctx = TaskContext::new(app.db.clone(), url).with_namespace(ns.clone());
 
@@ -214,16 +213,15 @@ async fn mutations_are_guarded_and_versioned() {
         return;
     };
     let ns = namespace("jobs-mut");
-    let app = TestApp::with_config(AdminConfig {
-        redis_url: Some(url.clone()),
-        // A private limiter namespace (the pattern redis.rs uses): the login and mutation
-        // budgets are keyed by prefix, so a test must never inherit one spent by an
-        // earlier run against the same Redis.
-        redis_prefix: ns.clone(),
-        queue_namespace: ns.clone(),
-        ..Default::default()
-    })
-    .await;
+    // `AdminConfig` is `#[non_exhaustive]`: build it from `Default` and set the fields.
+    let mut config = AdminConfig::default();
+    config.redis_url = Some(url.clone());
+    // A private limiter namespace (the pattern redis.rs uses): the login and mutation
+    // budgets are keyed by prefix, so a test must never inherit one spent by an
+    // earlier run against the same Redis.
+    config.redis_prefix = ns.clone();
+    config.queue_namespace = ns.clone();
+    let app = TestApp::with_config(config).await;
     let admin = app.login().await;
     let ctx = TaskContext::new(app.db.clone(), url).with_namespace(ns.clone());
 
@@ -456,16 +454,15 @@ async fn mutations_are_rate_limited_per_user() {
         return;
     };
     let ns = namespace("jobs-rate");
-    let app = TestApp::with_config(AdminConfig {
-        redis_url: Some(url.clone()),
-        // A private limiter namespace (the pattern redis.rs uses): the login and mutation
-        // budgets are keyed by prefix, so a test must never inherit one spent by an
-        // earlier run against the same Redis.
-        redis_prefix: ns.clone(),
-        queue_namespace: ns.clone(),
-        ..Default::default()
-    })
-    .await;
+    // `AdminConfig` is `#[non_exhaustive]`: build it from `Default` and set the fields.
+    let mut config = AdminConfig::default();
+    config.redis_url = Some(url.clone());
+    // A private limiter namespace (the pattern redis.rs uses): the login and mutation
+    // budgets are keyed by prefix, so a test must never inherit one spent by an
+    // earlier run against the same Redis.
+    config.redis_prefix = ns.clone();
+    config.queue_namespace = ns.clone();
+    let app = TestApp::with_config(config).await;
     let admin = app.login().await;
 
     // No worker ever registers a queue in this namespace, so every request is refused with 404 —

@@ -40,6 +40,7 @@ pub const DEFAULT_TTL_SECS: i64 = 7_776_000;
 const LAST_USED_INTERVAL_SECS: i64 = 60;
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum TokenError {
     #[error("no such token {0}")]
     NoSuchToken(i32),

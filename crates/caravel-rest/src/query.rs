@@ -481,6 +481,7 @@ fn truncate(s: &str) -> String {
 // ----- filtering / ordering / search --------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FilterOp {
     Exact,
     Gt,
@@ -719,6 +720,9 @@ impl QuerySpec {
                 FieldKind::Enum => json!({"type": "string", "maxLength": MAX_FILTER_VALUE_CHARS}),
                 FieldKind::Uuid => json!({"type": "string", "format": "uuid"}),
                 FieldKind::Json => json!({"type": "string", "description": "A JSON-encoded value."}),
+                // `FieldKind` is `#[non_exhaustive]`: document an unknown kind permissively as a
+                // string; server-side validation stays the authority.
+                _ => json!({"type": "string"}),
             };
             for op in &f.ops {
                 let name = if *op == FilterOp::Exact {
@@ -791,6 +795,9 @@ fn parse_value(spec: &FilterField, raw: &str) -> Result<Value, RestError> {
         FieldKind::Json => serde_json::from_str(raw)
             .map(|value| Value::Json(Some(Box::new(value))))
             .map_err(|_| RestError::invalid(format!("Filter '{}' expects JSON.", spec.name))),
+        // `FieldKind` is `#[non_exhaustive]`: a kind added in a future framework release must fail
+        // closed here rather than silently accept any input.
+        _ => Err(RestError::invalid(format!("Filter '{}' has an unsupported value type.", spec.name))),
     }
 }
 

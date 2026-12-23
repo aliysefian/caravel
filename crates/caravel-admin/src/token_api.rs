@@ -57,6 +57,9 @@ fn token_error(e: TokenError) -> ApiError {
         }
         TokenError::NoSuchToken(_) => ApiError::NotFound,
         TokenError::Db(e) => internal(e),
+        // `TokenError` is `#[non_exhaustive]`: a variant added in a future framework release must
+        // fail closed (logged, generic 500), never leak detail.
+        _ => internal(e),
     }
 }
 

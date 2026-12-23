@@ -87,6 +87,7 @@ pub struct Cli {
 }
 
 #[derive(Subcommand)]
+#[non_exhaustive]
 pub enum Command {
     /// Apply all pending migrations (explicit, version-controlled; never destructive on its own).
     Migrate {
@@ -259,6 +260,7 @@ pub enum Command {
 }
 
 #[derive(Subcommand)]
+#[non_exhaustive]
 pub enum OpenapiCommand {
     /// Print the OpenAPI document (JSON), or write it to a file. Needs no database.
     Export {

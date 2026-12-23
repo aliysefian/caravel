@@ -82,6 +82,14 @@ impl<M> SeaAdapter<M> {
                 FilterOperator::Exact => select.filter(col.is_in(values)),
                 FilterOperator::Gte => select.filter(col.gte(values[0].clone())),
                 FilterOperator::Lte => select.filter(col.lte(values[0].clone())),
+                // `FilterOperator` is `#[non_exhaustive]`: a variant added in a future framework
+                // release must fail closed, never silently drop the filter.
+                _ => {
+                    return Err(AdapterError::BadRequest(format!(
+                        "unsupported filter operator for field '{}'",
+                        filter.field
+                    )));
+                }
             };
         }
 

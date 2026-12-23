@@ -161,7 +161,7 @@ fn build_plan(
     }
 
     for model in &ordered {
-        plan.up.push(create_table(model));
+        plan.up.push(create_table(model)?);
     }
     for model in &ordered {
         for fields in unique_indexes(model) {
@@ -178,7 +178,7 @@ fn build_plan(
     for model in models.iter().filter(|model| !missing.contains(model.table.as_str())) {
         let schema =
             schemas.get(&model.table).and_then(Option::as_ref).expect("non-missing table has a schema");
-        diff_existing(model, schema, &mut plan);
+        diff_existing(model, schema, &mut plan)?;
     }
     Ok(plan)
 }
@@ -210,11 +210,11 @@ fn order_missing_tables<'a>(
     Ok(ordered)
 }
 
-fn diff_existing(model: &RegisteredModel, schema: &TableSchema, plan: &mut Plan) {
+fn diff_existing(model: &RegisteredModel, schema: &TableSchema, plan: &mut Plan) -> Result<(), CliError> {
     for field in model.meta.fields {
         match schema.columns.iter().find(|column| column.name == field.name) {
             None if field.nullable && !field.unique && field.foreign_key.is_none() && !field.primary_key => {
-                plan.up.push(add_column(&model.table, field));
+                plan.up.push(add_column(&model.table, field)?);
                 plan.down.insert(0, drop_column(&model.table, field.name));
             }
             None => plan.review.push(format!(
@@ -254,6 +254,7 @@ fn diff_existing(model: &RegisteredModel, schema: &TableSchema, plan: &mut Plan)
             plan.review.push(format!("{} needs a unique index on ({})", model.table, fields.join(", ")));
         }
     }
+    Ok(())
 }
 
 fn compare_column(model: &RegisteredModel, field: &FieldMeta, column: &ColumnSchema, plan: &mut Plan) {
@@ -299,6 +300,9 @@ fn type_matches(field: &FieldMeta, column: &ColumnSchema) -> bool {
         FieldKind::Enum => base.contains("char") || base.contains("text") || base.contains("string"),
         FieldKind::Uuid => base.contains("uuid") || base.contains("blob"),
         FieldKind::Json => base.contains("json") || base.contains("text"),
+        // `FieldKind` is `#[non_exhaustive]`: an unknown kind cannot be verified, so report it as
+        // differing and let the review list force a manual look.
+        _ => false,
     }
 }
 
@@ -325,13 +329,14 @@ fn has_unique(indexes: &[Vec<String>], fields: &[&str]) -> bool {
     })
 }
 
-fn create_table(model: &RegisteredModel) -> String {
+fn create_table(model: &RegisteredModel) -> Result<String, CliError> {
     let mut out = format!(
         "        m.create_table(\n            Table::create()\n                .table(Alias::new({:?}))\n",
         model.table
     );
     for field in model.meta.fields {
-        let _ = writeln!(out, "                .col({})", column(field));
+        let column_def = column(field)?;
+        let _ = writeln!(out, "                .col({column_def})");
     }
     for field in model.meta.fields {
         if let Some(fk) = field.foreign_key {
@@ -343,14 +348,14 @@ fn create_table(model: &RegisteredModel) -> String {
         }
     }
     out.push_str("                .to_owned(),\n        ).await?;\n");
-    out
+    Ok(out)
 }
 
-fn add_column(table: &str, field: &FieldMeta) -> String {
-    format!(
+fn add_column(table: &str, field: &FieldMeta) -> Result<String, CliError> {
+    Ok(format!(
         "        m.alter_table(\n            Table::alter()\n                .table(Alias::new({table:?}))\n                .add_column({})\n                .to_owned(),\n        ).await?;\n",
-        column(field)
-    )
+        column(field)?
+    ))
 }
 
 fn drop_column(table: &str, field: &str) -> String {
@@ -396,7 +401,7 @@ fn index_name(table: &str, fields: &[&str]) -> String {
     format!("{}_{hash:016x}", &safe[..46])
 }
 
-fn column(field: &FieldMeta) -> String {
+fn column(field: &FieldMeta) -> Result<String, CliError> {
     let mut out = format!("ColumnDef::new(Alias::new({:?}))", field.name);
     match field.kind {
         FieldKind::Integer => out.push_str(".integer()"),
@@ -422,6 +427,14 @@ fn column(field: &FieldMeta) -> String {
         }
         FieldKind::Uuid => out.push_str(".uuid()"),
         FieldKind::Json => out.push_str(".json_binary()"),
+        // `FieldKind` is `#[non_exhaustive]`: never guess a column type for a kind this version of
+        // the tool does not know; refuse loudly instead of emitting a wrong migration.
+        _ => {
+            return Err(CliError::Input(format!(
+                "field {:?} has kind {:?}, which this version of `caravel makemigrations` does not know; upgrade the framework",
+                field.name, field.kind
+            )));
+        }
     }
     if !field.nullable || field.primary_key {
         out.push_str(".not_null()");
@@ -432,7 +445,7 @@ fn column(field: &FieldMeta) -> String {
     if field.primary_key {
         out.push_str(".primary_key()");
     }
-    out
+    Ok(out)
 }
 
 fn render(name: &str, plan: &Plan) -> String {

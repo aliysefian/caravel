@@ -33,6 +33,9 @@ fn field_schema(f: &FieldMeta) -> Value {
         }),
         FieldKind::Uuid => json!({ "type": "string", "format": "uuid" }),
         FieldKind::Json => json!({}),
+        // `FieldKind` is `#[non_exhaustive]`: document an unknown kind permissively; server-side
+        // validation stays the authority.
+        _ => json!({}),
     };
     if let Some(max) = f.max_length {
         s["maxLength"] = json!(max);

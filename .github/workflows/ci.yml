@@ -153,6 +153,39 @@ jobs:
         working-directory: bench/axum-baseline
         run: cargo test --locked
 
+  semver:
+    name: Public API semver check
+    needs: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The job compares against the latest `v*` tag, so tags must be present.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: semver
+      - uses: actions/download-artifact@v4
+        with:
+          name: admin-ui-dist
+          path: crates/caravel-admin/frontend/dist
+      - name: Install cargo-semver-checks
+        # Pinned: the 0.x CLI flag syntax changed between minor versions (0.52 uses --baseline-rev).
+        run: cargo install cargo-semver-checks --version 0.52.0 --locked
+      - name: Compare the workspace public API against the latest release tag
+        run: |
+          set -euo pipefail
+          latest="$(git tag --list 'v*' --sort=-v:refname | head -1 || true)"
+          if [ -z "$latest" ]; then
+            echo "No v* tag yet (M4-13 cuts v0.1.0): cargo-semver-checks has no baseline to compare against."
+            exit 0
+          fi
+          # --release-type minor: with no version bump between main and the tag the tool would
+          # otherwise skip every check ("no change; assume major"). Forcing a minor release makes
+          # any breaking change fail the job, which is the point of the M6-01 freeze.
+          cargo semver-checks --workspace --baseline-rev "$latest" --release-type minor
+
   release:
     name: Release build + embedded binary smoke test
     needs: frontend
