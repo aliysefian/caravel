@@ -117,9 +117,40 @@ error: String fields must declare `#[admin(max_length = N)]` or `#[admin(text)]`
 Put it back. A string with no stated limit is a decision nobody made, so Caravel does not let you skip it.
 </Aside>
 
+## Register the models
+
+Tell the admin about them in `src/lib.rs`. Add the two modules at the top, and one `register` line per model inside
+`admin_site`, above the `// startapp:admin` comment:
+
+```rust title="mysite/src/lib.rs (excerpt)" ins={1,4,11-12}
+pub mod article;
+pub mod migrator;
+pub mod note;
+pub mod topic;
+
+// ...
+
+pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
+    let site = AdminSite::new(db.clone(), config);
+    let site = site.register(SeaAdapter::<note::Model>::new(db.clone())).expect("unique slugs");
+    let site = site.register(SeaAdapter::<topic::Model>::new(db.clone())).expect("unique slugs");
+    let site = site.register(SeaAdapter::<article::Model>::new(db.clone())).expect("unique slugs");
+    // startapp:admin
+    site
+}
+```
+
+Each adapter owns a clone of the database handle (a cheap, reference-counted pool). The order here is the order of the
+admin's sidebar.
+
 ## Create the tables
 
-Models describe rows; **migrations** create the tables. Write one for each model.
+Models describe rows; **migrations** create the tables. There are two ways to get them. Pick **one** per table:
+
+* **Write them by hand** (Option A, used by the rest of this tutorial).
+* **Generate them** with `makemigrations` (Option B).
+
+### Option A: write them by hand
 
 ```rust title="mysite/src/migrator/m0002_create_topic.rs"
 use sea_orm_migration::prelude::*;
@@ -225,49 +256,58 @@ impl MigratorTrait for Migrator {
 }
 ```
 
-<Why title="Why is the list written by hand?">
-Order matters (articles need topics first), and a migration is a promise about what has been applied to real databases.
-Caravel can generate a starting file with `makemigrations`, but this tutorial writes the two files out so the defaults and
-`ON DELETE RESTRICT` policy are visible. Those are application decisions the generator does not guess. Generation never
-registers or applies a migration, and destructive or application-dependent diffs produce a guarded, non-runnable file.
-Do not run the generator alongside these still-pending hand-written files: it compares models with the live database, not
-with Rust files that have not been applied. See the [migration workflow](/caravel/guides/migrations/).
-</Why>
+### Option B: generate them with `makemigrations`
 
-## Register the models
+`makemigrations` compares the models **registered in `admin_site`** with the **current database**, so register a model
+(above) before you run it. A model file alone is not seen.
 
-Tell the admin about them. Models are registered one by one, exactly as `Note` was:
+For the generator to create the foreign key, first declare it on the field in `src/article.rs`:
 
-```rust title="mysite/src/lib.rs" ins={1,4,19,21-24} del={18}
-pub mod article;
-pub mod migrator;
-pub mod note;
-pub mod topic;
-
-use caravel_admin::{AdminConfig, AdminSite};
-use caravel_orm::SeaAdapter;
-use sea_orm::DatabaseConnection;
-
-pub struct App;
-
-impl caravel_cli::Project for App {
-    type Migrator = migrator::Migrator;
-
-    fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
-        // Only models registered here appear in the admin.
-        AdminSite::new(db.clone(), config)
-            .register(SeaAdapter::<note::Model>::new(db.clone()))
-            .expect("unique slugs")
-            .register(SeaAdapter::<topic::Model>::new(db.clone()))
-            .expect("unique slugs")
-            .register(SeaAdapter::<article::Model>::new(db))
-            .expect("unique slugs")
-    }
-}
+```rust
+#[admin(label = "Topic ID", filterable, fk = "topics")]
+pub topic_id: i32,
 ```
 
-Each adapter owns a clone of the database handle (a cheap, reference-counted pool), which is why `db` becomes `db.clone()`
-for all but the last one. The order here is the order of the admin's sidebar.
+Then generate, from the project directory:
+
+```bash title="Terminal" frame="terminal"
+caravel migrate
+caravel makemigrations --name create_tables
+```
+
+```text
+Wrote src/migrator/m20261223_195217_create_tables.rs
+Register it explicitly in your Migrator:
+  mod m20261223_195217_create_tables;
+  migrations.push(Box::new(m20261223_195217_create_tables::Migration));
+```
+
+The file name carries the time you ran it. Add the two printed lines to `src/migrator.rs`; in a scaffolded project the
+list is called `m`, not `migrations`:
+
+```rust title="mysite/src/migrator.rs (excerpt)"
+mod m0001_create_note;
+mod m20261223_195217_create_tables;
+
+// inside migrations(), above the `// startapp:migration` comment:
+m.push(Box::new(m20261223_195217_create_tables::Migration));
+```
+
+Review the file, then apply it with `caravel migrate`. Run `makemigrations` only once before that: until the migration
+is applied, running it again writes a second file for the same tables.
+
+The generator does not write column defaults or `ON DELETE RESTRICT`; add them to the file before applying it if you
+want them. With `fk` declared, the admin also shows a related-record selector for **Topic ID** instead of a plain number.
+
+`No model changes detected.` means the database already matches every registered model. If you expected a change, check
+that the model is registered in `admin_site`, and that its table was not already created by an earlier migration
+(`caravel migrate --status`).
+
+<Why title="Why does this tutorial write them out?">
+So that the defaults and the `ON DELETE RESTRICT` policy are visible. Those are application decisions the generator does
+not guess. Generation never registers or applies a migration, and destructive or application-dependent diffs produce a
+guarded, non-runnable file. See the [migration workflow](/caravel/guides/migrations/).
+</Why>
 
 ## Prove the models and the tables agree
 
@@ -307,7 +347,7 @@ missing or extra columns, incompatible types, length or precision, nullability, 
 unique indexes. It cannot see `CHECK` constraints, triggers, delete/update actions, or partial/expression indexes.
 </Why>
 
-Now break it on purpose. In `m0002_create_topic.rs` change `string_len(60)` to `string_len(50)` and run `cargo test` again:
+Now break it on purpose. In the migration that creates `topics` (`m0002_create_topic.rs` in Option A) change `string_len(60)` to `string_len(50)` and run `cargo test` again:
 
 ```text
 test models_match_their_migrations ... FAILED
@@ -325,6 +365,8 @@ caravel migrate
 ```text
 Applied 2 migration(s).
 ```
+
+If you used Option B, you already applied your migration and this reports nothing new.
 
 <Checkpoint>
 Start the server (`caravel runserver`) and sign in. The sidebar now lists **Notes**, **Topics** and **Articles**.

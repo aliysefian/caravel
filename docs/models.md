@@ -17,6 +17,8 @@ impl ActiveModelBehavior for ActiveModel {}
 Register it explicitly and write its migration by hand, or generate a reviewable starting point with
 `caravel makemigrations --name <suffix>` (the file is never registered or applied automatically):
 `AdminSite::new(db.clone(), config).register(SeaAdapter::<note::Model>::new(db))?`.
+In a scaffolded project, add the `register` line to the `admin_site` function in `src/lib.rs`; see the
+[migration workflow](migrations.md).
 
 ## Struct attributes — `#[admin(...)]`
 

@@ -74,25 +74,33 @@ forwarded to `cargo run --` in your project folder.
 
 Now open `src/lib.rs`:
 
-```rust title="mysite/src/lib.rs"
+The file also wires up the REST API. These are the parts that matter now:
+
+```rust title="mysite/src/lib.rs (excerpt)"
 pub mod migrator;
 pub mod note;
+// `caravel startapp` prints what replaces the next comment line.
+// startapp:mod
 
-use caravel_admin::{AdminConfig, AdminSite};
-use caravel_orm::SeaAdapter;
-use sea_orm::DatabaseConnection;
+// ...
 
-pub struct App;
+pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
+    let site = AdminSite::new(db.clone(), config);
+    // Only models registered here appear in the admin.
+    let site = site.register(SeaAdapter::<note::Model>::new(db.clone())).expect("unique slugs");
+    // `caravel startapp` prints what replaces the next comment line.
+    // startapp:admin
+    site
+}
 
 impl caravel_cli::Project for App {
     type Migrator = migrator::Migrator;
 
     fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
-        // Only models registered here appear in the admin.
-        AdminSite::new(db.clone(), config)
-            .register(SeaAdapter::<note::Model>::new(db))
-            .expect("unique slugs")
+        admin_site(db, config)
     }
+
+    // ... `router` and `openapi`
 }
 ```
 
@@ -123,10 +131,10 @@ caravel migrate
 ```
 
 ```text
-Applied 3 migration(s).
+Applied 7 migration(s).
 ```
 
-Three ran. See them with `--status`:
+Seven ran. See them with `--status`:
 
 ```bash title="Terminal" frame="terminal"
 caravel migrate --status
@@ -135,10 +143,14 @@ caravel migrate --status
 ```text
 [applied] m20260101_000000_caravel_admin_auth
 [applied] m20260102_000000_caravel_admin_permissions_audit
+[applied] m20260103_000000_caravel_admin_groups
+[applied] m20260104_000000_caravel_admin_is_staff
+[applied] m20260105_000000_caravel_auth_tokens
+[applied] m20260106_000000_caravel_auth_password_resets
 [applied] m0001_create_note
 ```
 
-The first two belong to Caravel itself: administrator accounts, sessions, permissions and the audit log. The third is the
+The first six belong to Caravel itself: accounts, sessions, permissions, groups, tokens and the audit log. The last is the
 example `Note` model. A file called `db.sqlite3` now sits in your project folder. That is your entire database.
 
 <Why title="How are migrations tracked?">

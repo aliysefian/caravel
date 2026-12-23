@@ -6,7 +6,14 @@ database, and writes a SeaORM migration for review. It does not edit `Migrator` 
 
 ## Before generating
 
-1. Register every model that should participate with `AdminSite::register`.
+1. Register every model that should participate with `AdminSite::register`. In a scaffolded project this is the
+   `admin_site` function in `src/lib.rs` (also add `pub mod topic;` at the top of that file):
+
+   ```rust
+   let site = site.register(SeaAdapter::<topic::Model>::new(db.clone())).expect("unique slugs");
+   ```
+
+   A model that is not registered is not seen, and the command reports `No model changes detected.`
 2. Point `DATABASE_URL` at the database whose current schema is the starting point.
 3. Apply and commit any migration files that already exist. The generator reads the live database, not pending Rust files.
 4. Update the model metadata, including `#[admin(fk = "...")]`, `unique`, or `unique_together` where applicable.
@@ -32,6 +39,7 @@ mod m20261212_120000_add_publish_date;
 m.push(Box::new(m20261212_120000_add_publish_date::Migration));
 ```
 
+The command prints `migrations.push(...)`; use the name of the vector in your own file.
 The timestamp above is illustrative; use the exact stable name printed by the command. Review both `up` and `down`, add
 the module and ordered `Migrator` entry, run the tests, then apply it separately:
 
@@ -40,6 +48,9 @@ cargo test
 caravel migrate --status
 caravel migrate
 ```
+
+Apply a generated migration before running `makemigrations` again; until then, another run writes a second file for
+the same change.
 
 Never rename or edit a migration after it has been applied to a shared database. Add a new migration instead.
 
