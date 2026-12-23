@@ -8,6 +8,22 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — nested relation writes (2026-12-23)
+
+* A parent model may declare child records it accepts in the create body with the repeatable struct attribute
+  `#[admin(nested = "child_slug")]` (task M4-32; ADR-0003 amendment). The wire key is the child's registered
+  slug; undeclared keys stay unknown-field rejections, so nested writes are explicit, never implicit. Slugs are
+  validated at derive time (lowercase ASCII `[a-z0-9_-]`, no duplicates) with trybuild coverage.
+* `POST /admin/api/models/{parent}` accepts `{"child_slug": [ {…}, … ]}` at the top level of the body only
+  (depth 1), create-only (`PUT`/`PATCH` reject the key as unknown), bounded to 100 objects per relation (the bulk
+  bound); a wrong shape is a 422 keyed by the child's slug. Parent and children are created in one transaction on
+  SQLite and PostgreSQL, with one audit entry per row. The parent's primary key is injected into the child's
+  foreign-key field, overwriting any client-supplied value; a child with no FK field pointing at the parent is a
+  server misconfiguration (500, logged). Each child passes the same `model()` guard — 404 unregistered or
+  unviewable, 403 viewable but not addable — checked before the transaction opens, so a rejected body leaves no
+  trace. The OpenAPI create schema documents the nested arrays (without the injected FK); updates do not.
+  REST DTOs remain application-owned.
+
 ### Changed — `makemigrations` registers its file (2026-12-23)
 
 * `makemigrations` adds the migration to `src/migrator.rs` (ADR-0019 amendment). A migrator that no longer has the

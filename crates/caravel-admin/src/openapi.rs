@@ -153,8 +153,62 @@ fn field_schema_plain(f: &FieldMeta) -> Value {
     s
 }
 
+/// The shape of one nested child object in a create body: the child model's
+/// writable fields, minus the foreign key pointing at the parent — the server
+/// injects the parent's primary key there, so a client must not supply it.
+fn nested_items_schema(child: &ModelMeta, parent_slug: &str) -> Value {
+    let editable: Vec<&FieldMeta> = child
+        .fields
+        .iter()
+        .filter(|f| f.editable && !f.foreign_key.as_ref().is_some_and(|fk| fk.model == parent_slug))
+        .collect();
+    let props: Map<String, Value> = editable
+        .iter()
+        .map(|f| {
+            let mut s = field_schema(f);
+            if let Some(o) = s.as_object_mut() {
+                o.remove("readOnly");
+            }
+            (f.name.to_owned(), s)
+        })
+        .collect();
+    let required: Vec<&str> = editable.iter().filter(|f| f.required()).map(|f| f.name).collect();
+    json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+}
+
+/// Documents the nested child arrays a create body may carry: one array
+/// property per `#[admin(nested = "...")]` declaration the caller may add to.
+/// Only the create body accepts them; an update rejects the key as unknown.
+fn add_nested_properties(input: &mut Value, meta: &ModelMeta, models: &[&ModelMeta], perms: &Permissions) {
+    for &child_slug in meta.nested {
+        if !perms.allows(child_slug, Action::Add) {
+            continue;
+        }
+        let Some(child) = models.iter().find(|m| m.slug == child_slug).copied() else {
+            continue;
+        };
+        let Some(props) = input.get_mut("properties").and_then(|p| p.as_object_mut()) else {
+            continue;
+        };
+        props.insert(
+            child_slug.to_owned(),
+            json!({
+                "type": "array",
+                "maxItems": MAX_BULK_ITEMS,
+                "items": nested_items_schema(child, meta.slug),
+                "description": format!(
+                    "Nested {} created together with this {} in one transaction; the link to the parent is set \
+                     server-side. Create bodies only: updates reject the key as unknown.",
+                    child.verbose_name_plural, meta.verbose_name,
+                ),
+            }),
+        );
+    }
+}
+
 fn model_paths(
     meta: &ModelMeta,
+    models: &[&ModelMeta],
     perms: &Permissions,
     paths: &mut Map<String, Value>,
     schemas: &mut Map<String, Value>,
@@ -168,7 +222,9 @@ fn model_paths(
     }
 
     schemas.insert(name.clone(), record_schema(meta));
-    schemas.insert(format!("{name}Input"), input_schema(meta, false));
+    let mut input = input_schema(meta, false);
+    add_nested_properties(&mut input, meta, models, perms);
+    schemas.insert(format!("{name}Input"), input);
     schemas.insert(format!("{name}Patch"), input_schema(meta, true));
     schemas.insert(
         format!("{name}Page"),
@@ -508,7 +564,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
     }));
 
     for meta in models {
-        model_paths(meta, perms, &mut paths, &mut schemas);
+        model_paths(meta, models, perms, &mut paths, &mut schemas);
     }
 
     if perms.is_superuser() {
@@ -608,6 +664,10 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
                     "model": { "type": "string" }, "table": { "type": "string" }, "column": { "type": "string" }
                 } } } } } } });
     model_meta_schema["properties"]["full_text"] = json!({ "type": "string", "nullable": true });
+    model_meta_schema["properties"]["nested"] = json!({
+        "type": "array", "items": { "type": "string" },
+        "description": "Child-model slugs whose records may be created alongside a parent in one create body \
+                        (`#[admin(nested = \"...\")]`): explicit, never implicit." });
     all_schemas.insert("ModelMeta".into(), model_meta_schema);
     all_schemas.insert("AuditPage".into(), json!({
         "type": "object", "properties": {

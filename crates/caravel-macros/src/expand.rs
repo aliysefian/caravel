@@ -14,6 +14,7 @@ struct ModelAttrs {
     unique_together: Vec<LitStr>,
     clean: Option<LitStr>,
     full_text: Option<LitStr>,
+    nested: Vec<LitStr>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -121,6 +122,23 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
         || slug.value().is_empty()
     {
         return Err(Error::new_spanned(&slug, "slug must be non-empty lowercase ASCII [a-z0-9_-]"));
+    }
+    let mut seen_nested = std::collections::BTreeSet::new();
+    for lit in &attrs.nested {
+        if lit.value().is_empty()
+            || !lit
+                .value()
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return Err(Error::new_spanned(
+                lit,
+                "nested must name a model slug: non-empty lowercase ASCII [a-z0-9_-]",
+            ));
+        }
+        if !seen_nested.insert(lit.value()) {
+            return Err(Error::new_spanned(lit, "this nested relation is already declared on this model"));
+        }
     }
     let verbose = attrs.verbose_name.map_or_else(|| name.value(), |l| l.value());
     let verbose_plural = attrs.verbose_name_plural.map_or_else(|| format!("{verbose}s"), |l| l.value());
@@ -263,6 +281,7 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
     };
     let model_name = &name;
     let model_slug = &slug;
+    let nested_lits = &attrs.nested;
     let verbose_lit = LitStr::new(&verbose, Span::call_site());
     let plural_lit = LitStr::new(&verbose_plural, Span::call_site());
 
@@ -278,6 +297,7 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
                 fields: &[ #(#field_metas),* ],
                 unique_together: &[ #(#unique_together),* ],
                 full_text: #full_text,
+                nested: &[ #(#nested_lits),* ],
             };
 
             fn to_record(&self) -> ::caravel_orm::JsonMap {
@@ -435,9 +455,12 @@ fn parse_model_attrs(input: &DeriveInput) -> Result<ModelAttrs> {
                 &mut out.clean
             } else if m.path.is_ident("full_text") {
                 &mut out.full_text
+            } else if m.path.is_ident("nested") {
+                out.nested.push(m.value()?.parse()?);
+                return Ok(());
             } else {
                 return Err(m.error(
-                    "unknown struct-level admin attribute; expected name, slug, verbose_name, verbose_name_plural, unique_together, clean, full_text",
+                    "unknown struct-level admin attribute; expected name, slug, verbose_name, verbose_name_plural, unique_together, clean, full_text, nested",
                 ));
             };
             *slot = Some(m.value()?.parse()?);

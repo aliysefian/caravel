@@ -1,0 +1,5 @@
+error: this nested relation is already declared on this model
+ --> tests/ui/fail_duplicate_nested.rs:5:69
+  |
+5 | #[admin(name = "Thing", slug = "things", nested = "books", nested = "books")]
+  |                                                                     ^^^^^^^

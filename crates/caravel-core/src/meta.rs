@@ -92,6 +92,12 @@ pub struct ModelMeta {
     /// virtual table with this name; PostgreSQL uses the searchable fields in
     /// a `tsvector` expression (the same name is used for the migration index).
     pub full_text: Option<&'static str>,
+    /// Slugs of child models whose records may be created alongside a parent in
+    /// one body (`#[admin(nested = "...")]`). The wire key is the child's slug;
+    /// the array is bounded like a bulk request, one level deep per request, and
+    /// the parent's primary key is injected into the child's foreign-key field
+    /// server-side. Never implicit: an undeclared key stays an unknown field.
+    pub nested: &'static [&'static str],
 }
 
 impl ModelMeta {

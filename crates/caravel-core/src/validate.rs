@@ -324,6 +324,7 @@ mod tests {
         fields: FIELDS,
         unique_together: &[],
         full_text: None,
+        nested: &[],
     };
 
     fn obj(v: serde_json::Value) -> JsonMap {

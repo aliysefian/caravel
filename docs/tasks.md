@@ -98,7 +98,7 @@ can be picked up at any time.
 |---|---|---|---|---|---|
 | M4-30 | P1 | ✅ | Group management in the admin UI (create, delete, grant/revoke, membership) | superuser-only `/groups` API with `If-Match` and transactional audit; 401/403/404 matrix and hostile cases in `security.rs` on both databases; Playwright `m4-groups.spec.ts` | — |
 | M4-31 | P1 | ✅ | Request-context create hook (derive ownership server-side; `RowPolicy` on create) | `RowPolicy::on_create` runs with the caller on admin and REST creates; blog notes refuse a foreign `owner_id` with 422 on both surfaces (`row_policy.rs`, both databases); override, validators-after-hook and superuser bypass in `orm/tests/crud.rs` | — |
-| M4-32 | P2 | ⬜ | Nested relation writes (explicit allowlist per resource; never implicit) | hostile nested bodies rejected; audit per row; both databases | — |
+| M4-32 | P2 | ✅ | Nested relation writes (explicit allowlist per resource; never implicit) | hostile nested bodies rejected; audit per row; both databases | — |
 | M4-33 | P2 | ⬜ | `HEAD`/`OPTIONS` and content negotiation beyond JSON for REST | documented in OpenAPI; 406 for unsupported `Accept` | — |
 
 ## M5 — Application layer ⏸

@@ -141,6 +141,34 @@ async fn schemas_are_derived_from_the_model_metadata() {
     );
 }
 
+/// A declared nested relation shows up on the create input schema as an array of
+/// the child's writable fields, without the foreign key the server injects.
+#[tokio::test]
+async fn nested_relations_are_documented_on_the_create_input_schema() {
+    let app = common::related::app().await;
+    let s = app.login().await;
+    let doc = spec(&app, &s).await;
+
+    let input = &doc["components"]["schemas"]["AuthorInput"];
+    let books = &input["properties"]["books"];
+    assert_eq!(books["type"], "array");
+    assert_eq!(books["maxItems"], 100);
+    let items = &books["items"];
+    assert_eq!(items["type"], "object");
+    assert_eq!(items["additionalProperties"], false);
+    assert!(items["properties"]["title"].is_object());
+    // The parent link is injected server-side, so it is not a client field.
+    assert!(items["properties"].get("author_id").is_none(), "the FK must not be documented as writable");
+
+    // Updates reject the nested key: it is absent from the patch schema.
+    assert!(doc["components"]["schemas"]["AuthorPatch"]["properties"].get("books").is_none());
+
+    // The model metadata endpoint announces the declaration too.
+    let meta = app.get("/admin/api/models/authors", Some(&s)).await;
+    assert_eq!(meta.status, StatusCode::OK);
+    assert_eq!(meta.body["nested"], json!(["books"]));
+}
+
 /// Every documented operation must correspond to a real route: the document cannot promise endpoints that 404.
 #[tokio::test]
 async fn every_documented_operation_exists() {

@@ -139,7 +139,7 @@ Goal: an API someone else can depend on.
 
 ## Now / next / later
 
-* **Now:** review ADR-0024 (M2 is closed; the remaining no-decision task is M4-32, nested relation writes).
+* **Now:** review ADR-0024 (M2 is closed; M4-32, nested relation writes, has shipped).
 * **Next:** M4-25 (benchmarks) is the next gated M4 item; M4-24 (MySQL) needs an
   ADR. ADR-0021's remaining tasks (M4-02…08) proceed on the accepted skeleton.
 * **Later:** M5 after at least one M4 item has shipped and `v0.1.0` exists; M6 when there are users.

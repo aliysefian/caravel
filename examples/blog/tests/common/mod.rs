@@ -233,7 +233,7 @@ pub mod related {
 
         #[derive(Clone, Debug, PartialEq, DeriveEntityModel, AdminModel)]
         #[sea_orm(table_name = "test_authors")]
-        #[admin(name = "Author", slug = "authors")]
+        #[admin(name = "Author", slug = "authors", nested = "books")]
         pub struct Model {
             #[sea_orm(primary_key)]
             pub id: i32,

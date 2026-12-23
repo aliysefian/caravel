@@ -356,6 +356,70 @@ async fn relation_lookup_and_metadata_respect_target_view_grants() {
 }
 
 #[tokio::test]
+async fn nested_writes_are_allowlisted_validated_and_permission_gated() {
+    let app = common::related::app().await;
+    let s = app.restricted_session("writer").await;
+    permissions::grant(&app.db, "writer", "authors", &[Action::View, Action::Add]).await.unwrap();
+    let authors = "/admin/api/models/authors/records";
+
+    // Shape errors on the declared relation: not an array, an array of
+    // non-objects, and more items than the bulk bound. All 422, nothing written.
+    let r = app.post(authors, json!({"name": "Ada", "books": {}}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.body);
+    let r = app.post(authors, json!({"name": "Ada", "books": 5}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = app.post(authors, json!({"name": "Ada", "books": ["x", null]}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let over: Vec<_> = (0..101).map(|_| json!({"title": "b"})).collect();
+    let r = app.post(authors, json!({"name": "Ada", "books": over}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(app.get(&format!("{authors}?per_page=1"), Some(&s)).await.body["total"], 0);
+
+    // A nested key that was never declared is just an unknown parent field.
+    let r = app.post(authors, json!({"name": "Ada", "novels": [{"title": "N"}]}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The child guard passes only for a caller allowed to add the child.
+    permissions::grant(&app.db, "writer", "books", &[Action::View, Action::Add]).await.unwrap();
+
+    // Nested-inside-nested: the child adapter's own field validation rejects a
+    // nested key inside a child object (depth-1 rule).
+    let r = app.post(authors, json!({"name": "Ada", "books": [{"title": "X", "books": []}]}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.body);
+
+    // Permission matrix for the child: the guard runs before anything is
+    // written. View but no Add on books -> 403; no View at all -> 404.
+    let r = app.post(authors, json!({"name": "Ada", "books": [{"title": "X"}]}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+
+    let s2 = app.restricted_session("onlooker").await;
+    permissions::grant(&app.db, "onlooker", "authors", &[Action::View, Action::Add]).await.unwrap();
+    // books is not even viewable for onlooker: 404, as for every other
+    // unviewable model.
+    let r = app.post(authors, json!({"name": "Zed", "books": [{"title": "X"}]}), Some(&s2)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    permissions::grant(&app.db, "onlooker", "books", &[Action::View]).await.unwrap();
+    // Viewable but no Add: 403.
+    let r = app.post(authors, json!({"name": "Zed", "books": [{"title": "X"}]}), Some(&s2)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // Updates never accept the nested key, whatever the grants: the update path
+    // validates the body against the parent's fields only, so the nested key is
+    // an unknown field there (422, not a permission error).
+    permissions::grant(&app.db, "writer", "authors", &[Action::Change]).await.unwrap();
+    let ada =
+        app.post(authors, json!({"name": "Up", "books": []}), Some(&s)).await.body["id"].as_i64().unwrap();
+    let r = app
+        .write_fresh(
+            Method::PATCH,
+            &format!("/admin/api/models/authors/records/{ada}"),
+            Some(json!({"name": "Up2", "books": [{"title": "X"}]})),
+            &s,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
 async fn login_logout_and_session_cookie_attributes() {
     let app = TestApp::new().await;
     let r = app.login_as("admin", PASSWORD, "10.0.0.1:1").await;

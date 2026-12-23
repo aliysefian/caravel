@@ -28,6 +28,7 @@ In a scaffolded project, add the `register` line to the `admin_site` function in
 | `slug = "posts"` | yes | URL segment, `[a-z0-9_-]+` |
 | `verbose_name`, `verbose_name_plural` | no | display names (default: `name`, `name + "s"`) |
 | `full_text = "index_name"` | no | opt into backend-native search for `searchable` fields; requires an explicit matching migration |
+| `nested = "child_slug"` | no | repeatable; accepts a child's records in the create body under the child's slug (see [nested relation writes](#nested-relation-writes)) |
 
 ## Field attributes — `#[admin(...)]`
 
@@ -142,8 +143,8 @@ It reports missing/extra columns, type mismatches, `VARCHAR(n)` ≠ `max_length`
 Declare relations with SeaORM's `DeriveRelation` and `Related`, alongside
 `AdminModel`. The foreign-key column is a normal integer field in the child
 model, so Caravel validates and writes it through the usual CRUD adapter.
-The relationship itself is not a JSON field and cannot be assigned by sending
-a nested object.
+The relationship itself is not a JSON field; child records can only be created
+alongside a parent when the parent declares them with `nested` (below).
 
 For example, with two model modules `author` and `book`:
 
@@ -224,6 +225,39 @@ let books = author::Entity::find().filter(author::Column::Id.eq(1_i64))
     .one(&db).await?.unwrap()
     .find_related(book::Entity).all(&db).await?;
 ```
+
+### Nested relation writes
+
+A parent model may declare, with the repeatable struct attribute
+`#[admin(nested = "child_slug")]`, that a create body for it may carry a JSON
+array of the child's records under the child's slug:
+
+```rust
+#[admin(name = "Author", slug = "authors", nested = "books")]
+pub struct Model { /* … */ }
+```
+
+`POST /admin/api/models/authors/records` then accepts `{"name": "Ada",
+"books": [{"title": "X"}, …]}` and creates the parent and every child in one
+transaction, with one audit entry per row. The rules are deliberately strict:
+
+* **Explicit, never implicit.** Only declared slugs are accepted; an undeclared
+  key stays an unknown-field rejection (422). One slug per declaration;
+  duplicates and malformed slugs fail at compile time.
+* **Depth 1.** Nested arrays are only the top level of the body. A key inside a
+  child object is rejected by the child's own field validation.
+* **Create only.** `PUT`/`PATCH` reject the nested key as unknown; there is no
+  nested replace, cascade or deletion.
+* **Shape and bound.** The value must be a JSON array of objects with at most
+  100 items (the bulk bound); anything else is a 422 keyed by the child's slug.
+* **The server owns the link.** The parent's primary key is injected into every
+  foreign-key field the child declares toward the parent, overwriting any
+  client-supplied value. A child the server cannot link (no FK field pointing
+  at the parent) is a server misconfiguration: 500, logged.
+* **Permissions.** Each child passes the same guard as any other write: an
+  unregistered or unviewable child model is a 404; viewable but not addable is
+  a 403. The check happens before anything is written, so a rejected body
+  leaves no trace.
 
 ### One-to-one
 

@@ -11,7 +11,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Field types `i32`, `i64`, `String`, `bool`, `Option<_>` | Done | compile-pass and compile-fail coverage |
 | Dates, times, UTC date-times, decimals, enums, UUIDs, JSON | Done | derive, validation, typed persistence, admin UI and query/OpenAPI metadata; `orm/tests/field_types.rs` on SQLite and PostgreSQL |
 | Integer and UUID foreign keys in the admin | Done | model metadata, permission-checked selector and labels, schema checks and relation fixtures on both databases |
-| Nested relation writes | Planned | writes use explicit scalar foreign-key ids or junction records; nested object bodies are rejected (task M4-32) |
+| Nested relation writes | Done | `#[admin(nested = "child_slug")]` (repeatable); create-only, depth-1, bounded, FK injected server-side, one transaction and one audit row per record; `blog/tests/{api,security,openapi}.rs` on both databases |
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
 | Single-field and composite uniqueness validation/schema checks | Done | transaction-aware preflight plus database constraints; `validators.rs` on both databases |
 | Ranges, regex, custom field validators and model clean hooks | Done | derive-time rule checks; shared admin/REST model-write pipeline; `core`, trybuild, ORM and REST tests |

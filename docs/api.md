@@ -112,7 +112,7 @@ The lifecycle view never contains the session secret or the CSRF token. Revocati
 | `GET /models` | `{"models":[ModelMeta…],"permissions":{…}}` — only models the caller may `view` |
 | `GET /models/{slug}` | `ModelMeta` |
 
-`ModelMeta`: `name, slug, verbose_name, verbose_name_plural, fields[]`.
+`ModelMeta`: `name, slug, verbose_name, verbose_name_plural, fields[], nested[]`.
 `FieldMeta`: `name, label, kind (integer|string|text|boolean|date|time|datetime|decimal|enum|uuid|json), max_length,
 max_digits, decimal_places, min_value, max_value, pattern, choices, nullable, primary_key, auto, editable, blank,
 sortable, filterable, searchable, foreign_key, unique`.
@@ -140,6 +140,15 @@ A bulk update contains an `items` array and one shared `changes` object. Each `e
 header returned for that record. The response includes every resulting full record and the number whose values changed. A
 no-op target remains in `results` but does not increment `updated` or create an audit row. Bulk delete uses only `items` and
 returns the committed deletion count.
+
+A create body may also carry nested child records, but only for parents whose model declares them
+(`#[admin(nested = "child_slug")]`, see [models.md](models.md#nested-relation-writes)): the body then takes
+`{"child_slug": [ {…}, … ]}` (at most 100 objects per relation) alongside the parent's own fields. Parent and children
+are created in one transaction with one audit row each; the parent's primary key is injected into the child's foreign
+key, overwriting any client-supplied value. Each child passes the same permission guard (404 unregistered or unviewable,
+403 viewable but not addable), checked before anything is written. The nested key is create-only: `PUT`/`PATCH` reject
+it as an unknown field (422), and a malformed shape (not an array of objects, or over the bound) is a 422 keyed by the
+child's slug.
 
 ### List query parameters
 

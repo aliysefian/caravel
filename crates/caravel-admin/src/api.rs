@@ -8,11 +8,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use caravel_core::{Filter, FilterOperator, JsonMap, ListQuery, MAX_BULK_ITEMS, ModelAdapter, SortDirection};
+use caravel_core::{
+    Filter, FilterOperator, JsonMap, ListQuery, MAX_BULK_ITEMS, ModelAdapter, ModelMeta, SortDirection,
+    ValidationErrors,
+};
 use caravel_http::{ApiError, ApiJson};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::accounts;
 use crate::audit;
@@ -387,6 +390,54 @@ fn bulk_targets(items: Vec<BulkTarget>) -> Result<Vec<(String, String)>, ApiErro
     Ok(targets)
 }
 
+/// Split a create body into the parent's own fields and the nested child arrays
+/// declared with `#[admin(nested = "...")]`, in declaration order.
+///
+/// A nested key must hold a JSON array of at most [`MAX_BULK_ITEMS`] objects;
+/// anything else is a validation error under the child's slug. Keys that are
+/// neither a parent field nor a declared nested relation stay in the parent
+/// payload, where the adapter's validation rejects them as unknown fields:
+/// nested writes are only ever the declared ones, never implicit.
+/// Child slugs paired with the objects supplied for them, in declaration order.
+type NestedChildren = Vec<(&'static str, Vec<JsonMap>)>;
+
+fn split_nested(meta: &ModelMeta, mut payload: JsonMap) -> Result<(JsonMap, NestedChildren), ApiError> {
+    if meta.nested.is_empty() {
+        return Ok((payload, Vec::new()));
+    }
+    let mut errors = ValidationErrors::new();
+    let mut nested: NestedChildren = Vec::new();
+    for &child_slug in meta.nested {
+        let Some(value) = payload.remove(child_slug) else { continue };
+        let Value::Array(items) = value else {
+            errors.add(child_slug, "Nested records must be supplied as a JSON array of objects.");
+            continue;
+        };
+        if items.len() > MAX_BULK_ITEMS {
+            errors.add(child_slug, format!("At most {MAX_BULK_ITEMS} nested records are allowed."));
+            continue;
+        }
+        let mut objects = Vec::with_capacity(items.len());
+        let mut malformed = false;
+        for item in items {
+            match item {
+                Value::Object(map) => objects.push(map.clone()),
+                _ => malformed = true,
+            }
+        }
+        if malformed {
+            errors.add(child_slug, "Nested records must be supplied as a JSON array of objects.");
+            continue;
+        }
+        nested.push((child_slug, objects));
+    }
+    errors.into_result().map_err(ApiError::Validation)?;
+    // Whatever remains is the parent's own payload; keys that are neither parent
+    // fields nor declared nested relations are still in it and the adapter's
+    // validation rejects them as unknown fields.
+    Ok((payload, nested))
+}
+
 async fn create_record(
     State(state): State<AdminState>,
     auth: Authed,
@@ -394,13 +445,50 @@ async fn create_record(
     ApiJson(payload): ApiJson<JsonMap>,
 ) -> Result<Response, ApiError> {
     let adapter = model(&state, &auth, &slug, Action::Add)?;
+    let meta = adapter.meta();
+    let (parent_payload, nested) = split_nested(meta, payload)?;
+    // Each nested child passes the same permission guard as any other write:
+    // unknown or unviewable model -> 404, viewable but no Add -> 403.
+    let children: Vec<_> = nested
+        .iter()
+        .map(|(child_slug, _)| model(&state, &auth, child_slug, Action::Add))
+        .collect::<Result<Vec<_>, _>>()?;
     let txn = state.db.begin().await.map_err(account_db_error)?;
-    let created = adapter.create_in(&auth.row_caller(), &txn, payload).await?;
+    let created = adapter.create_in(&auth.row_caller(), &txn, parent_payload).await?;
     let id = record_id(&created, adapter);
     let detail = json!({ "after": audit::clip_record(&created) });
     audit::try_record(&txn, actor(&auth.user), "create", Some(&slug), id, Some(detail))
         .await
         .map_err(account_db_error)?;
+    // Children are created in the same transaction, one audit entry per row. The
+    // parent's primary key is injected into the child's foreign-key field,
+    // overwriting anything the client supplied: the server is the authority.
+    let parent_pk = created.get(meta.primary_key().name);
+    for ((child_slug, objects), child_adapter) in nested.into_iter().zip(children) {
+        let fk_names: Vec<&str> = child_adapter
+            .meta()
+            .fields
+            .iter()
+            .filter(|f| f.foreign_key.as_ref().is_some_and(|fk| fk.model == slug))
+            .map(|f| f.name)
+            .collect();
+        if fk_names.is_empty() {
+            tracing::error!(parent = %slug, child = %child_slug, "a nested write is declared but the child model has no foreign key to the parent");
+            return Err(ApiError::Internal);
+        }
+        for object in objects {
+            let mut child_payload = object;
+            for name in &fk_names {
+                child_payload.insert((*name).to_owned(), parent_pk.cloned().unwrap_or(Value::Null));
+            }
+            let child_record = child_adapter.create_in(&auth.row_caller(), &txn, child_payload).await?;
+            let child_id = record_id(&child_record, child_adapter);
+            let detail = json!({ "after": audit::clip_record(&child_record) });
+            audit::try_record(&txn, actor(&auth.user), "create", Some(child_slug), child_id, Some(detail))
+                .await
+                .map_err(account_db_error)?;
+        }
+    }
     txn.commit().await.map_err(account_db_error)?;
     Ok(record_response(StatusCode::CREATED, created))
 }

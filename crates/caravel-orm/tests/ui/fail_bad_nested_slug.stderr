@@ -1,0 +1,5 @@
+error: nested must name a model slug: non-empty lowercase ASCII [a-z0-9_-]
+ --> tests/ui/fail_bad_nested_slug.rs:5:51
+  |
+5 | #[admin(name = "Thing", slug = "things", nested = "Bad Slug")]
+  |                                                   ^^^^^^^^^^

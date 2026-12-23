@@ -91,6 +91,80 @@ async fn related_records_are_bounded_and_foreign_key_writes_are_validated() {
 }
 
 #[tokio::test]
+async fn nested_relation_writes_are_explicit_transactional_and_audited_per_row() {
+    let app = common::related::app().await;
+    let s = app.login().await;
+    let authors = "/admin/api/models/authors/records";
+    let books = "/admin/api/models/books/records";
+
+    // The declared nested relation: children are created in the same request,
+    // and the parent link is the server's to set, not the client's. The forged
+    // `author_id` is overwritten with the new parent's primary key.
+    let forged = json!({"name": "Ada", "books": [{"title": "X"}, {"title": "Y", "author_id": 99999}]});
+    let r = app.post(authors, forged, Some(&s)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let ada = r.body["id"].as_i64().unwrap();
+    assert_eq!(r.body["name"], "Ada");
+
+    let list = app.get(&format!("{books}?per_page=100"), Some(&s)).await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert_eq!(list.body["total"], 2);
+    for book in list.body["results"].as_array().unwrap() {
+        assert_eq!(book["author_id"], ada, "the server injects the parent link");
+    }
+
+    // One audit entry per row: the parent plus each child, in the one transaction.
+    let audit = app.get("/admin/api/audit?per_page=100", Some(&s)).await;
+    assert_eq!(audit.status, StatusCode::OK);
+    let events: Vec<(String, String)> = audit.body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["model"].as_str().is_some_and(|m| m == "authors" || m == "books"))
+        .map(|e| (e["model"].as_str().unwrap().to_owned(), e["event"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events.iter().filter(|(_, e)| e == "create").count(), 3);
+
+    // An empty nested array is a valid childless create; the bound is the bulk bound.
+    let r = app.post(authors, json!({"name": "Bo", "books": []}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let exactly: Vec<_> = (0..100).map(|i| json!({"title": format!("b{i}")})).collect();
+    let r = app.post(authors, json!({"name": "Boundary", "books": exactly}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let list = app.get(&format!("{books}?per_page=1"), Some(&s)).await;
+    assert_eq!(list.body["total"], 102);
+
+    // Updates do not accept the nested key: it is an unknown field there.
+    let r = app
+        .write_fresh(
+            Method::PUT,
+            &format!("/admin/api/models/authors/records/{ada}"),
+            Some(json!({"name": "Ada2", "books": []})),
+            &s,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Atomicity: an invalid child (an unknown key inside it — nested writes go
+    // through the child's own field validation) rejects the whole request,
+    // parent included; nothing is left behind.
+    let before = app.get(&format!("{authors}?per_page=1"), Some(&s)).await.body["total"].as_i64().unwrap();
+    let r = app
+        .post(
+            authors,
+            json!({"name": "Zed", "books": [{"title": "ok"}, {"title": "ok", "not_a_field": 1}]}),
+            Some(&s),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let after = app.get(&format!("{authors}?per_page=1"), Some(&s)).await.body["total"].as_i64().unwrap();
+    assert_eq!(before, after, "the failed request left nothing behind");
+    let books_after = app.get(&format!("{books}?per_page=1"), Some(&s)).await.body["total"].as_i64().unwrap();
+    assert_eq!(books_after, 102, "no child of the failed request was written either");
+}
+
+#[tokio::test]
 async fn full_crud_lifecycle() {
     let app = TestApp::new().await;
     let s = app.login().await;

@@ -36,7 +36,10 @@
   implemented and pass SQLite and PostgreSQL fixtures. Declarative ranges/regex, custom field validators, model clean hooks and
   database-backed uniqueness checks run for generated admin and REST model writes. REST DTO validation and OpenAPI schemas remain
   application-owned, function-based views must invoke their own validation, and a concurrent uniqueness race may fall through to
-  the database constraint's generic response. Nested relation writes are not implemented. Related-object reads are explicit:
+  the database constraint's generic response. Nested relation writes are depth-1 and create-only by design: a parent
+  may declare child slugs with `#[admin(nested = "…")]` and a create body may carry up to 100 child objects, created
+  in one transaction with the parent link injected server-side; updates reject the nested key, and there is no nested
+  replace, cascade or delete. Related-object reads are explicit:
   each resource allowlists `include=` fields and implements its own batched, permission-aware query.
 * **Distribution.** Not published; generated projects use path dependencies. `frontend/dist` is not committed, so a
   crates.io package would need it included. Rust 1.98 is the declared MSRV. The bare crate name `caravel` is taken on crates.io; the
