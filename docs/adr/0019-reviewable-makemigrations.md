@@ -1,6 +1,6 @@
 # ADR-0019: Reviewable `makemigrations`, never automatic schema mutation
 
-**Status:** Accepted
+**Status:** Accepted (amended 2026-12-23)
 
 ## Context
 
@@ -26,6 +26,17 @@ placeholder with portable forward and reverse operations and deliberately change
 Only models registered through `AdminSite::register` are inspected. The tool does not infer renames, defaults, data
 backfills, or application-assigned SQL expressions.
 
+## Amendment (2026-12-23)
+
+This replaces "never edits the project's `Migrator`" above. Pasting the registration by hand, and generating again
+before applying, led to migrations that created the same table twice. Now:
+
+* `makemigrations` refuses to run while any registered migration is pending.
+* It adds an executable migration to the module that owns the output directory, only when that file has the scaffolded
+  shape; otherwise it prints the lines. Guarded review files are never registered.
+
+It still never applies a migration.
+
 ## Consequences
 
 Migration files remain explicit, reviewable Rust source and schema application remains a separate `migrate` step.
@@ -36,4 +47,5 @@ crate; table identity is exposed through the existing type-erased adapter contra
 
 `examples/blog/tests/cli.rs` runs initial generation, matching-schema no-op, and destructive drift rejection through
 `TestDatabase`, which selects SQLite locally and PostgreSQL in the service-backed CI job. Unit tests cover migration-name
-validation, bounded deterministic index names, and the non-runnable destructive template.
+validation, bounded deterministic index names, the non-runnable destructive template and the `Migrator` edit. The CLI
+tests also cover the pending-migration refusal and registration.

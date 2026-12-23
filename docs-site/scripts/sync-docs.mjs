@@ -24,6 +24,7 @@ const files = [
   ['bench/README.md', 'guides/benchmarks'],
   ['docs/models.md', 'reference/models'],
   ['docs/migrations.md', 'guides/migrations'],
+  ['docs/rest-tutorial.md', 'guides/rest-tutorial'],
   ['docs/rest-framework.md', 'guides/rest-framework'],
   ['docs/rest-security.md', 'reference/rest-security'],
   ['docs/rest-openapi.md', 'reference/rest-openapi'],

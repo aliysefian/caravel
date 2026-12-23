@@ -2,7 +2,7 @@
 
 Caravel keeps database changes explicit and version-controlled. `makemigrations` is a file generator, not an automatic
 schema manager: it inspects the models registered in `AdminSite`, compares them with the current SQLite or PostgreSQL
-database, and writes a SeaORM migration for review. It does not edit `Migrator` and it never runs `migrate`.
+database, writes a SeaORM migration for review and adds it to `Migrator`. It never runs `migrate`.
 
 ## Before generating
 
@@ -15,7 +15,8 @@ database, and writes a SeaORM migration for review. It does not edit `Migrator` 
 
    A model that is not registered is not seen, and the command reports `No model changes detected.`
 2. Point `DATABASE_URL` at the database whose current schema is the starting point.
-3. Apply and commit any migration files that already exist. The generator reads the live database, not pending Rust files.
+3. Run `migrate`. The generator reads the live database, not pending Rust files, so it refuses to run while any
+   registered migration is pending.
 4. Update the model metadata, including `#[admin(fk = "...")]`, `unique`, or `unique_together` where applicable.
 
 Run the command from the project directory:
@@ -27,10 +28,9 @@ caravel makemigrations --name add_publish_date
 The suffix must match `[a-z][a-z0-9_]{0,63}`. Files are written to `src/migrator` by default; use `--output-dir` when a
 project keeps migrations elsewhere.
 
-## Review and register the file
+## Review the file
 
-For a safe diff, the command prints the generated path and the module/registration statements to add to the project
-migrator. In a scaffolded project, where the migration vector is named `m`, they look like:
+For a safe diff, the command writes the migration and registers it in `src/migrator.rs` (or `migrator/mod.rs`):
 
 ```rust
 mod m20261212_120000_add_publish_date;
@@ -39,9 +39,9 @@ mod m20261212_120000_add_publish_date;
 m.push(Box::new(m20261212_120000_add_publish_date::Migration));
 ```
 
-The command prints `migrations.push(...)`; use the name of the vector in your own file.
-The timestamp above is illustrative; use the exact stable name printed by the command. Review both `up` and `down`, add
-the module and ordered `Migrator` entry, run the tests, then apply it separately:
+The timestamp above is illustrative. Registration is automatic only when that file has the shape `caravel new`
+generates: top-level `mod m...;` lines, `let mut m = ...;` and a final `m` on its own line. Otherwise the command changes
+nothing there and prints the two lines to add. Review both `up` and `down`, run the tests, then apply separately:
 
 ```bash
 cargo test
@@ -49,10 +49,8 @@ caravel migrate --status
 caravel migrate
 ```
 
-Apply a generated migration before running `makemigrations` again; until then, another run writes a second file for
-the same change.
-
-Never rename or edit a migration after it has been applied to a shared database. Add a new migration instead.
+To discard a generated file before applying it, delete the file and its two lines. Never rename or edit a migration after
+it has been applied to a shared database. Add a new migration instead.
 
 ## What can be generated directly
 
@@ -76,7 +74,7 @@ To inspect a proposed file, rerun with:
 caravel makemigrations --name reshape_articles --allow-destructive
 ```
 
-Despite the flag name, this still changes no database. The generated file contains `ALLOW_DESTRUCTIVE = false`, a list
+Despite the flag name, this still changes no database, and a guarded file is **not** added to `Migrator`. The generated file contains `ALLOW_DESTRUCTIVE = false`, a list
 of detected operations, and placeholders that refuse to run. Replace those placeholders with portable forward and reverse
 operations, handle defaults or data backfills explicitly, and only then change the guard deliberately.
 

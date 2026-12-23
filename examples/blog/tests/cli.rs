@@ -4,9 +4,11 @@ use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
 
 use blog::Blog;
-use caravel_cli::run_with;
+use caravel_admin::{AdminConfig, AdminSite};
+use caravel_cli::{Project, run_with};
 use caravel_orm::testing::TestDatabase;
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm_migration::prelude::*;
 
 fn args(url: &str, rest: &[&str]) -> Vec<std::ffi::OsString> {
     ["blog", "--database-url", url].iter().chain(rest).map(Into::into).collect()
@@ -102,14 +104,51 @@ fn generated_file(dir: &std::path::Path) -> std::path::PathBuf {
     files[0].clone()
 }
 
+/// The blog's models over a schema that has only the framework's own tables.
+struct NewModels;
+
+struct FrameworkOnly;
+
+impl MigratorTrait for FrameworkOnly {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        caravel_admin::migrations()
+    }
+}
+
+impl Project for NewModels {
+    type Migrator = FrameworkOnly;
+
+    fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
+        <Blog as Project>::admin_site(db, config)
+    }
+}
+
 #[tokio::test]
-async fn makemigrations_generates_an_initial_reviewable_file() {
+async fn makemigrations_refuses_to_run_while_migrations_are_pending() {
     let t = TestDatabase::new().await;
     let output = tempfile::tempdir().unwrap();
-    let command =
-        ["makemigrations", "--name", "initial_posts", "--output-dir", output.path().to_str().unwrap()];
-    assert_eq!(run_with::<Blog>(args(&t.url, &command)).await, ExitCode::SUCCESS);
-    let source = std::fs::read_to_string(generated_file(output.path())).unwrap();
+    let command = ["makemigrations", "--name", "too_early", "--output-dir", output.path().to_str().unwrap()];
+    assert_eq!(run_with::<Blog>(args(&t.url, &command)).await, ExitCode::FAILURE);
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn makemigrations_generates_an_initial_file_and_registers_it() {
+    let t = TestDatabase::new().await;
+    assert_eq!(run_with::<NewModels>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);
+    let root = tempfile::tempdir().unwrap();
+    let output = root.path().join("migrator");
+    let migrator = root.path().join("migrator.rs");
+    std::fs::write(&migrator, "mod m0001_a;\n\nfn migrations() {\n    let mut m = base();\n    m\n}\n")
+        .unwrap();
+    let command = ["makemigrations", "--name", "initial_posts", "--output-dir", output.to_str().unwrap()];
+    assert_eq!(run_with::<NewModels>(args(&t.url, &command)).await, ExitCode::SUCCESS);
+    let generated = generated_file(&output);
+    let module = generated.file_stem().unwrap().to_str().unwrap();
+    let registered = std::fs::read_to_string(&migrator).unwrap();
+    assert!(registered.contains(&format!("mod {module};\n")));
+    assert!(registered.contains(&format!("    m.push(Box::new({module}::Migration));\n    m\n")));
+    let source = std::fs::read_to_string(generated).unwrap();
     assert!(source.contains("m.create_table"));
     assert!(source.contains("blog_posts"));
     assert!(source.contains("string_len(200)"));

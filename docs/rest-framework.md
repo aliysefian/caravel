@@ -9,6 +9,8 @@ accounts, sessions, per-model grants, model metadata and audit log without depen
 Everything in this page is **implemented and tested** unless it sits under "Not implemented / proposed" at the end.
 Related: [rest-security.md](rest-security.md) · [rest-openapi.md](rest-openapi.md) · [rest-errors.md](rest-errors.md).
 
+**New here?** Follow [Build a REST API: a worked example](rest-tutorial.md) first.
+
 ## Quick start
 
 ```bash

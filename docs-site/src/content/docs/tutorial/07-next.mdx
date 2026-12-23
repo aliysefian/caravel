@@ -62,7 +62,7 @@ We built something real, but it is worth being clear about the edges:
 | A drop-down of topics instead of a topic number | available: add `#[admin(fk = "topics")]` to `topic_id`; selection requires view permission on topics | done |
 | Dates, times, decimals, choices, UUIDs and JSON fields | available; see the [model reference](/caravel/reference/models/) | done |
 | Customised admin pages | not available; the admin is generated from metadata | not planned |
-| `makemigrations` | available as a reviewable file generator; it never registers or applies changes | done |
+| `makemigrations` | available as a reviewable file generator; it adds the file to your migrator but never applies it | done |
 | Creating users and permissions in the browser | available to superusers, with audit and optimistic concurrency | done |
 | Password changes and administrator resets | available; other sessions are revoked | done |
 | Account recovery and two-factor sign-in | not available | milestone 4 |

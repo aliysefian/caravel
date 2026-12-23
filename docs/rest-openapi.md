@@ -1,5 +1,9 @@
 # OpenAPI and Swagger UI for the REST API
 
+**New to the API?** Start with [Build a REST API: a worked example](rest-tutorial.md). It shows each file to edit and how to
+call the API. This page is the reference. In a scaffolded project the settings below go in the `rest_api` function in
+`src/lib.rs`.
+
 The OpenAPI **3.1** document is generated from the registered endpoints (the same values that create the Axum routes), so a
 documented operation is a served route and vice versa (tested both ways for ViewSets; for function-based views the
 `#[utoipa::path]` you write is the documentation, so keep `path`/method in sync with `routes!` — the build catches duplicates and

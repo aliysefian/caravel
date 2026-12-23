@@ -42,6 +42,14 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
     match cli.command {
         Command::Migrate { status } => migrate::<P>(&db, status).await,
         Command::Makemigrations { name, output_dir, allow_destructive } => {
+            // The diff is against the live schema: with migrations pending it would repeat them.
+            let pending = P::Migrator::get_pending_migrations(&db).await?;
+            if !pending.is_empty() {
+                return Err(CliError::Input(format!(
+                    "{} migration(s) pending; run `migrate` first",
+                    pending.len()
+                )));
+            }
             let site = P::admin_site(db.clone(), AdminConfig::default());
             crate::makemigrations::generate(
                 &db,

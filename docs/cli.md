@@ -46,8 +46,9 @@ migration as `[applied]` or `[pending]` without changing anything. There is no `
 ### `makemigrations --name <SUFFIX> [--output-dir <DIR>] [--allow-destructive]`
 
 Compares models explicitly registered in the project's `AdminSite` with the current SQLite or PostgreSQL schema and
-writes a reviewable SeaORM migration file. The default output directory is `src/migrator`. The command prints, but does
-not perform, the explicit module and `Migrator` registration edits. It never applies schema changes.
+writes a reviewable SeaORM migration file. The default output directory is `src/migrator`. It refuses to run while
+migrations are pending. It adds a safe migration to `src/migrator.rs` (or `migrator/mod.rs`) when that file has the
+scaffolded shape, and otherwise prints the two lines to add. It never applies schema changes.
 
 Missing tables and plain nullable columns produce executable reversible operations. Removals, required-column additions,
 type/nullability/key changes and constraint changes are refused unless `--allow-destructive` is present. That option only

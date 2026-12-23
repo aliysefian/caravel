@@ -68,10 +68,54 @@ pub(crate) async fn generate(
     }
     std::fs::write(&path, render(&migration_name, &plan))?;
     println!("Wrote {}", path.display());
-    println!("Register it explicitly in your Migrator:");
-    println!("  mod {migration_name};");
-    println!("  migrations.push(Box::new({migration_name}::Migration));");
+    // A guarded file refuses to run, so registering it would only block `migrate`.
+    if plan.review.is_empty()
+        && let Some(migrator) = register(output_dir, &migration_name)?
+    {
+        println!("Added it to {}. Review the file, then run `migrate`.", migrator.display());
+    } else {
+        println!("Register it in your Migrator once you have reviewed it:");
+        println!("  mod {migration_name};");
+        println!("  m.push(Box::new({migration_name}::Migration));");
+    }
     Ok(Some(path))
+}
+
+/// Adds the migration to the module that owns `output_dir` (`src/migrator.rs` for `src/migrator`,
+/// or `mod.rs` inside it). Returns `None`, changing nothing, unless that file has the scaffolded shape.
+fn register(output_dir: &Path, migration_name: &str) -> Result<Option<PathBuf>, CliError> {
+    for path in [output_dir.with_extension("rs"), output_dir.join("mod.rs")] {
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(source) = add_migration(&std::fs::read_to_string(&path)?, migration_name) {
+            std::fs::write(&path, source)?;
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+/// The scaffolded shape: top-level `mod` lines, `let mut m = ...;`, and a final `m` on its own line.
+fn add_migration(source: &str, migration_name: &str) -> Option<String> {
+    let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
+    let start = lines.iter().position(|line| line.trim_start().starts_with("let mut m = "))?;
+    let mut tail = start + lines[start..].iter().position(|line| line.trim() == "m")?;
+    let module =
+        lines.iter().rposition(|line| line.starts_with("mod m") && line.trim_end().ends_with(';'))?;
+    let indent: String = lines[tail].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    // Stay above the `startapp` marker and its explanation.
+    while tail > start + 1 {
+        let previous = lines[tail - 1].trim();
+        if !(previous.starts_with("// startapp:") || previous.starts_with("// `caravel startapp`")) {
+            break;
+        }
+        tail -= 1;
+    }
+    let newline = if lines[module].ends_with("\r\n") { "\r\n" } else { "\n" };
+    lines.insert(tail, format!("{indent}m.push(Box::new({migration_name}::Migration));{newline}"));
+    lines.insert(module + 1, format!("mod {migration_name};{newline}"));
+    Some(lines.concat())
 }
 
 fn validate_name(name: &str) -> Result<(), CliError> {
@@ -437,6 +481,34 @@ mod tests {
         assert!(validate_name("add_publish_date").is_ok());
         for bad in ["", "AddField", "1_field", "has-dash", "../escape"] {
             assert!(validate_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn migrations_are_added_to_the_scaffolded_migrator() {
+        let scaffold = include_str!("templates/migrator.rs.tpl");
+        let once = add_migration(scaffold, "m20261223_000000_a").expect("scaffold shape");
+        let twice = add_migration(&once, "m20261224_000000_b").expect("still the scaffold shape");
+        assert!(twice.contains("mod m0001_create_note;\nmod m20261223_000000_a;\nmod m20261224_000000_b;\n"));
+        assert!(twice.contains(
+            "        m.push(Box::new(m20261223_000000_a::Migration));\n        \
+             m.push(Box::new(m20261224_000000_b::Migration));\n        // `caravel startapp`"
+        ));
+        // A project that replaced the marker comments keeps the order too.
+        let unmarked: String =
+            scaffold.split_inclusive('\n').filter(|line| !line.contains("startapp")).collect();
+        let added = add_migration(&unmarked, "m20261223_000000_a").expect("no marker needed");
+        assert!(added.contains("m.push(Box::new(m20261223_000000_a::Migration));\n        m\n"));
+    }
+
+    #[test]
+    fn unfamiliar_migrators_are_left_alone() {
+        for source in [
+            "",
+            "mod m0001;\nfn migrations() {\n    vec![Box::new(m0001::Migration)]\n}\n",
+            "fn migrations() {\n    let mut m = base();\n    m\n}\n",
+        ] {
+            assert_eq!(add_migration(source, "m20261223_000000_a"), None, "{source}");
         }
     }
 

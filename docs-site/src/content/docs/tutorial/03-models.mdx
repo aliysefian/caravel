@@ -277,24 +277,21 @@ caravel makemigrations --name create_tables
 
 ```text
 Wrote src/migrator/m20261223_195217_create_tables.rs
-Register it explicitly in your Migrator:
-  mod m20261223_195217_create_tables;
-  migrations.push(Box::new(m20261223_195217_create_tables::Migration));
+Added it to src/migrator.rs. Review the file, then run `migrate`.
 ```
 
-The file name carries the time you ran it. Add the two printed lines to `src/migrator.rs`; in a scaffolded project the
-list is called `m`, not `migrations`:
+The file name carries the time you ran it, and the two lines that register it are already in `src/migrator.rs`:
 
 ```rust title="mysite/src/migrator.rs (excerpt)"
 mod m0001_create_note;
 mod m20261223_195217_create_tables;
 
-// inside migrations(), above the `// startapp:migration` comment:
+// inside migrations()
 m.push(Box::new(m20261223_195217_create_tables::Migration));
 ```
 
-Review the file, then apply it with `caravel migrate`. Run `makemigrations` only once before that: until the migration
-is applied, running it again writes a second file for the same tables.
+Review the file, then apply it with `caravel migrate`. Until you do, `makemigrations` refuses to run again.
+If your `migrator.rs` no longer has the shape `caravel new` gave it, the command prints the two lines for you to paste.
 
 The generator does not write column defaults or `ON DELETE RESTRICT`; add them to the file before applying it if you
 want them. With `fk` declared, the admin also shows a related-record selector for **Topic ID** instead of a plain number.
@@ -305,7 +302,7 @@ that the model is registered in `admin_site`, and that its table was not already
 
 <Why title="Why does this tutorial write them out?">
 So that the defaults and the `ON DELETE RESTRICT` policy are visible. Those are application decisions the generator does
-not guess. Generation never registers or applies a migration, and destructive or application-dependent diffs produce a
+not guess. Generation never applies a migration, and destructive or application-dependent diffs produce a
 guarded, non-runnable file. See the [migration workflow](/caravel/guides/migrations/).
 </Why>
 

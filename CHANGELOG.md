@@ -8,6 +8,12 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Changed — `makemigrations` registers its file (2026-12-23)
+
+* `makemigrations` adds the migration to `src/migrator.rs` (ADR-0019 amendment). A migrator that no longer has the
+  scaffolded shape is left alone and the lines are printed; guarded review files are never registered.
+* It now refuses to run while migrations are pending, so it cannot generate the same change twice. Run `migrate` first.
+
 ### Added — own-session management (2026-12-23)
 
 * Session self-service (task M4-08): every staff account lists and revokes **its own** sessions, through the admin API
