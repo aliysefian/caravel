@@ -130,6 +130,24 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Forwarded to the project: issue a bearer / API token for a user.
+    #[command(disable_help_flag = true)]
+    Createtoken {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: revoke a bearer / API token by id.
+    #[command(disable_help_flag = true)]
+    Revoketoken {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Forwarded to the project: list bearer / API tokens.
+    #[command(disable_help_flag = true)]
+    Tokens {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -177,6 +195,9 @@ fn main() -> ExitCode {
         Cmd::Grouprevoke { args } => forward("grouprevoke", args),
         Cmd::Addgroup { args } => forward("addgroup", args),
         Cmd::Removegroup { args } => forward("removegroup", args),
+        Cmd::Createtoken { args } => forward("createtoken", args),
+        Cmd::Revoketoken { args } => forward("revoketoken", args),
+        Cmd::Tokens { args } => forward("tokens", args),
     }
 }
 

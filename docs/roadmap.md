@@ -89,7 +89,8 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
 
 * 🔧 **Identity** (ADR-0021, accepted): `caravel-auth` owns accounts, sessions, groups and grants; the admin becomes a consumer;
   ✅ `is_staff` gates the admin (M4-03); ✅ REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
-  rate-limited issuance) behind the existing `Authenticator` trait (M4-04); optional TOTP; admin-issued single-use recovery links
+  rate-limited issuance) behind the existing `Authenticator` trait (M4-04); ✅ tokens are manageable in the admin UI and
+  CLI (`createtoken`/`revoketoken`/list, secret shown once, M4-05); optional TOTP; admin-issued single-use recovery links
   (email-based recovery waits for M5's email backend)
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); nested relation writes (explicit, allowlisted)
 * 🔧 **Distribution** (ADR-0022, accepted): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`

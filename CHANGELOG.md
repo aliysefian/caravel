@@ -28,6 +28,19 @@ Nothing has been released. Everything below is on `main`.
   revoke, another user's token, a deactivated owner's token) are tested on SQLite and PostgreSQL in
   `examples/blog/tests/tokens.rs`.
 
+### Added — token management in the admin UI and CLI (2026-12-23)
+
+* Bearer / API tokens are now manageable end to end (task M4-05): the admin UI gains a superuser-only **API
+  tokens** page (list, create, revoke) whose create flow shows the plaintext secret exactly once — in the
+  creation response, never again — and the project CLI gains `createtoken`, `revoketoken` and `tokens` commands
+  (documented in `docs/cli.md`). CLI issuance prints the secret once and audits `token_created` /
+  `token_revoked` as actor `cli`; revocation stays idempotent (an already-revoked token keeps its original
+  `revoked_at` and adds no second audit row). Both surfaces refuse inactive owners: a token acts as its owner, and
+  an inactive owner's tokens are rejected on every request. Playwright covers the superuser flow — secret shown
+  once, a bearer token authenticates a REST request as its owner, revocation stops it on the very next request —
+  and the non-superuser 403; `blog/tests/cli.rs` covers the CLI's exit codes and audit rows, on SQLite and
+  PostgreSQL.
+
 ### Added — staff accounts gate `/admin/` (2026-12-23)
 
 * `admin_users.is_staff` (M4-03, ADR-0021): a valid session belonging to a non-staff account is now a **403** on

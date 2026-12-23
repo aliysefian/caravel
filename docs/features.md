@@ -69,7 +69,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | No N+1 queries | Done | `query_count_is_constant_no_n_plus_one` |
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |
 | CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
-| Bearer / API-key authentication | Done | `caravel-auth` `tokens` (`BearerAuthenticator`, hashed at rest, expiring, revocable, rate-limited issuance); `blog/tests/tokens.rs` on SQLite + PostgreSQL. OAuth is still open |
+| Bearer / API-key authentication | Done | `caravel-auth` `tokens` (`BearerAuthenticator`, hashed at rest, expiring, revocable, rate-limited issuance); `blog/tests/tokens.rs` on SQLite + PostgreSQL; admin UI and CLI management (M4-05): `blog/tests/cli.rs`, Playwright `m4-tokens.spec.ts`. OAuth is still open |
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
 | Related-object serializers | Done | explicit `include=` allowlist, one batch serializer call per page, scoped related queries, scalar-id writes and hostile-input coverage in `related.rs` |

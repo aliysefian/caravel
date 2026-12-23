@@ -222,6 +222,31 @@ pub enum Command {
         #[arg(long)]
         group: String,
     },
+    /// Issue a bearer / API token for a user (REST clients present it as
+    /// `Authorization: Bearer cv_…`). The secret is printed exactly once and
+    /// is never stored; the token acts as its owner and expires at `--ttl`.
+    Createtoken {
+        #[arg(long)]
+        username: String,
+        /// Label for the token, 1–100 characters.
+        #[arg(long, default_value = "cli")]
+        name: String,
+        /// Lifetime in seconds, 1–315360000.
+        #[arg(long, default_value_t = caravel_admin::tokens::DEFAULT_TTL_SECS)]
+        ttl: i64,
+    },
+    /// Revoke a bearer / API token by id. Idempotent: revoking an already
+    /// revoked token keeps its original revocation time.
+    Revoketoken {
+        #[arg(long)]
+        id: i32,
+    },
+    /// List bearer / API tokens, oldest first, with their lifecycle.
+    Tokens {
+        /// Show only this user's tokens.
+        #[arg(long)]
+        username: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]

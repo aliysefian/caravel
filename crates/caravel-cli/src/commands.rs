@@ -3,8 +3,9 @@ use std::io::{BufRead, IsTerminal};
 use caravel_admin::audit::{self, Actor};
 use caravel_admin::groups::{self, GroupError};
 use caravel_admin::permissions::{self, Action, PermissionError};
+use caravel_admin::tokens::{self, TokenError};
 use caravel_admin::{AdminConfig, auth};
-use sea_orm::DatabaseConnection;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use sea_orm_migration::{MigrationStatus, MigratorTrait};
 
 use crate::{Cli, Command, OpenapiCommand, Project};
@@ -19,6 +20,8 @@ pub enum CliError {
     Permission(#[from] PermissionError),
     #[error("{0}")]
     Group(#[from] GroupError),
+    #[error("{0}")]
+    Token(#[from] TokenError),
     #[error("{0}")]
     Bind(#[from] caravel_http::BindError),
     #[error("{0}")]
@@ -197,6 +200,101 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
             }
             Ok(())
         }
+        Command::Createtoken { username, name, ttl } => {
+            let owner = find_user(&db, &username)
+                .await?
+                .ok_or_else(|| CliError::Input(format!("unknown user '{username}'")))?;
+            // A token acts as its owner, and an inactive owner's tokens are rejected
+            // on every request, so issuance requires an active account (the admin
+            // API applies the same rule).
+            if !owner.is_active {
+                return Err(CliError::Input(format!(
+                    "user '{username}' is inactive; tokens of inactive owners are rejected on every request"
+                )));
+            }
+            // Name length and TTL bounds are validated here (the server side is the
+            // authority: `create_token` rejects them with `TokenError`).
+            let (row, plaintext) = tokens::create_token(&db, owner.id, &name, ttl).await?;
+            token_audit(
+                &db,
+                "token_created",
+                serde_json::json!({
+                    "token": { "id": row.id, "name": row.name, "user_id": row.user_id, "expires_at": row.expires_at },
+                }),
+            )
+            .await;
+            println!("Token #{} '{name}' created for '{username}'.", row.id);
+            println!("Secret (shown once; it is never stored): {plaintext}");
+            println!("Expires: {}", format_epoch(row.expires_at));
+            Ok(())
+        }
+        Command::Revoketoken { id } => {
+            let before = tokens::token_by_id(&db, id).await?.ok_or(TokenError::NoSuchToken(id))?;
+            // Idempotent: revoking an already-revoked token keeps its original
+            // `revoked_at` and adds no second audit row.
+            let changed = tokens::revoke_token(&db, id).await?;
+            if changed {
+                token_audit(
+                    &db,
+                    "token_revoked",
+                    serde_json::json!({
+                        "token": { "id": before.id, "name": before.name, "user_id": before.user_id },
+                        "before": tokens::token_details(&before),
+                    }),
+                )
+                .await;
+                println!("Token #{} '{}' revoked; it is refused from its next request on.", id, before.name);
+            } else {
+                println!("Token #{} was already revoked.", id);
+            }
+            Ok(())
+        }
+        Command::Tokens { username } => {
+            let filter = match &username {
+                Some(name) => Some(
+                    find_user(&db, name)
+                        .await?
+                        .ok_or_else(|| CliError::Input(format!("unknown user '{name}'")))?
+                        .id,
+                ),
+                None => None,
+            };
+            let rows: Vec<_> = tokens::list_tokens(&db)
+                .await?
+                .into_iter()
+                .filter(|t| filter.is_none_or(|id| t.user_id == id))
+                .collect();
+            if rows.is_empty() {
+                println!("No tokens{}.", username.as_ref().map_or(String::new(), |u| format!(" for '{u}'")));
+            } else {
+                let owners: std::collections::HashMap<i32, String> = auth::user::Entity::find()
+                    .all(&db)
+                    .await?
+                    .into_iter()
+                    .map(|u| (u.id, u.username))
+                    .collect();
+                let now = auth::now();
+                for t in &rows {
+                    let status = if t.revoked_at.is_some() {
+                        "revoked"
+                    } else if t.expires_at <= now {
+                        "expired"
+                    } else {
+                        "active"
+                    };
+                    println!(
+                        "#{} '{}' — owner {}, created {}, expires {}, last used {}, {status}",
+                        t.id,
+                        t.name,
+                        owners.get(&t.user_id).map_or("unknown", String::as_str),
+                        format_epoch(t.created_at),
+                        format_epoch(t.expires_at),
+                        t.last_used_at.map_or("never".to_owned(), format_epoch),
+                    );
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -275,6 +373,23 @@ async fn cli_audit(db: &DatabaseConnection, event: &str, target: &str, model: &s
 
 async fn group_audit(db: &DatabaseConnection, event: &str, detail: serde_json::Value) {
     audit::record(db, Actor { user_id: None, username: "cli" }, event, None, None, Some(detail)).await;
+}
+
+async fn token_audit(db: &DatabaseConnection, event: &str, detail: serde_json::Value) {
+    audit::record(db, Actor { user_id: None, username: "cli" }, event, None, None, Some(detail)).await;
+}
+
+/// An existing account, or `None`: the token commands refuse unknown owners,
+/// the same rule the admin API applies server-side.
+async fn find_user(db: &DatabaseConnection, username: &str) -> Result<Option<auth::user::Model>, CliError> {
+    Ok(auth::user::Entity::find().filter(auth::user::Column::Username.eq(username)).one(db).await?)
+}
+
+/// An epoch-seconds timestamp as RFC 3339 (UTC), for human-readable output.
+fn format_epoch(secs: i64) -> String {
+    chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0)
+        .map(|d| d.to_rfc3339())
+        .unwrap_or_else(|| secs.to_string())
 }
 
 fn export_openapi<P: Project>(output: Option<&std::path::Path>) -> Result<(), CliError> {

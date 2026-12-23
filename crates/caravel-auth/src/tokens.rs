@@ -32,8 +32,10 @@ use crate::permissions;
 
 /// Longest token name, in characters (checked server-side at issuance).
 pub const MAX_NAME_LEN: usize = 100;
-/// Longest expiry gap, in seconds: 10 years. The CLI's default is 90 days (M4-05).
+/// Longest expiry gap, in seconds: 10 years.
 pub const MAX_TTL_SECS: i64 = 315_360_000;
+/// The CLI's `createtoken` default and the admin UI's create form: 90 days.
+pub const DEFAULT_TTL_SECS: i64 = 7_776_000;
 /// Don't rewrite `last_used_at` on every request (the session glue uses the same throttle).
 const LAST_USED_INTERVAL_SECS: i64 = 60;
 

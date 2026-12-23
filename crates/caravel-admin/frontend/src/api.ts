@@ -138,6 +138,22 @@ export interface AdminGroup {
   members: { id: number; username: string }[]
 }
 
+/**
+ * A bearer / API token's lifecycle (never its secret). The secret exists exactly
+ * once, in the response that creates the token.
+ */
+export interface AdminToken {
+  id: number
+  user_id: number
+  name: string
+  /** First 8 characters of the secret: an indexed lookup hint, not a credential. */
+  prefix: string
+  created_at: number
+  expires_at: number
+  last_used_at: number | null
+  revoked_at: number | null
+}
+
 /** A record together with the ETag that must accompany any update or delete of it. */
 export interface Versioned {
   record: RecordData
@@ -360,6 +376,16 @@ export const api = {
   updateGroup: (id: number, body: { grants: AdminGroup['grants']; members: number[] }, etag: string) =>
     request<AdminGroup>('PUT', `/groups/${id}`, body, etag),
   deleteGroup: (id: number, etag: string) => request<void>('DELETE', `/groups/${id}`, undefined, etag),
+  tokens: () => request<{ results: AdminToken[] }>('GET', '/tokens'),
+  /** The response carries the plaintext `token` exactly once; it is never retrievable again. */
+  createToken: (body: { username: string; name: string; ttl_seconds: number }) =>
+    request<AdminToken & { token: string }>('POST', '/tokens', body),
+  async token(id: number): Promise<{ token: AdminToken; etag: string }> {
+    const r = await requestRaw<AdminToken>('GET', `/tokens/${id}`)
+    return { token: r.data, etag: r.etag }
+  },
+  /** The ETag comes from the single-token GET (the list endpoint carries none). */
+  revokeToken: (id: number, etag: string) => request<void>('DELETE', `/tokens/${id}`, undefined, etag),
   async account(): Promise<string> {
     return (await requestRaw<AdminUser>('GET', '/account')).etag
   },

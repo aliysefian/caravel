@@ -116,6 +116,21 @@ Removes the grants; prints how many were removed. Audited as `group_permission_r
 Membership changes take effect on the member's very next request (permissions are loaded per request). Audited as
 `group_joined` / `group_left`.
 
+### `createtoken --username <NAME> [--name <LABEL>] [--ttl <SECONDS>]`
+Issues a bearer / API token for `<NAME>` (M4-04, ADR-0021). The secret is printed **exactly once** and is never
+stored (only its SHA-256 and an 8-character lookup prefix are). The token acts as its owner — the owner's grants are
+re-read on every request — so issuance requires an active account (an inactive owner's tokens are rejected on every
+request). `--name` is 1–100 characters (default `cli`); `--ttl` is 1–315360000 seconds (default 90 days = 7776000).
+Audited as `token_created` with actor `cli`.
+
+### `revoketoken --id <ID>`
+Revokes a token by id; effective on the token's very next request. Idempotent: revoking an already-revoked token keeps
+its original `revoked_at` and adds no second audit row. Audited as `token_revoked` only when something changed.
+
+### `tokens [--username <NAME>]`
+Lists tokens, oldest first, with their lifecycle: id, name, owner, created, expires, last used, and status
+(`active` / `expired` / `revoked`). The secret is never printed. `--username` filters to one owner's tokens.
+
 ## Exit codes
 
 `0` success; `1` runtime failure (message on stderr, prefixed `error:`); `2` usage error (clap).
@@ -131,5 +146,8 @@ myapp createuser --username bob
 myapp createuser --username carol --staff
 myapp grant --username bob --model posts --actions view,change
 myapp permissions --username bob
+myapp createtoken --username bob --name deploy-key --ttl 7776000
+myapp tokens --username bob
+myapp revoketoken --id 1
 myapp runserver --addr 0.0.0.0:8000 --behind-tls-proxy --trusted-origin https://admin.example.com
 ```

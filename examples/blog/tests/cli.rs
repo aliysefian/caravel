@@ -312,6 +312,126 @@ async fn group_commands_work_and_are_audited() {
 }
 
 #[tokio::test]
+async fn token_commands_work_and_are_audited() {
+    use caravel_admin::{audit::entity as audit_log, auth, tokens};
+    use sea_orm::{ActiveModelTrait, ActiveValue, ColumnTrait, EntityTrait, QueryFilter};
+
+    let t = TestDatabase::new().await;
+    let url = t.url.clone();
+    assert_eq!(run_with::<Blog>(args(&url, &["migrate"])).await, ExitCode::SUCCESS);
+    let db = caravel_orm::connect(&url).await.unwrap();
+    auth::create_user(&db, "carol", "a long enough password", false, false).await.unwrap();
+    let carol_id = auth::user::Entity::find()
+        .filter(auth::user::Column::Username.eq("carol"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // The secret is printed exactly once, so its output must be captured: run the
+    // real binary as a subprocess (the in-process `run_with` prints to the test's stdout).
+    let cli = |subcommand: &[&str]| -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_blog"))
+            .args(["--database-url", &url])
+            .args(subcommand)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    };
+    let ok = |subcommand: &[&str]| {
+        assert!(cli(subcommand).status.success(), "{subcommand:?}");
+    };
+
+    // Hostile and out-of-range input is rejected, not silently stored.
+    let long_name = "x".repeat(101);
+    let bad: [&[&str]; 7] = [
+        &["createtoken", "--username", "nobody"][..],
+        &["createtoken", "--username", "carol", "--name", ""][..],
+        &["createtoken", "--username", "carol", "--name", &long_name][..],
+        &["createtoken", "--username", "carol", "--ttl", "0"][..],
+        &["createtoken", "--username", "carol", "--ttl", "315360001"][..],
+        &["revoketoken", "--id", "999"][..],
+        &["tokens", "--username", "nobody"][..],
+    ];
+    for b in bad {
+        assert!(!cli(b).status.success(), "{b:?}");
+    }
+
+    // Creation prints the secret exactly once; the printed secret is the
+    // credential (the row stores only its hash).
+    let out = cli(&["createtoken", "--username", "carol"]);
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let presented = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("Secret (shown once; it is never stored): ").map(str::trim))
+        .expect("createtoken prints the secret");
+    assert!(presented.starts_with("cv_"));
+    assert_eq!(stdout.matches(presented).count(), 1, "shown exactly once");
+    // The presented form is `cv_<8-char prefix>_<secret>`; the stored hash covers
+    // the secret portion (the same positional split the authenticator applies).
+    let secret = &presented[12..];
+    assert_eq!(secret.len(), 43, "32 bytes, base64url without padding");
+    let rows = tokens::list_tokens(&db).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(auth::hash_token(secret), rows[0].token_hash);
+    assert_eq!(rows[0].user_id, carol_id);
+    assert_eq!(rows[0].name, "cli", "the default name");
+    assert_eq!(
+        rows[0].expires_at - rows[0].created_at,
+        tokens::DEFAULT_TTL_SECS,
+        "the default TTL is 90 days"
+    );
+    assert!(rows[0].revoked_at.is_none());
+
+    // A custom name and TTL are honoured.
+    ok(&["createtoken", "--username", "carol", "--name", "second", "--ttl", "60"]);
+    let rows = tokens::list_tokens(&db).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].name, "second");
+    assert_eq!(rows[1].expires_at - rows[1].created_at, 60);
+
+    // Listing shows the lifecycle — and never a secret.
+    let stdout = String::from_utf8(cli(&["tokens", "--username", "carol"]).stdout).unwrap();
+    assert!(stdout.contains("carol"));
+    assert!(stdout.contains("active"));
+    assert!(!stdout.contains(secret), "the list never prints a secret");
+    ok(&["tokens"]);
+
+    // Revocation is idempotent: the second call keeps the original `revoked_at`
+    // and adds no second audit row.
+    ok(&["revoketoken", "--id", "1"]);
+    let revoked_once = tokens::list_tokens(&db).await.unwrap();
+    assert!(revoked_once[0].revoked_at.is_some());
+    assert!(revoked_once[1].revoked_at.is_none(), "only the addressed token");
+    ok(&["revoketoken", "--id", "1"]);
+    let revoked_twice = tokens::list_tokens(&db).await.unwrap();
+    assert_eq!(revoked_once[0].revoked_at, revoked_twice[0].revoked_at);
+
+    // An inactive owner's tokens are rejected on every request, so issuance refuses too.
+    let mut inactive: auth::user::ActiveModel = auth::user::Entity::find()
+        .filter(auth::user::Column::Username.eq("carol"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    inactive.is_active = ActiveValue::Set(false);
+    inactive.update(&db).await.unwrap();
+    assert!(!cli(&["createtoken", "--username", "carol"]).status.success());
+
+    let log = audit_log::Entity::find().all(&db).await.unwrap();
+    let events: Vec<_> = log.iter().map(|e| (e.event.as_str(), e.username.as_str())).collect();
+    assert_eq!(events, [("token_created", "cli"), ("token_created", "cli"), ("token_revoked", "cli")]);
+    // The detail mirrors the admin API's shape: the token's identity, never its secret.
+    assert!(log[0].detail.as_deref().unwrap().contains(&format!("\"user_id\":{carol_id}")));
+    assert!(!log.iter().any(|e| e.detail.as_deref().is_some_and(|d| d.contains(secret))));
+}
+
+#[tokio::test]
 async fn runserver_rejects_a_malformed_redis_url_at_startup() {
     let t = TestDatabase::new().await;
     assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);

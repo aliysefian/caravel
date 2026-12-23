@@ -7,6 +7,7 @@ import { GroupsPage } from '@/components/GroupsPage'
 import { JobsPage } from '@/components/JobsPage'
 import { ModelPage } from '@/components/ModelPage'
 import { PasswordDialog } from '@/components/PasswordDialog'
+import { TokensPage } from '@/components/TokensPage'
 import { UsersPage } from '@/components/UsersPage'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -20,6 +21,7 @@ import type { ModelMeta } from '@/api'
 const AUDIT_ROUTE = '_/audit'
 const USERS_ROUTE = '_/users'
 const GROUPS_ROUTE = '_/groups'
+const TOKENS_ROUTE = '_/tokens'
 const JOBS_ROUTE = '_/jobs'
 
 function Nav({
@@ -38,6 +40,7 @@ function Nav({
     ...(showAudit ? [{ key: AUDIT_ROUTE, label: 'Audit log' }] : []),
     ...(showAudit ? [{ key: USERS_ROUTE, label: 'Users and permissions' }] : []),
     ...(showAudit ? [{ key: GROUPS_ROUTE, label: 'Groups' }] : []),
+    ...(showAudit ? [{ key: TOKENS_ROUTE, label: 'API tokens' }] : []),
     ...(showAudit ? [{ key: JOBS_ROUTE, label: 'Jobs' }] : []),
   ]
   return (
@@ -86,10 +89,11 @@ export function Shell({ username }: { username: string }) {
   const auditActive = isSuper && route.slug === AUDIT_ROUTE
   const usersActive = isSuper && route.slug === USERS_ROUTE
   const groupsActive = isSuper && route.slug === GROUPS_ROUTE
+  const tokensActive = isSuper && route.slug === TOKENS_ROUTE
   const jobsActive = isSuper && route.slug === JOBS_ROUTE
-  const special = auditActive || usersActive || groupsActive || jobsActive
+  const special = auditActive || usersActive || groupsActive || tokensActive || jobsActive
   const active = special ? undefined : (list.find((m) => m.slug === route.slug) ?? list[0])
-  const activeKey = auditActive ? AUDIT_ROUTE : usersActive ? USERS_ROUTE : groupsActive ? GROUPS_ROUTE : jobsActive ? JOBS_ROUTE : (active?.slug ?? '')
+  const activeKey = auditActive ? AUDIT_ROUTE : usersActive ? USERS_ROUTE : groupsActive ? GROUPS_ROUTE : tokensActive ? TOKENS_ROUTE : jobsActive ? JOBS_ROUTE : (active?.slug ?? '')
 
   const select = (slug: string) => {
     navigate(slug)
@@ -153,6 +157,8 @@ export function Shell({ username }: { username: string }) {
             <UsersPage models={list} currentUser={username} />
           ) : groupsActive ? (
             <GroupsPage models={list} />
+          ) : tokensActive ? (
+            <TokensPage />
           ) : jobsActive ? (
             <JobsPage />
           ) : active ? (
