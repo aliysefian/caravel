@@ -192,6 +192,19 @@ async fn deactivated_users_lose_rest_access_immediately() {
     assert_eq!(app.get(POSTS, Some(&s)).await.status, StatusCode::UNAUTHORIZED);
 }
 
+/// `is_staff` gates the admin surface only (ADR-0021): a non-staff account with grants
+/// keeps full REST access, and the same session cannot touch the admin API.
+#[tokio::test]
+async fn rest_access_ignores_the_staff_flag() {
+    let app = TestApp::new().await;
+    let s = app.nonstaff_session("outsider").await;
+    permissions::grant(&app.db, "outsider", "posts", &[Action::View, Action::Add]).await.unwrap();
+    assert_eq!(app.post(POSTS, valid(), Some(&s)).await.status, StatusCode::CREATED);
+    assert_eq!(app.get(POSTS, Some(&s)).await.status, StatusCode::OK);
+    // The very same session is refused on the admin's copy of the same table.
+    assert_eq!(app.get(ADMIN_POSTS, Some(&s)).await.status, StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn grants_are_the_admins_grants() {
     let app = TestApp::new().await;

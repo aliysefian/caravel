@@ -1,6 +1,7 @@
 //! Command-runner behaviour (`migrate`, `runserver` policy) through the library API.
 
-use std::process::ExitCode;
+use std::io::Write;
+use std::process::{Command, ExitCode, Stdio};
 
 use blog::Blog;
 use caravel_cli::run_with;
@@ -15,6 +16,19 @@ fn args(url: &str, rest: &[&str]) -> Vec<std::ffi::OsString> {
 async fn table_exists(url: &str, table: &str) -> bool {
     let db = caravel_orm::connect(url).await.unwrap();
     db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.is_ok()
+}
+
+/// The `(is_staff, is_superuser)` flags of an account the CLI created.
+async fn account_flags(url: &str, username: &str) -> (bool, bool) {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let db = caravel_orm::connect(url).await.unwrap();
+    let u = caravel_admin::auth::user::Entity::find()
+        .filter(caravel_admin::auth::user::Column::Username.eq(username))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("no user {username:?}"));
+    (u.is_staff, u.is_superuser)
 }
 
 #[tokio::test]
@@ -36,6 +50,39 @@ async fn runserver_refuses_public_bind_without_proxy_flag() {
     assert_eq!(run_with::<Blog>(args(&url, &["migrate"])).await, ExitCode::SUCCESS);
     let code = run_with::<Blog>(args(&url, &["runserver", "--addr", "0.0.0.0:18999"])).await;
     assert_eq!(code, ExitCode::FAILURE);
+}
+
+/// `createuser` makes a non-staff account unless `--staff` is given; `createsuperuser` is
+/// always staff (and superuser). Only staff accounts can reach `/admin/` (ADR-0021). The
+/// password is read from the first line of stdin, so the real binary runs as a subprocess.
+#[tokio::test]
+async fn createuser_staff_flag_decides_admin_access() {
+    let t = TestDatabase::new().await;
+    let url = t.url.clone();
+    assert_eq!(run_with::<Blog>(args(&url, &["migrate"])).await, ExitCode::SUCCESS);
+
+    let create = |subcommand: &[&str]| -> std::process::Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_blog"))
+            .args(["--database-url", &url])
+            .args(subcommand)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"a long enough password\n").unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    assert!(create(&["createuser", "--username", "plain"]).status.success());
+    assert!(create(&["createuser", "--username", "staffer", "--staff"]).status.success());
+    assert!(create(&["createsuperuser", "--username", "root"]).status.success());
+    // A missing username is a usage error, not a half-created account.
+    assert!(!create(&["createuser"]).status.success());
+
+    assert_eq!(account_flags(&url, "plain").await, (false, false), "createuser defaults to non-staff");
+    assert_eq!(account_flags(&url, "staffer").await, (true, false));
+    assert_eq!(account_flags(&url, "root").await, (true, true));
 }
 
 #[tokio::test]
@@ -107,7 +154,7 @@ async fn grant_revoke_and_permissions_commands_work_and_are_audited() {
     let url = t.url.clone();
     assert_eq!(run_with::<Blog>(args(&url, &["migrate"])).await, ExitCode::SUCCESS);
     let db = caravel_orm::connect(&url).await.unwrap();
-    auth::create_user(&db, "carol", "a long enough password", false).await.unwrap();
+    auth::create_user(&db, "carol", "a long enough password", false, false).await.unwrap();
 
     // Typos in the model name or action are rejected, not silently stored.
     for bad in [
@@ -147,7 +194,7 @@ async fn group_commands_work_and_are_audited() {
     let url = t.url.clone();
     assert_eq!(run_with::<Blog>(args(&url, &["migrate"])).await, ExitCode::SUCCESS);
     let db = caravel_orm::connect(&url).await.unwrap();
-    auth::create_user(&db, "carol", "a long enough password", false).await.unwrap();
+    auth::create_user(&db, "carol", "a long enough password", false, false).await.unwrap();
 
     // Hostile and duplicate group names are rejected.
     for bad in [

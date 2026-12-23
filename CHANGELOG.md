@@ -8,6 +8,18 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — staff accounts gate `/admin/` (2026-12-23)
+
+* `admin_users.is_staff` (M4-03, ADR-0021): a valid session belonging to a non-staff account is now a **403** on
+  every admin route (`/admin/api/**`, including the jobs dashboard), while the account stays active and its grants
+  keep working on the REST API — REST policies are unaffected by the flag. The gate lives in the `Authed` extractor,
+  so every admin route is covered by construction; login itself remains open (and rate-limited) as before. Migration
+  `m20260104_000000_caravel_admin_is_staff` adds the column fail-closed (`NOT NULL DEFAULT false`) and backfills
+  existing rows to `true`: every account that existed before is an admin account, as it was. `createuser` gains
+  `--staff` (without it the account gets 403 on `/admin/`); `createsuperuser` and accounts created through the admin
+  UI are staff. `is_staff` is a creation-time decision for now — there is no UI/CLI command to flip it (see
+  `docs/known-issues.md`).
+
 ### Changed — identity moved into `caravel-auth` (2026-12-22)
 
 * Accounts, sessions, grants and groups now live in `crates/caravel-auth` (task M4-02): `caravel_auth::{auth,

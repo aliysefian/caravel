@@ -490,7 +490,7 @@ async fn mutations_are_rate_limited_per_user() {
         .await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     // … and per user: a second superuser still has their own.
-    auth::create_user(&app.db, "admin2", common::PASSWORD, true).await.unwrap();
+    auth::create_user(&app.db, "admin2", common::PASSWORD, true, true).await.unwrap();
     let admin2 = app.session_for("admin2").await;
     let r = app.send(Method::DELETE, &uri, None, Some(&admin2), &[]).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "a second user has their own budget");

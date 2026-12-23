@@ -177,9 +177,17 @@ impl TestApp {
         .await
     }
 
-    /// Create a restricted account (no permissions yet) and sign in as it.
+    /// Create a restricted staff account (no permissions yet) and sign in as it. Staff is
+    /// what lets an account reach `/admin/` at all (ADR-0021); the grants decide what it sees.
     pub async fn restricted_session(&self, username: &str) -> Session {
-        auth::create_user(&self.db, username, PASSWORD, false).await.unwrap();
+        auth::create_user(&self.db, username, PASSWORD, false, true).await.unwrap();
+        self.session_for(username).await
+    }
+
+    /// Create a non-staff account and sign in as it: the session is valid, but every
+    /// `/admin/` route is a 403 (ADR-0021). REST policies are unaffected.
+    pub async fn nonstaff_session(&self, username: &str) -> Session {
+        auth::create_user(&self.db, username, PASSWORD, false, false).await.unwrap();
         self.session_for(username).await
     }
 

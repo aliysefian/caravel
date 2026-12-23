@@ -79,8 +79,12 @@ Creates a fully privileged administrator. Password: prompted twice (hidden) on a
 first line of stdin (`printf 'pw\n' | blog createsuperuser --username admin`). Rules: username 1–150 chars of
 `A-Za-z0-9_.@+-`; password ≥ 12 characters, ≤ 1024 bytes, not equal to the username. Fails if the username exists.
 
-### `createuser --username <NAME>`
-Same as above but the account starts with **no** permissions.
+### `createuser --username <NAME> [--staff]`
+Same as above but the account starts with **no** permissions, and — unless `--staff` is given — with `is_staff = false`:
+a non-staff account can sign in, but every `/admin/` route is a **403** with its session (ADR-0021); its grants then
+apply to the REST API (which is unaffected by the flag). Use `--staff` when the account should be able to reach
+`/admin/` (the grants still decide what it may do there). There is no command to flip the flag afterwards; it is a
+creation-time decision (see `docs/known-issues.md`).
 
 ### `grant --username <NAME> --model <SLUG> --actions <LIST>`
 `LIST` is `all` or a comma-separated subset of `view,add,change,delete`. `SLUG` must be a model registered in the
@@ -124,6 +128,7 @@ myapp migrate
 myapp makemigrations --name add_publish_date
 myapp createsuperuser --username alice
 myapp createuser --username bob
+myapp createuser --username carol --staff
 myapp grant --username bob --model posts --actions view,change
 myapp permissions --username bob
 myapp runserver --addr 0.0.0.0:8000 --behind-tls-proxy --trusted-origin https://admin.example.com

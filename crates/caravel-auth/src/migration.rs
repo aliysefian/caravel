@@ -16,7 +16,7 @@ use sea_orm_migration::prelude::*;
 /// databases and must never change; `caravel_admin::migrations` re-exports
 /// this function for projects that already call it.
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-    vec![Box::new(CreateAdminAuth), Box::new(PermissionsAndAudit), Box::new(Groups)]
+    vec![Box::new(CreateAdminAuth), Box::new(PermissionsAndAudit), Box::new(Groups), Box::new(StaffFlag)]
 }
 
 struct CreateAdminAuth;
@@ -298,5 +298,44 @@ impl MigrationTrait for Groups {
         m.drop_table(Table::drop().table(AdminUserGroups::Table).to_owned()).await?;
         m.drop_table(Table::drop().table(AdminGroupPermissions::Table).to_owned()).await?;
         m.drop_table(Table::drop().table(AdminGroups::Table).to_owned()).await
+    }
+}
+
+// ---- 4: staff flag (ADR-0021) ---------------------------------------------------------------------
+
+/// `is_staff` gates the `/admin/` surface: every account that exists before this
+/// migration was applied is an admin account (there was no other kind), so the
+/// column is added fail-closed (`NOT NULL DEFAULT false`) and existing rows are
+/// explicitly backfilled to `true`.
+struct StaffFlag;
+
+impl MigrationName for StaffFlag {
+    fn name(&self) -> &str {
+        "m20260104_000000_caravel_admin_is_staff"
+    }
+}
+
+#[derive(DeriveIden)]
+struct IsStaff;
+
+#[async_trait::async_trait]
+impl MigrationTrait for StaffFlag {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(
+            Table::alter()
+                .table(AdminUsers::Table)
+                .add_column(ColumnDef::new(IsStaff).boolean().not_null().default(false))
+                .to_owned(),
+        )
+        .await?;
+        m.get_connection().execute_unprepared("UPDATE admin_users SET is_staff = TRUE").await?;
+        Ok(())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.get_connection()
+            .execute_unprepared("ALTER TABLE admin_users DROP COLUMN is_staff")
+            .await
+            .map(|_| ())
     }
 }

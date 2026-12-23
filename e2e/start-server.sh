@@ -17,8 +17,9 @@ trap cleanup EXIT TERM INT
 export DATABASE_URL="${E2E_DATABASE_URL:-sqlite://$WORK/e2e.sqlite3?mode=rwc}"
 "$BIN" migrate
 printf '%s\n' "${E2E_PASSWORD:-e2e correct horse battery}" | "$BIN" createsuperuser --username e2e-admin
-# A restricted account that may only view posts.
-printf '%s\n' "${E2E_PASSWORD:-e2e correct horse battery}" | "$BIN" createuser --username e2e-viewer
+# A restricted account that may only view posts. Staff (so it can reach /admin/ at all,
+# ADR-0021); its grants still limit what it may do there.
+printf '%s\n' "${E2E_PASSWORD:-e2e correct horse battery}" | "$BIN" createuser --username e2e-viewer --staff
 "$BIN" grant --username e2e-viewer --model posts --actions view
 # E2E_REDIS_URL turns on the jobs dashboard: the server reads the queues of a real worker run beside it.
 redis_args=()

@@ -18,7 +18,7 @@ implemented and covered by the tests named; the limitations are real.
 |---|---|
 | Argon2id password hashes, no plaintext, 12-char minimum | `security.rs::passwords_are_stored_as_argon2id`, `account_creation_rules` |
 | Session tokens hashed at rest; HttpOnly/SameSite=Strict cookies; server-side idle + absolute expiry; logout/deactivation | `login_logout_and_session_cookie_attributes`, `sessions_expire_server_side`, `bad_credentials_get_one_generic_answer` |
-| Every admin endpoint requires a session | `unauthenticated_requests_are_rejected_everywhere` (+ forged cookies) |
+| Every admin endpoint requires a session **and** a staff account (ADR-0021) | `unauthenticated_requests_are_rejected_everywhere` (+ forged cookies), `non_staff_sessions_are_locked_out_of_the_admin_surface` |
 | CSRF token on every unsafe method; Origin check; JSON-only content type | `csrf_is_required_for_every_state_changing_request`, `cross_origin_requests_are_rejected` |
 | Login rate limiting per user and per IP; bounded key memory; fail-closed | `login_is_rate_limited_per_user_and_per_ip`, `huge_usernames_cannot_bloat_the_rate_limiter`, `rate_limit::tests` |
 | No user enumeration | `bad_credentials_get_one_generic_answer` |

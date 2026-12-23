@@ -56,7 +56,7 @@ async fn details(db: &impl sea_orm::ConnectionTrait, u: &user::Model) -> Result<
         .map_err(internal)?;
     let grants: Vec<_> = rows.into_iter().map(|r| json!({"model":r.model_slug,"action":r.action})).collect();
     Ok(json!({"id":u.id,"username":u.username,"is_active":u.is_active,
-        "is_superuser":u.is_superuser,"created_at":u.created_at,"grants":grants}))
+        "is_staff":u.is_staff,"is_superuser":u.is_superuser,"created_at":u.created_at,"grants":grants}))
 }
 
 fn version(u: &user::Model, details: &Value) -> String {
@@ -122,6 +122,9 @@ async fn create(
         username: Set(body.username),
         password_hash: Set(password_hash),
         is_active: Set(true),
+        // Accounts created through the admin are admin accounts (ADR-0021): they may
+        // sign in to `/admin/`; the grants below decide what they can do there.
+        is_staff: Set(true),
         is_superuser: Set(false),
         created_at: Set(auth::now()),
         ..Default::default()

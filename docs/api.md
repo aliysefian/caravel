@@ -13,9 +13,10 @@ Base path: `/admin/api`. All bodies are JSON; requests with a body must send `Co
 | `POST /logout` | session cookie + `X-CSRF-Token` | `204`, clears the cookie, deletes the session server-side |
 | `GET /session` | session cookie | `200 {"user","csrf_token","permissions":{"is_superuser","models":{slug:[actions]}}}` |
 
-Every other endpoint requires the session cookie (**401** otherwise). Every non-GET request additionally requires
-`X-CSRF-Token: <csrf_token>` (**403** otherwise) and, if the browser sends `Origin`, it must match `Host` or be listed
-in `trusted_origins` (**403**).
+Every other endpoint requires the session cookie (**401** otherwise) **and** a staff account (**403** otherwise: a
+valid session belonging to a non-staff account cannot reach `/admin/` at all — ADR-0021). Every non-GET request
+additionally requires `X-CSRF-Token: <csrf_token>` (**403** otherwise) and, if the browser sends `Origin`, it must match
+`Host` or be listed in `trusted_origins` (**403**).
 
 ## Accounts
 
@@ -28,8 +29,8 @@ Only superusers may manage other accounts:
 
 | Method & path | Body / headers | Response |
 |---|---|---|
-| `GET /users` | session | `{"results":[{id,username,is_active,is_superuser,created_at,grants: [{model,action}]}]}` |
-| `POST /users` | `{username,password}` + CSRF | **201**, restricted account with no grants |
+| `GET /users` | session | `{"results":[{id,username,is_active,is_staff,is_superuser,created_at,grants: [{model,action}]}]}` |
+| `POST /users` | `{username,password}` + CSRF | **201**, staff account (may sign in to `/admin/`) with no grants |
 | `GET /users/{id}` | session | account + current `ETag`; **404** when missing |
 | `PUT /users/{id}` | `{is_active,grants:[{model,action}]}` + CSRF + `If-Match` | **200** + new `ETag`; replaces grants atomically, rejects unknown model/action |
 | `PUT /users/{id}/password` | `{new_password}` + CSRF + `If-Match` | **204**, revokes the target's sessions |

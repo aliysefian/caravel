@@ -76,7 +76,7 @@ fn generated_project_builds_migrates_and_serves_rest() {
     let migrate = Command::new(&bin).env("DATABASE_URL", &db).arg("migrate").output().unwrap();
     assert!(migrate.status.success(), "{}", String::from_utf8_lossy(&migrate.stderr));
     assert!(
-        String::from_utf8_lossy(&migrate.stdout).contains("Applied 5 migration(s)"),
+        String::from_utf8_lossy(&migrate.stdout).contains("Applied 6 migration(s)"),
         "{}",
         String::from_utf8_lossy(&migrate.stdout)
     );

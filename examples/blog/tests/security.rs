@@ -8,7 +8,10 @@ use axum::http::{Method, StatusCode, header};
 use caravel_admin::permissions::{self, Action};
 use caravel_admin::{AdminConfig, auth};
 use common::{PASSWORD, TestApp};
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
+    QueryFilter,
+};
 use serde_json::json;
 
 const POSTS: &str = "/admin/api/models/posts/records";
@@ -103,6 +106,40 @@ async fn accounts_are_private_conditional_and_audited() {
     );
     let audit = app.get("/admin/api/audit", Some(&admin)).await;
     assert!(audit.body["results"].as_array().unwrap().iter().any(|e| e["event"] == "user_updated"));
+}
+
+/// A non-staff account signs in successfully, but every `/admin/` route is a 403 with its
+/// valid session (ADR-0021). The lockout is per-account: the administrator is unaffected.
+#[tokio::test]
+async fn non_staff_sessions_are_locked_out_of_the_admin_surface() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let outsider = app.nonstaff_session("outsider").await;
+
+    for path in ["/admin/api/models", "/admin/api/users", "/admin/api/audit", "/admin/api/session"] {
+        assert_eq!(app.get(path, Some(&outsider)).await.status, StatusCode::FORBIDDEN, "GET {path}");
+    }
+    assert_eq!(app.get(POSTS, Some(&outsider)).await.status, StatusCode::FORBIDDEN);
+    // Writes are refused too — the gate is on the session, not the method.
+    assert_eq!(
+        app.post(POSTS, json!({"title": "locked out"}), Some(&outsider)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.send(Method::PUT, "/admin/api/users/1", Some(json!({"is_active": false})), Some(&outsider), &[])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    // Even logout is gated: the session simply expires server-side.
+    assert_eq!(
+        app.send(Method::POST, "/admin/api/logout", None, Some(&outsider), &[]).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // Nothing was written through the refused requests.
+    assert_eq!(blog::post::Entity::find().count(&app.db).await.unwrap(), 0);
+    // The lockout is per-account, not global.
+    assert_eq!(app.get(POSTS, Some(&admin)).await.status, StatusCode::OK);
 }
 
 #[tokio::test]

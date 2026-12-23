@@ -94,8 +94,8 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
             Ok(())
         }
         Command::Openapi { .. } => unreachable!("handled before connecting"),
-        Command::Createsuperuser { username } => create(&db, &username, true).await,
-        Command::Createuser { username } => create(&db, &username, false).await,
+        Command::Createsuperuser { username } => create(&db, &username, true, true).await,
+        Command::Createuser { username, staff } => create(&db, &username, false, staff).await,
         Command::Grant { username, model, actions } => {
             let actions = parse_actions(&actions)?;
             check_model::<P>(&db, &model)?;
@@ -232,9 +232,14 @@ fn read_password() -> Result<String, CliError> {
     }
 }
 
-async fn create(db: &DatabaseConnection, username: &str, superuser: bool) -> Result<(), CliError> {
+async fn create(
+    db: &DatabaseConnection,
+    username: &str,
+    superuser: bool,
+    staff: bool,
+) -> Result<(), CliError> {
     let password = read_password()?;
-    auth::create_user(db, username, &password, superuser).await?;
+    auth::create_user(db, username, &password, superuser, staff).await?;
     let event = if superuser { "superuser_created" } else { "user_created" };
     audit::record(
         db,

@@ -111,6 +111,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Login rate limiting (per user, per IP) | Done | per process by default; **shared across instances with Redis** (ADR-0012; atomic, tested with two instances and 60 concurrent attempts). Redis connections can be TLS (`rediss://`, verified against the system trust store) |
 | No default credentials | Done | `account_creation_rules` |
 | Per-model permissions, superusers | Done | ADR-0010; `blog/tests/permissions.rs` |
+| Staff accounts gate `/admin/` | Done | ADR-0021 (M4-03): a valid session of a non-staff account is 403 on every admin route; `is_staff` defaults false for `createuser` (`--staff` to open the admin), existing accounts are backfilled to staff by migration `m20260104_000000_caravel_admin_is_staff`; REST policies unaffected |
 | Audit log | Partial | model CRUD and account writes atomic; login/logout and CLI best-effort, not tamper-proof. **Retention** via `worker --audit-retention-days` (ADR-0013) |
 | Background jobs (Redis-backed, retried, at-least-once) | Done | ADR-0013: apalis + `caravel worker`; built-in session purge and audit pruning; your own jobs through `Project::run_workers`. Declared cron schedules (`Project::schedules`, ADR-0023): one enqueue per tick across instances. Jobs dashboard in the admin (superusers; ADR-0023, M4-22): queues/runs/schedules, retry/cancel mutations (`If-Match`, rate-limited, audited best-effort) |
 | Security headers (CSP, nosniff, frame-ancestors none…) | Done | `security_headers_on_every_response` |

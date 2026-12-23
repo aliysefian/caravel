@@ -16,7 +16,9 @@ const TOUCH_INTERVAL_SECS: i64 = 60;
 
 /// An authenticated, active administrator. Extracting it *is* the
 /// authorization check, and for state-changing methods also the CSRF check, so
-/// a handler cannot forget either.
+/// a handler cannot forget either. On the `/admin/` surface it additionally
+/// requires the account to be staff (ADR-0021): a valid session of a non-staff
+/// account is a 403 on every admin route.
 pub struct Authed {
     pub user: user::Model,
     pub perms: Permissions,
@@ -110,7 +112,14 @@ impl FromRequestParts<AdminState> for Authed {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, ApiError> {
-        authenticate(&state.db, &state.config, parts).await
+        let authed = authenticate(&state.db, &state.config, parts).await?;
+        // The staff gate lives here, not in the shared `authenticate()`: that function
+        // also backs `SessionAuthenticator`, which serves REST session callers, and
+        // REST policies are unaffected by `is_staff` (ADR-0021).
+        if !authed.user.is_staff {
+            return Err(ApiError::Forbidden("This account cannot access the admin."));
+        }
+        Ok(authed)
     }
 }
 

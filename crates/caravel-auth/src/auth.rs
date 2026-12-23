@@ -37,6 +37,10 @@ pub mod user {
         pub password_hash: String,
         pub is_active: bool,
         pub created_at: i64,
+        /// Gates the `/admin/` surface (ADR-0021): a valid session of a non-staff
+        /// account is a 403 on every admin route. Orthogonal to [`Model::is_superuser`],
+        /// which gates what a staff account may do inside it.
+        pub is_staff: bool,
         pub is_superuser: bool,
     }
 
@@ -139,16 +143,19 @@ pub async fn create_admin_user(
     username: &str,
     password: &str,
 ) -> Result<(), AuthError> {
-    create_user(db, username, password, true).await
+    create_user(db, username, password, true, true).await
 }
 
-/// Create an account. Non-superusers can do nothing until granted permissions
-/// (see [`crate::permissions::grant`]).
+/// Create an account. `is_staff` gates the `/admin/` surface (a non-staff account
+/// gets 403 on every admin route, even with a valid session); `is_superuser`
+/// bypasses the per-model grants inside it. Non-superusers can do nothing until
+/// granted permissions (see [`crate::permissions::grant`]).
 pub async fn create_user(
     db: &DatabaseConnection,
     username: &str,
     password: &str,
     is_superuser: bool,
+    is_staff: bool,
 ) -> Result<(), AuthError> {
     validate_username(username)?;
     validate_new_password(username, password)?;
@@ -164,6 +171,7 @@ pub async fn create_user(
         password_hash: Set(hash),
         is_active: Set(true),
         created_at: Set(now()),
+        is_staff: Set(is_staff),
         is_superuser: Set(is_superuser),
         ..Default::default()
     }

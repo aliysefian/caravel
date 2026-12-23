@@ -151,6 +151,9 @@ pub enum Command {
     Createuser {
         #[arg(long)]
         username: String,
+        /// Allow signing in to `/admin/` (without it the account gets 403 on every admin route).
+        #[arg(long)]
+        staff: bool,
     },
     /// Grant a user actions on a model: `--actions view,add,change,delete` or `all`.
     Grant {

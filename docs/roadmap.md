@@ -88,7 +88,7 @@ are Accepted; 0024 is still Proposed** (a Proposed ADR authorizes nothing):
 Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-operations-) for acceptance criteria):
 
 * 🔧 **Identity** (ADR-0021, accepted): `caravel-auth` owns accounts, sessions, groups and grants; the admin becomes a consumer;
-  `is_staff` gates the admin; REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
+  ✅ `is_staff` gates the admin (M4-03); REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
   rate-limited issuance) behind the existing `Authenticator` trait; optional TOTP; admin-issued single-use recovery links
   (email-based recovery waits for M5's email backend)
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); nested relation writes (explicit, allowlisted)

@@ -75,13 +75,21 @@ etag="$(etag_of)"
 
 # Audit log: a superuser sees the activity; a restricted account is denied.
 curl -fs -b "$JAR" "$BASE/admin/api/audit" | grep -q '"event":"delete"' || fail "audit log missing delete"
+# createuser makes a non-staff account: it can sign in, but every /admin/ route is a 403 (ADR-0021).
 printf 'another long password 1\n' | run createuser --username limited >/dev/null 2>&1
-run grant --username limited --model posts --actions view >/dev/null 2>&1
 LJAR="$WORK/ljar"
-lcsrf="$(curl -fs -c "$LJAR" -H 'Content-Type: application/json' -d '{"username":"limited","password":"another long password 1"}' "$BASE/admin/api/login" | sed -E 's/.*"csrf_token":"([0-9a-f]+)".*/\1/')"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" "$BASE/admin/api/models/posts/records")" = 200 ] || fail "viewer cannot view"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" -H "X-CSRF-Token: $lcsrf" -H 'Content-Type: application/json' -d '{"title":"x","content":"y","published":true}' "$BASE/admin/api/models/posts/records")" = 403 ] || fail "viewer could create"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" "$BASE/admin/api/audit")" = 403 ] || fail "viewer could read audit log"
+curl -fs -c "$LJAR" -H 'Content-Type: application/json' -d '{"username":"limited","password":"another long password 1"}' "$BASE/admin/api/login" >/dev/null || fail "non-staff account cannot sign in"
+for p in models/posts/records audit; do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$LJAR" "$BASE/admin/api/$p")" = 403 ] || fail "non-staff account reached /admin/api/$p"
+done
+# createuser --staff opens /admin/ again; the grants still decide what it may do there.
+printf 'a third long password\n' | run createuser --username staffer --staff >/dev/null 2>&1
+run grant --username staffer --model posts --actions view >/dev/null 2>&1
+SJAR="$WORK/sjar"
+scsrf="$(curl -fs -c "$SJAR" -H 'Content-Type: application/json' -d '{"username":"staffer","password":"a third long password"}' "$BASE/admin/api/login" | sed -E 's/.*"csrf_token":"([0-9a-f]+)".*/\1/')"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$SJAR" "$BASE/admin/api/models/posts/records")" = 200 ] || fail "staff account cannot view"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$SJAR" -H "X-CSRF-Token: $scsrf" -H 'Content-Type: application/json' -d '{"title":"x","content":"y","published":true}' "$BASE/admin/api/models/posts/records")" = 403 ] || fail "staff account could create"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$SJAR" "$BASE/admin/api/audit")" = 403 ] || fail "staff account could read audit log"
 
 # ---- REST API (/api/v1), its OpenAPI document and the embedded Swagger UI --------------------------------
 REST="$BASE/api/v1/posts"
