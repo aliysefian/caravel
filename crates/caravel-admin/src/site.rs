@@ -55,6 +55,9 @@ pub struct Inner {
     pub user_limiter: Arc<dyn RateLimit>,
     /// Issuance budget for `POST /admin/api/tokens`, per client address.
     pub token_limiter: Arc<dyn RateLimit>,
+    /// Budget for the password-reset endpoints (`POST /admin/api/password-resets`
+    /// issuance and `POST /admin/api/reset-password` exchange), per client address.
+    pub reset_limiter: Arc<dyn RateLimit>,
 }
 
 /// The admin's shared state: [`Inner`] behind an `Arc`.
@@ -134,6 +137,7 @@ impl AdminSite {
             ip_limiter: limiter(c, "login:ip", c.login_attempts_per_ip),
             user_limiter: limiter(c, "login:user", c.login_attempts_per_user),
             token_limiter: limiter(c, "token", c.login_attempts_per_ip),
+            reset_limiter: limiter(c, "reset", c.login_attempts_per_ip),
             db: self.db,
             models: self.models,
             config: self.config,

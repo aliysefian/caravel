@@ -22,6 +22,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(Groups),
         Box::new(StaffFlag),
         Box::new(CreateAuthTokens),
+        Box::new(PasswordResets),
     ]
 }
 
@@ -423,5 +424,63 @@ impl MigrationTrait for CreateAuthTokens {
         )
         .await?;
         m.drop_table(Table::drop().table(AuthTokens::Table).to_owned()).await
+    }
+}
+
+struct PasswordResets;
+
+// Explicit, stable name: it is recorded in users' databases, so it must never
+// derive from a file or type name that could be refactored.
+impl MigrationName for PasswordResets {
+    fn name(&self) -> &str {
+        "m20260106_000000_caravel_auth_password_resets"
+    }
+}
+
+#[derive(DeriveIden)]
+enum AuthPasswordResets {
+    Table,
+    Id,
+    UserId,
+    TokenHash,
+    CreatedAt,
+    ExpiresAt,
+    UsedAt,
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for PasswordResets {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table(AuthPasswordResets::Table)
+                .col(
+                    ColumnDef::new(AuthPasswordResets::Id)
+                        .integer()
+                        .not_null()
+                        .auto_increment()
+                        .primary_key(),
+                )
+                .col(ColumnDef::new(AuthPasswordResets::UserId).integer().not_null())
+                // The hash of the presented token is the lookup key: unique, so an
+                // exchange resolves to (in practice) exactly one indexed row.
+                .col(ColumnDef::new(AuthPasswordResets::TokenHash).string_len(64).not_null().unique_key())
+                .col(ColumnDef::new(AuthPasswordResets::CreatedAt).big_integer().not_null())
+                .col(ColumnDef::new(AuthPasswordResets::ExpiresAt).big_integer().not_null())
+                .col(ColumnDef::new(AuthPasswordResets::UsedAt).big_integer().null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AuthPasswordResets::Table, AuthPasswordResets::UserId)
+                        .to(AdminUsers::Table, AdminUsers::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .to_owned(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table(AuthPasswordResets::Table).to_owned()).await
     }
 }

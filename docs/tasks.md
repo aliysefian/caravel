@@ -58,8 +58,12 @@ can be picked up at any time.
 | M4-04 | P0 | ✅ | REST bearer / API-key tokens behind `Authenticator` | token = random 256-bit secret, stored as SHA-256; prefix for lookup; expiry; revocation takes effect on the next request; issuance audited and rate-limited; CSRF not required for bearer requests; hostile cases (truncated, replayed after revoke, other user's token, token of a deactivated user) on both databases | M4-02 |
 | M4-05 | P1 | ✅ | Token management in the admin UI and CLI (`createtoken`, `revoketoken`, list) | secret shown once; audit entries; Playwright | M4-04 |
 | M4-06 | P1 | ⬜ | Optional TOTP second factor (RFC 6238) | enrolment confirmed with a valid code before activation; hashed recovery codes; login becomes a two-step flow with a short-lived pre-auth state; rate-limited; replay of a used code rejected; e2e | M4-02 |
-| M4-07 | P1 | ⬜ | Account recovery: admin-issued single-use reset links | token hashed, expires, single use; audited; email delivery arrives with M5-03 | M4-02 |
+| M4-07 | P1 | ✅ | Account recovery: admin-issued single-use reset links | token hashed, expires, single use; audited; email delivery arrives with M5-03 | M4-02 |
 | M4-08 | P2 | ⬜ | Session management UI (list and revoke own sessions) | revoked session is a 401 on its next request | M4-02 |
+
+> **M4-06 (TOTP) is deferred** (maintainer decision, 2026-12-23): the framework ships one identity story — passwords,
+> sessions, grants and bearer tokens; a second OTP factor is a deployment choice rather than a framework default. The
+> row stays open but unscheduled. M4-07 (admin-issued single-use reset tokens) shipped instead.
 
 ### Distribution and release (ADR-0022)
 

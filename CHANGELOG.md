@@ -8,6 +8,22 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — admin-issued single-use password-reset tokens (2026-12-23)
+
+* Account recovery (task M4-07): a superuser can issue a single-use password-reset token for an account
+  (`POST /admin/api/password-resets`, or the new CLI command `resetpassword`). The token is a 256-bit secret presented
+  as `cr_…`; only its SHA-256 is stored (`auth_password_resets`, migration
+  `m20260106_000000_caravel_auth_password_resets`), it expires one hour after issuance (server-fixed, not
+  configurable), and it is redeemed exactly once — a conditional UPDATE is the single-use guarantee on both SQLite and
+  PostgreSQL, so concurrent exchanges leave one winner. Issuance supersedes the account's outstanding tokens, and an
+  inactive or unknown owner is refused (same generic answer either way). The exchange endpoint (`POST
+  /admin/api/reset-password`) is public by design — it *is* the credential — and carries an Origin check and a
+  per-address rate limit; invalid, expired, already-used and forged tokens all receive one generic 400, so it is not an
+  oracle for account existence. A rejected new password does not consume the token (validated before the claim). A
+  successful exchange replaces the password and destroys every session of the account, in the same transaction as the
+  `password_reset` audit row (detail `{"via":"reset_token"}` distinguishes it from a superuser's direct reset). Email
+  delivery of the token arrives with M5-03; until then the token travels out of band. There is no UI surface yet.
+
 ### Added — bearer / API-key tokens for REST (2026-12-23)
 
 * REST clients can authenticate with a bearer token (`Authorization: Bearer cv_…`, task M4-04, ADR-0021): 256 random

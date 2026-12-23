@@ -27,7 +27,8 @@
 * **Identity lives in `caravel-auth`.** Accounts, sessions, grants and groups are owned by the ninth crate
   ([ADR-0021](adr/0021-auth-crate.md)); `caravel-admin` consumes it and re-exports the modules, and migration names
   moved unchanged. REST still reaches identity only through the `Authenticator`/`AuditSink` traits (ADR-0015), so it
-  depends on neither `admin` nor `auth`. Bearer tokens joined the auth crate in M4-04; TOTP joins in M4-06.
+  depends on neither `admin` nor `auth`. Bearer tokens joined the auth crate in M4-04 and password-reset tokens in
+  M4-07; TOTP (M4-06) is deferred.
 * **ID model.** Admin models support one auto-increment integer or framework-generated UUID primary key. Composite and
   application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
   integer `record_id` column is null.
@@ -61,6 +62,7 @@
   would need a sea-orm streaming decision of their own.
 * Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are managed by the CLI and by the superuser-only admin API/UI; the user screens show direct grants only, not the grants a user receives through groups (the CLI's `permissions --username` shows provenance). Row-level rules are application-supplied (`RowPolicy`). On create, the policy's `on_create` hook sees the caller and the validated editable values and may override them or reject the request; it cannot set primary-key or read-only fields, and on REST it runs only when the resource returns the policy from `ModelResource::row_policy` (scoping stays in `scope`).
 * **`is_staff` is a creation-time decision (ADR-0021).** A non-staff account (the `createuser` default) gets 403 on every `/admin/` route even with a valid session; accounts created through the admin UI or with `createuser --staff` are staff. There is no UI screen or CLI command to flip the flag afterwards — promoting an account means touching the database directly (`UPDATE admin_users SET is_staff = TRUE`), which is deliberately out of band until the identity work of M4 settles. The REST API is unaffected by the flag: `IsAdmin` still means superuser, and `ModelPermissions` still means grants.
+* **Password recovery (M4-07) has no UI surface yet.** Reset tokens are issued over the admin API (superusers) and the CLI (`resetpassword`); the exchange endpoint (`POST /admin/api/reset-password`) is public by design. There is no email delivery until M5-03, so the token travels out of band. A token issued while an account is active stays redeemable after deactivation (the account still cannot sign in).
 * Admin record deep links use hash routing (`#/posts/42`); server routes remain under `/admin/`.
 * **SQLite pool size.** SeaORM opens **one** connection to a SQLite file unless told otherwise, so every query in the process is
   serialized. This is what made the Rust targets slower than Django in the first harness runs (explained 2026-12-08: with 4 connections the

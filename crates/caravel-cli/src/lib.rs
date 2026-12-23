@@ -247,6 +247,15 @@ pub enum Command {
         #[arg(long)]
         username: Option<String>,
     },
+    /// Issue a single-use password reset token for a user. The token is shown
+    /// once and is never stored; exchanging it (via the public
+    /// `POST /admin/api/reset-password` endpoint) sets the account's password
+    /// and signs out every session. Issuing supersedes the account's
+    /// outstanding tokens.
+    Resetpassword {
+        #[arg(long)]
+        username: String,
+    },
 }
 
 #[derive(Subcommand)]

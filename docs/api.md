@@ -39,6 +39,23 @@ Account changes require a single strong `If-Match` (**428** if absent, **412** i
 your own account. Passwords never appear in account responses or audit details. Account mutations and their audit
 entries share a transaction; login/logout and CLI changes are still logged best-effort.
 
+## Password resets
+
+Single-use recovery tokens (M4-07). A token is a 256-bit secret presented as `cr_…`; only its SHA-256 is stored, it
+expires one hour after issuance (server-fixed), and it is redeemed exactly once.
+
+| Method & path | Body / headers | Response |
+|---|---|---|
+| `POST /password-resets` | `{"username"}` + CSRF, superuser session | **201** `{"id","token","user_id","username","created_at","expires_at"}` — the plaintext exists exactly once, here; **400** for an unknown or inactive owner (one generic body either way); **429** + `Retry-After` when rate-limited |
+| `POST /reset-password` | `{"token","new_password"}` — public: no session, no CSRF, no `If-Match` | **204**; one generic **400** for invalid, expired, already-used and forged tokens (not an account-existence oracle); **429** + `Retry-After` when rate-limited; **403** on a cross-origin `Origin` |
+
+Issuance supersedes the account's outstanding tokens. The exchange checks the new password against the same policy as
+`createsuperuser` **before** consuming the token (a rejected password does not burn it), then replaces the password and
+destroys every session of the account — in the same transaction as the `password_reset` audit row (detail
+`{"via":"reset_token"}` distinguishes it from a superuser's direct reset). The exchange deliberately does not check
+`is_active`: a token issued while the account was active stays redeemable after deactivation (the account still cannot
+sign in). Email delivery of the token arrives with M5-03.
+
 ## Groups
 
 Groups bundle `(model, action)` grants; a member's effective permissions are their direct grants plus every grant of

@@ -432,6 +432,84 @@ async fn token_commands_work_and_are_audited() {
 }
 
 #[tokio::test]
+async fn resetpassword_prints_the_token_once_and_supersedes() {
+    use caravel_admin::{audit::entity as audit_log, auth, resets};
+    use sea_orm::{ActiveModelTrait, ActiveValue, ColumnTrait, EntityTrait, QueryFilter};
+
+    let t = TestDatabase::new().await;
+    let url = t.url.clone();
+    assert_eq!(run_with::<Blog>(args(&url, &["migrate"])).await, ExitCode::SUCCESS);
+    let db = caravel_orm::connect(&url).await.unwrap();
+    auth::create_user(&db, "carol", "a long enough password", false, false).await.unwrap();
+    let carol_id = auth::user::Entity::find()
+        .filter(auth::user::Column::Username.eq("carol"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // The token is printed exactly once, so its output must be captured: run the
+    // real binary as a subprocess (the in-process `run_with` prints to the test's stdout).
+    let cli = |subcommand: &[&str]| -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_blog"))
+            .args(["--database-url", &url])
+            .args(subcommand)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    };
+
+    // Unknown and inactive owners are refused, not silently accepted.
+    assert!(!cli(&["resetpassword", "--username", "nobody"]).status.success());
+
+    // Creation prints the presented token exactly once; the database stores only
+    // its hash, and issuance is audited under the `cli` actor.
+    let out = cli(&["resetpassword", "--username", "carol"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let presented = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("Token (shown once; it is never stored): ").map(str::trim))
+        .expect("resetpassword prints the token");
+    assert!(presented.starts_with("cr_"));
+    assert_eq!(stdout.matches(presented).count(), 1, "shown exactly once");
+
+    let rows = resets::Entity::find().filter(resets::Column::UserId.eq(carol_id)).all(&db).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].token_hash, auth::hash_token(presented), "only the hash is stored");
+    assert_eq!(rows[0].expires_at - rows[0].created_at, resets::RESET_TTL_SECS, "the window is server-set");
+    assert!(rows[0].used_at.is_none());
+
+    // Issuance supersedes: a second call leaves exactly one outstanding row,
+    // and the first presented token no longer matches what is stored.
+    let out2 = cli(&["resetpassword", "--username", "carol"]);
+    assert!(out2.status.success());
+    let rows = resets::Entity::find().filter(resets::Column::UserId.eq(carol_id)).all(&db).await.unwrap();
+    assert_eq!(rows.len(), 1, "issuance supersedes, it does not accumulate");
+    assert_ne!(rows[0].token_hash, auth::hash_token(presented), "the old token is no longer redeemable");
+
+    // An inactive owner is refused (the admin API applies the same rule).
+    let mut inactive: auth::user::ActiveModel = auth::user::Entity::find()
+        .filter(auth::user::Column::Username.eq("carol"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    inactive.is_active = ActiveValue::Set(false);
+    inactive.update(&db).await.unwrap();
+    assert!(!cli(&["resetpassword", "--username", "carol"]).status.success());
+
+    let log = audit_log::Entity::find().all(&db).await.unwrap();
+    let events: Vec<_> = log.iter().map(|e| (e.event.as_str(), e.username.as_str())).collect();
+    assert_eq!(events, [("reset_token_created", "cli"), ("reset_token_created", "cli")]);
+    assert!(!log.iter().any(|e| e.detail.as_deref().is_some_and(|d| d.contains(presented))));
+}
+
+#[tokio::test]
 async fn runserver_rejects_a_malformed_redis_url_at_startup() {
     let t = TestDatabase::new().await;
     assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);

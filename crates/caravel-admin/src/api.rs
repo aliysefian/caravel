@@ -30,6 +30,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .merge(accounts::router())
         .merge(crate::group_api::router())
         .merge(crate::token_api::router())
+        .merge(crate::reset_api::router())
         .route("/audit", get(audit_log))
         .route("/openapi.json", get(openapi_json))
         .route("/models", get(list_models))

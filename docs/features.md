@@ -70,6 +70,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |
 | CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
 | Bearer / API-key authentication | Done | `caravel-auth` `tokens` (`BearerAuthenticator`, hashed at rest, expiring, revocable, rate-limited issuance); `blog/tests/tokens.rs` on SQLite + PostgreSQL; admin UI and CLI management (M4-05): `blog/tests/cli.rs`, Playwright `m4-tokens.spec.ts`. OAuth is still open |
+| Account recovery: admin-issued single-use reset tokens | Done | `caravel-auth` `resets` (hashed at rest, one-hour server-fixed TTL, atomic single-use claim, supersede on issuance); admin API issue/exchange (`blog/tests/resets.rs`) and CLI `resetpassword` (`blog/tests/cli.rs`) on SQLite + PostgreSQL. Email delivery waits for M5-03; no UI surface yet |
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
 | Related-object serializers | Done | explicit `include=` allowlist, one batch serializer call per page, scoped related queries, scalar-id writes and hostile-input coverage in `related.rs` |

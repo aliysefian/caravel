@@ -138,7 +138,7 @@ async fn partial_state_resumes_without_data_loss_and_existing_admins_stay_superu
     // Simulate a deployment from before permissions existed: only the first admin
     // migration applied, one account created with the old schema.
     Migrator::up(db, Some(1)).await.unwrap();
-    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 6);
+    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 7);
     db.execute_unprepared(
         "INSERT INTO admin_users (username, password_hash, is_active, created_at) VALUES ('old','h',TRUE,0)",
     )

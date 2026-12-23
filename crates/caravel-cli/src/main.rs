@@ -148,6 +148,12 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Forwarded to the project: issue a single-use password reset token for a user.
+    #[command(disable_help_flag = true)]
+    Resetpassword {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -198,6 +204,7 @@ fn main() -> ExitCode {
         Cmd::Createtoken { args } => forward("createtoken", args),
         Cmd::Revoketoken { args } => forward("revoketoken", args),
         Cmd::Tokens { args } => forward("tokens", args),
+        Cmd::Resetpassword { args } => forward("resetpassword", args),
     }
 }
 

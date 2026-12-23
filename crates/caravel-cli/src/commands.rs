@@ -3,6 +3,7 @@ use std::io::{BufRead, IsTerminal};
 use caravel_admin::audit::{self, Actor};
 use caravel_admin::groups::{self, GroupError};
 use caravel_admin::permissions::{self, Action, PermissionError};
+use caravel_admin::resets;
 use caravel_admin::tokens::{self, TokenError};
 use caravel_admin::{AdminConfig, auth};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
@@ -22,6 +23,8 @@ pub enum CliError {
     Group(#[from] GroupError),
     #[error("{0}")]
     Token(#[from] TokenError),
+    #[error("{0}")]
+    Reset(#[from] resets::ResetError),
     #[error("{0}")]
     Bind(#[from] caravel_http::BindError),
     #[error("{0}")]
@@ -293,6 +296,33 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
                     );
                 }
             }
+            Ok(())
+        }
+        Command::Resetpassword { username } => {
+            let owner = find_user(&db, &username)
+                .await?
+                .ok_or_else(|| CliError::Input(format!("unknown user '{username}'")))?;
+            // A reset token is only meaningful for an account that can sign in, so
+            // issuance requires an active account (the admin API applies the same
+            // rule).
+            if !owner.is_active {
+                return Err(CliError::Input(format!(
+                    "user '{username}' is inactive; reset tokens can only be issued for active accounts"
+                )));
+            }
+            let (row, presented) = resets::create_reset(&db, owner.id).await?;
+            token_audit(
+                &db,
+                "reset_token_created",
+                serde_json::json!({
+                    "reset": { "id": row.id, "user_id": row.user_id, "username": owner.username, "expires_at": row.expires_at },
+                }),
+            )
+            .await;
+            println!("Password reset token #{} created for '{username}'.", row.id);
+            println!("Token (shown once; it is never stored): {presented}");
+            println!("Expires: {}", format_epoch(row.expires_at));
+            println!("Single use: exchanging it sets the password and signs out every session.");
             Ok(())
         }
     }

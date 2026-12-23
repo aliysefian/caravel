@@ -131,6 +131,14 @@ its original `revoked_at` and adds no second audit row. Audited as `token_revoke
 Lists tokens, oldest first, with their lifecycle: id, name, owner, created, expires, last used, and status
 (`active` / `expired` / `revoked`). The secret is never printed. `--username` filters to one owner's tokens.
 
+### `resetpassword --username <NAME>`
+Issues a single-use password-reset token for `<NAME>` (M4-07). The token is printed **exactly once** (only its
+SHA-256 is stored), expires one hour after issuance, and issuance supersedes the account's outstanding tokens. The
+owner redeems it with `POST /admin/api/reset-password`, which replaces the password and destroys every session of the
+account. Refuses unknown and inactive owners (the same rule the admin API applies). Audited as
+`reset_token_created` with actor `cli`. Email delivery of the token arrives with M5-03; until then the token travels
+out of band.
+
 ## Exit codes
 
 `0` success; `1` runtime failure (message on stderr, prefixed `error:`); `2` usage error (clap).
@@ -149,5 +157,6 @@ myapp permissions --username bob
 myapp createtoken --username bob --name deploy-key --ttl 7776000
 myapp tokens --username bob
 myapp revoketoken --id 1
+myapp resetpassword --username bob
 myapp runserver --addr 0.0.0.0:8000 --behind-tls-proxy --trusted-origin https://admin.example.com
 ```

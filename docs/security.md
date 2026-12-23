@@ -52,6 +52,7 @@ implemented and covered by the tests named; the limitations are real.
 | REST and admin model CRUD roll back when audit insertion fails; no password data in entries | `failed_audit_insert_rolls_back_admin_and_rest_mutations`, `writes_appear_in_the_admin_audit_log` |
 | Account management requires superuser; changes use `If-Match` and audit in the same transaction | `accounts_are_private_conditional_and_audited`, `failed_audit_insert_rolls_back_account_creation` |
 | Password change requires the old password; superuser resets and password changes invalidate other sessions | `password_changes_require_current_password_and_a_version`, `m2-accounts.spec.ts` |
+| Reset tokens are hashed at rest, expire after one hour, are single-use (atomic claim), supersede prior tokens; invalid, expired, used and forged tokens all get one generic 400 — no account-existence oracle; issuance and exchange are rate-limited per client address; a rejected new password does not consume the token | `examples/blog/tests/resets.rs` on SQLite + PostgreSQL |
 
 **REST limitations:** the session cookie must be widened from `/admin` for browser use (the cookie then reaches every route; CSRF is
 enforced by the authenticator, not by path); bearer / API tokens exist (M4-04) but OAuth does not; CORS and per-route rate limits are opt-in; function-based views must enforce their own access
