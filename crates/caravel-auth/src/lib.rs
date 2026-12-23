@@ -15,17 +15,25 @@
 //! * [`permissions`] — per-user, per-model grants and [`permissions::load`],
 //!   the single seam where effective permissions are assembled (ADR-0020).
 //! * [`groups`] — named bundles of grants and their memberships.
+//! * [`tokens`] — bearer / API tokens (`auth_tokens`): the table, the storage
+//!   and [`tokens::BearerAuthenticator`]. A token acts as its owner: the
+//!   owner's grants, groups, `is_staff` and `is_active` are re-read on every
+//!   request, and tokens never widen authority.
 //! * [`migration`] — the identity tables' migrations. Applied names
 //!   (`m2026…_caravel_admin_*`) are persisted in user databases and are final;
 //!   they move with this crate unchanged.
 //!
 //! The cookie/CSRF request glue (`Authed`, `SessionAuthenticator`, the login
-//! rate limiting) stays in `caravel-admin`, which owns the `/admin/` surface;
-//! token and TOTP authenticators join this crate in M4-04/M4-06.
+//! rate limiting) stays in `caravel-admin`, which owns the `/admin/` surface.
+//! The session-or-bearer composite is there too, beside
+//! `SessionAuthenticator`: the cookie half is admin's, and a request carrying
+//! both a bearer token and a session cookie is rejected (400) rather than
+//! guessed (ADR-0021). The TOTP authenticator joins this crate in M4-06.
 
 pub mod auth;
 pub mod groups;
 pub mod migration;
 pub mod permissions;
+pub mod tokens;
 
 pub use migration::migrations;

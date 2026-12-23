@@ -11,7 +11,8 @@ use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter, apply_base_layers};
 use sea_orm::DatabaseConnection;
 use utoipa_swagger_ui::{Config, SwaggerUi};
 
-use crate::session::{AdminAuditSink, SessionAuthenticator};
+use crate::session::{AdminAuditSink, CompositeAuthenticator, SessionAuthenticator};
+use crate::tokens::BearerAuthenticator;
 use crate::{AdminConfig, api, assets};
 
 #[derive(Debug, thiserror::Error)]
@@ -52,6 +53,8 @@ pub struct Inner {
     pub config: AdminConfig,
     pub ip_limiter: Arc<dyn RateLimit>,
     pub user_limiter: Arc<dyn RateLimit>,
+    /// Issuance budget for `POST /admin/api/tokens`, per client address.
+    pub token_limiter: Arc<dyn RateLimit>,
 }
 
 /// The admin's shared state: [`Inner`] behind an `Arc`.
@@ -90,10 +93,21 @@ impl AdminSite {
         self.db.clone()
     }
 
-    /// Session authentication for API crates that must accept the admin's accounts and sessions
-    /// (`caravel-rest` takes it through the `caravel_http::Authenticator` trait; it never depends on this crate).
-    pub fn authenticator(&self) -> SessionAuthenticator {
-        SessionAuthenticator { db: self.db.clone(), config: self.config.clone() }
+    /// Session **or** bearer-token authentication for API crates that must
+    /// accept the admin's accounts and sessions (`caravel-rest` takes it through
+    /// the `caravel_http::Authenticator` trait; it never depends on this
+    /// crate). A request carrying both a session cookie and an `Authorization`
+    /// header is rejected rather than guessed (ADR-0021); the bearer half
+    /// ([`BearerAuthenticator`](crate::tokens::BearerAuthenticator)) and the
+    /// token table live in `caravel-auth`, the cookie/CSRF half here.
+    pub fn authenticator(&self) -> CompositeAuthenticator {
+        let session = SessionAuthenticator { db: self.db.clone(), config: self.config.clone() };
+        let bearer = BearerAuthenticator::new(
+            self.db.clone(),
+            limiter(&self.config, "token", self.config.login_attempts_per_ip),
+            Arc::new(AdminAuditSink { db: self.db.clone() }),
+        );
+        CompositeAuthenticator::new(session, bearer)
     }
 
     /// Audit sink writing to the admin's audit log.
@@ -119,6 +133,7 @@ impl AdminSite {
         let state: AdminState = Arc::new(Inner {
             ip_limiter: limiter(c, "login:ip", c.login_attempts_per_ip),
             user_limiter: limiter(c, "login:user", c.login_attempts_per_user),
+            token_limiter: limiter(c, "token", c.login_attempts_per_ip),
             db: self.db,
             models: self.models,
             config: self.config,

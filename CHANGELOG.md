@@ -8,6 +8,26 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — bearer / API-key tokens for REST (2026-12-23)
+
+* REST clients can authenticate with a bearer token (`Authorization: Bearer cv_…`, task M4-04, ADR-0021): 256 random
+  bits, stored as only an 8-character lookup prefix (indexed, non-unique) and the SHA-256 of the whole secret, so a
+  stolen database hands out no credentials. The secret is shown exactly once, at issuance. A token acts **as its owner**:
+  the owner's grants, groups, `is_staff` and `is_active` are re-read on every request, tokens never widen authority, and
+  deactivating an account stops its tokens on the next request. Expiry is absolute; revocation is effective immediately
+  (idempotent re-revoke keeps the original `revoked_at`). Failed lookups are rate-limited per client address (the login
+  limiter's budget), as is issuance; use-after-expiry is audited (`token_expired_use`), use-after-revocation is not.
+* Superusers manage tokens over the admin API: `GET/POST /admin/api/tokens`, `GET/DELETE /admin/api/tokens/{id}` (session
+  auth, `If-Match` on DELETE, audit rows in the same transaction: `token_created`, `token_revoked`). The CLI commands and
+  the React UI are M4-05. Migration `m20260105_000000_caravel_auth_tokens` adds `auth_tokens` (new stable name; applied
+  names are never renamed).
+* The composite authenticator (`caravel-admin`) rejects a request carrying **both** a bearer token and a session cookie
+  (400) rather than guessing which to trust; bearer requests need no CSRF token or `Origin` check (they carry no ambient
+  authority). The admin's own routes keep ignoring `Authorization` headers — `Authed` stays session-only — so bearer is
+  purely the REST surface (`AdminSite::authenticator()` → `RestServices`). Hostile cases (truncated secret, replay after
+  revoke, another user's token, a deactivated owner's token) are tested on SQLite and PostgreSQL in
+  `examples/blog/tests/tokens.rs`.
+
 ### Added — staff accounts gate `/admin/` (2026-12-23)
 
 * `admin_users.is_staff` (M4-03, ADR-0021): a valid session belonging to a non-staff account is now a **403** on

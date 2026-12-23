@@ -54,7 +54,7 @@ implemented and covered by the tests named; the limitations are real.
 | Password change requires the old password; superuser resets and password changes invalidate other sessions | `password_changes_require_current_password_and_a_version`, `m2-accounts.spec.ts` |
 
 **REST limitations:** the session cookie must be widened from `/admin` for browser use (the cookie then reaches every route; CSRF is
-enforced by the authenticator, not by path); no bearer tokens; CORS and per-route rate limits are opt-in; function-based views must enforce their own access
+enforced by the authenticator, not by path); bearer / API tokens exist (M4-04) but OAuth does not; CORS and per-route rate limits are opt-in; function-based views must enforce their own access
 checks; policies, scoping and DTO field lists are only as good as the application's tests. Custom actions that write SQL directly must
 manage their own audit transaction. See [rest-security.md](rest-security.md) and [known-issues.md](known-issues.md).
 

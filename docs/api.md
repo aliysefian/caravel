@@ -57,6 +57,23 @@ The `ETag` covers the group's grants and members, so a concurrent change to eith
 (**412**). Members may be superusers (the grants add nothing for them) or inactive accounts. Group mutations write
 `group_created`, `group_updated` (`detail.before` / `detail.after`) or `group_deleted` in the same transaction.
 
+## Tokens (superusers only)
+
+Bearer / API tokens for REST clients and scripts (M4-04, ADR-0021): a 256-bit random secret, stored as SHA-256,
+presented as `Authorization: Bearer cv_<8-char prefix>_<secret>`. A token acts **as its owner** — the owner's grants,
+groups, `is_staff` and `is_active` are re-read on every request, and a token never widens authority. These endpoints
+themselves authenticate with a session: bearer headers on `/admin/` routes are ignored.
+
+| Method & path | Body / headers | Response |
+|---|---|---|
+| `GET /tokens` | session | `{"results":[{id,user_id,name,prefix,created_at,expires_at,last_used_at,revoked_at}]}` |
+| `POST /tokens` | `{username, name, ttl_seconds}` + CSRF | **201** + `ETag`; the plaintext secret is returned as `token` **exactly once, in this response** — it is never stored or shown again. `name` is 1–100 characters; `ttl_seconds` is 1–315 360 000 (10 years); an unknown or inactive owner is **400**; issuance is rate-limited per client address like logins |
+| `GET /tokens/{id}` | session | the token's lifecycle view + current `ETag`; **404** when missing |
+| `DELETE /tokens/{id}` | CSRF + `If-Match` | **204**; revocation is effective on the token's next request. Idempotent: re-revoking keeps the original `revoked_at` and adds no second audit row |
+
+Expiry is absolute (`created_at + ttl_seconds`); an expired token is **401** and audited (`token_expired_use`), while
+use after revocation is **401** without an audit row (ADR-0021). Failed lookups are rate-limited, not audited.
+
 ## Models
 
 | Method & path | Response |
@@ -130,7 +147,7 @@ Events: `login`, `login_failed`, `logout`, `create` (`detail.after`), `update` (
 `delete` (`detail.before`), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`,
 `group_created`, `group_deleted`, `group_updated` (admin API: `detail.before` / `detail.after`),
 `group_permission_granted` (`detail.actions`), `group_permission_revoked` (`detail.actions`), `group_joined`,
-`group_left` (CLI).
+`group_left` (CLI), `token_created`, `token_revoked` (admin API: `detail.before`), `token_expired_use`.
 Long string values are clipped to 1000 characters. Passwords and tokens are never recorded.
 
 ## OpenAPI and Swagger UI

@@ -16,12 +16,17 @@ sea-orm-migration = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
+axum = { workspace = true }
+async-trait = { workspace = true }
 argon2 = "0.6"
 sha2 = "0.11"
+base64 = "0.23"
+getrandom = "0.4"
 
 # The `auth → core, http, orm` edges are the accepted dependency rule (ADR-0021);
-# `http` is consumed once the bearer authenticator lands (M4-04), and `core`/`orm`
-# with the identity work that follows. Until then cargo would warn about the
-# unused ones.
+# `http` backs the bearer authenticator (M4-04), and `core`/`orm` with the
+# identity work that follows (TOTP, recovery). Until then cargo would warn about
+# the unused ones.
 [lints.cargo]
 unused_dependencies = "allow"

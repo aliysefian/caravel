@@ -42,7 +42,7 @@ Details in [features.md](features.md) and the [CHANGELOG](../CHANGELOG.md).
   page-number / limit-offset / cursor pagination, filter/order/search, related-object expansion, bulk update/delete,
   opt-in CORS and per-operation rate limits, OpenAPI 3.1 validated against the official schema, embedded Swagger UI,
   `startapp`, `openapi export`
-* ⬜ Bearer / API-key authentication and a generated client are M4 work (they wait for the auth crate, ADR-0021)
+* Bearer / API-key authentication was deferred to M4 (it waited for the auth crate, ADR-0021) and shipped there as M4-04; a generated client is still open
 
 ## M2 — Trustworthy enough for a small team ✅
 
@@ -88,8 +88,8 @@ are Accepted; 0024 is still Proposed** (a Proposed ADR authorizes nothing):
 Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-operations-) for acceptance criteria):
 
 * 🔧 **Identity** (ADR-0021, accepted): `caravel-auth` owns accounts, sessions, groups and grants; the admin becomes a consumer;
-  ✅ `is_staff` gates the admin (M4-03); REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
-  rate-limited issuance) behind the existing `Authenticator` trait; optional TOTP; admin-issued single-use recovery links
+  ✅ `is_staff` gates the admin (M4-03); ✅ REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
+  rate-limited issuance) behind the existing `Authenticator` trait (M4-04); optional TOTP; admin-issued single-use recovery links
   (email-based recovery waits for M5's email backend)
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); nested relation writes (explicit, allowlisted)
 * 🔧 **Distribution** (ADR-0022, accepted): publish the eight crates in lockstep; `caravel-admin` ships `frontend/dist`; `caravel new`

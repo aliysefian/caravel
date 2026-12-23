@@ -29,6 +29,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .route("/session", get(current_session))
         .merge(accounts::router())
         .merge(crate::group_api::router())
+        .merge(crate::token_api::router())
         .route("/audit", get(audit_log))
         .route("/openapi.json", get(openapi_json))
         .route("/models", get(list_models))
@@ -123,7 +124,7 @@ async fn login(
 /// Peer address from the connection (not from forwarded headers, which a
 /// client could forge). Behind a proxy this is the proxy's address, so the
 /// per-IP limit degrades to a global one; the per-user limit still applies.
-struct ClientIp(Option<IpAddr>);
+pub(crate) struct ClientIp(pub(crate) Option<IpAddr>);
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = std::convert::Infallible;

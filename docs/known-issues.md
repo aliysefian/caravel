@@ -27,7 +27,7 @@
 * **Identity lives in `caravel-auth`.** Accounts, sessions, grants and groups are owned by the ninth crate
   ([ADR-0021](adr/0021-auth-crate.md)); `caravel-admin` consumes it and re-exports the modules, and migration names
   moved unchanged. REST still reaches identity only through the `Authenticator`/`AuditSink` traits (ADR-0015), so it
-  depends on neither `admin` nor `auth`. Bearer tokens and TOTP join the auth crate in M4-04/M4-06.
+  depends on neither `admin` nor `auth`. Bearer tokens joined the auth crate in M4-04; TOTP joins in M4-06.
 * **ID model.** Admin models support one auto-increment integer or framework-generated UUID primary key. Composite and
   application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
   integer `record_id` column is null.
@@ -80,9 +80,10 @@
 
 ## REST framework (`caravel-rest`, ADR-0015)
 
-* **Authentication is the admin's session cookie only.** No bearer tokens, API keys or OAuth; CORS is opt-in with explicit
-  origins but the session cookie is `SameSite=Strict`, so CORS alone cannot enable cross-site session authentication. Browser use needs the cookie path
-  widened (`AdminConfig::session_cookie_path`), which sends the cookie to every route of the application.
+* **Authentication: the admin's session cookie, or a bearer / API token** (M4-04, ADR-0021). OAuth is not implemented; CORS is
+  opt-in with explicit origins but the session cookie is `SameSite=Strict`, so CORS alone cannot enable cross-site session
+  authentication. Browser use needs the cookie path widened (`AdminConfig::session_cookie_path`), which sends the cookie to
+  every route of the application.
 * **No REST rate limits by default** (the admin login keeps its limiter). Applications can set a per-operation
   `RouteLimit` with the process-local or Redis-backed `RateLimit`; peer-IP limits behind a proxy are shared across its clients.
 * **A stale/invalid session cookie is a 401 even on a public endpoint** (as in DRF); only the *absence* of credentials means anonymous.

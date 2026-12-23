@@ -657,15 +657,20 @@ name = "caravel-auth"
 version = "0.0.1"
 dependencies = [
  "argon2",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
  "caravel-core",
  "caravel-http",
  "caravel-orm",
+ "getrandom 0.4.3",
  "sea-orm",
  "sea-orm-migration",
  "serde_json",
  "sha2",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

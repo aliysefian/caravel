@@ -8,6 +8,7 @@ use crate::AdminConfig;
 use crate::auth::{hash_token, now, session, user};
 use crate::permissions::{self, Permissions};
 use crate::site::AdminState;
+use crate::tokens::BearerAuthenticator;
 
 pub const COOKIE_NAME: &str = "caravel_admin_session";
 pub const CSRF_HEADER: &str = "x-csrf-token";
@@ -201,6 +202,39 @@ impl Authenticator for SessionAuthenticator {
             a.perms.is_superuser(),
             a.perms.grants().map(|(slug, action)| (slug.to_owned(), action.as_str().to_owned())),
         )))
+    }
+}
+
+/// Session **or** bearer token, never both: a request carrying an
+/// `Authorization` header and a session cookie is rejected (400) rather than
+/// guessed (ADR-0021). The bearer half ([`caravel_auth::tokens::BearerAuthenticator`])
+/// lives in `caravel-auth`; the composite lives here because the cookie half
+/// does (cookie name, CSRF and `Origin` rules are admin's).
+#[derive(Clone)]
+pub struct CompositeAuthenticator {
+    session: SessionAuthenticator,
+    bearer: BearerAuthenticator,
+}
+
+impl CompositeAuthenticator {
+    pub(crate) fn new(session: SessionAuthenticator, bearer: BearerAuthenticator) -> Self {
+        Self { session, bearer }
+    }
+}
+
+#[async_trait::async_trait]
+impl Authenticator for CompositeAuthenticator {
+    async fn authenticate(&self, parts: &Parts) -> Result<Option<Principal>, ApiError> {
+        let has_auth = parts.headers.contains_key(header::AUTHORIZATION);
+        let has_cookie = cookie_value(&parts.headers, COOKIE_NAME).is_some();
+        match (has_auth, has_cookie) {
+            (true, true) => Err(ApiError::BadRequest(
+                "Present both a session cookie and an Authorization header; use one.".into(),
+            )),
+            (true, false) => self.bearer.authenticate(parts).await,
+            (false, true) => self.session.authenticate(parts).await,
+            (false, false) => Ok(None),
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 
-/// Migrations for the identity tables (accounts, sessions, grants, groups).
+/// Migrations for the identity tables (accounts, sessions, grants, groups, tokens).
 /// Include them in the application's `MigratorTrait::migrations()` so that one
 /// `migrate` command applies everything:
 ///
@@ -16,7 +16,13 @@ use sea_orm_migration::prelude::*;
 /// databases and must never change; `caravel_admin::migrations` re-exports
 /// this function for projects that already call it.
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-    vec![Box::new(CreateAdminAuth), Box::new(PermissionsAndAudit), Box::new(Groups), Box::new(StaffFlag)]
+    vec![
+        Box::new(CreateAdminAuth),
+        Box::new(PermissionsAndAudit),
+        Box::new(Groups),
+        Box::new(StaffFlag),
+        Box::new(CreateAuthTokens),
+    ]
 }
 
 struct CreateAdminAuth;
@@ -337,5 +343,85 @@ impl MigrationTrait for StaffFlag {
             .execute_unprepared("ALTER TABLE admin_users DROP COLUMN is_staff")
             .await
             .map(|_| ())
+    }
+}
+
+// ---- 5: bearer / API tokens (ADR-0021) ---------------------------------------------------------------------
+
+/// Bearer tokens for REST clients and scripts. The secret itself is never
+/// stored: only its 8-character lookup prefix and its SHA-256 (hex), with an
+/// expiry and a revocation timestamp. The enum is named so that `Table`
+/// snake-cases to the table name `auth_tokens` (DeriveIden maps the `Table`
+/// variant to the enum's own name).
+struct CreateAuthTokens;
+
+impl MigrationName for CreateAuthTokens {
+    fn name(&self) -> &str {
+        "m20260105_000000_caravel_auth_tokens"
+    }
+}
+
+#[derive(DeriveIden)]
+enum AuthTokens {
+    Table,
+    Id,
+    UserId,
+    Name,
+    Prefix,
+    TokenHash,
+    CreatedAt,
+    ExpiresAt,
+    LastUsedAt,
+    RevokedAt,
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for CreateAuthTokens {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table(AuthTokens::Table)
+                .col(ColumnDef::new(AuthTokens::Id).integer().not_null().auto_increment().primary_key())
+                .col(ColumnDef::new(AuthTokens::UserId).integer().not_null())
+                .col(ColumnDef::new(AuthTokens::Name).string_len(100).not_null())
+                // The lookup hint, indexed and non-unique: collisions are
+                // resolved by comparing hashes, never by the index alone.
+                .col(ColumnDef::new(AuthTokens::Prefix).string_len(8).not_null())
+                .col(ColumnDef::new(AuthTokens::TokenHash).string_len(64).not_null())
+                .col(ColumnDef::new(AuthTokens::CreatedAt).big_integer().not_null())
+                .col(ColumnDef::new(AuthTokens::ExpiresAt).big_integer().not_null())
+                .col(ColumnDef::new(AuthTokens::LastUsedAt).big_integer().null())
+                .col(ColumnDef::new(AuthTokens::RevokedAt).big_integer().null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AuthTokens::Table, AuthTokens::UserId)
+                        .to(AdminUsers::Table, AdminUsers::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .to_owned(),
+        )
+        .await?;
+
+        // The lookup prefix is indexed but *not* unique: collisions are resolved by
+        // comparing hashes, never by the index alone. A named, standalone index so
+        // both backends render it (an unnamed non-unique index inlined into
+        // CREATE TABLE is invalid SQLite).
+        m.create_index(
+            Index::create()
+                .name("caravel_auth_tokens_prefix_idx")
+                .table(AuthTokens::Table)
+                .col(AuthTokens::Prefix)
+                .to_owned(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_index(
+            Index::drop().name("caravel_auth_tokens_prefix_idx").table(AuthTokens::Table).to_owned(),
+        )
+        .await?;
+        m.drop_table(Table::drop().table(AuthTokens::Table).to_owned()).await
     }
 }

@@ -535,6 +535,19 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "delete":{"tags":["Groups"],"operationId":"groups_delete","summary":"Delete the group, its grants and memberships","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
                 "responses":{"204":{"description":"Deleted"},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}
         }));
+        paths.insert("/tokens".into(), json!({
+            "get": {"tags":["Tokens"],"operationId":"tokens_list","summary":"List bearer tokens (never the secrets)","security":security(),
+                "responses":{"200":{"description":"Tokens","content":{"application/json":{"schema":{"type":"object","properties":{"results":{"type":"array","items":{"$ref":"#/components/schemas/Token"}}}}}}},"401":r("Unauthorized"),"403":r("Forbidden")}},
+            "post": {"tags":["Tokens"],"operationId":"tokens_create","summary":"Issue a bearer token for a user; the secret is shown exactly once","security":security(),"parameters":[param_ref("CsrfToken")],
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["username","name","ttl_seconds"],"properties":{"username":{"type":"string"},"name":{"type":"string","maxLength":100},"ttl_seconds":{"type":"integer","minimum":1,"maximum":315360000,"description":"Lifetime in seconds; the CLI default of 90 days is M4-05"}}}}}},
+                "responses":{"201":{"description":"Created token; the plaintext `token` field is the only copy of the secret","content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/Token"},{"type":"object","properties":{"token":{"type":"string"}}}]}}}},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden")}}
+        }));
+        paths.insert("/tokens/{id}".into(), json!({
+            "get":{"tags":["Tokens"],"operationId":"tokens_get","summary":"Get a token's lifecycle (never its secret)","security":security(),"parameters":[param_ref("Id")],
+                "responses":{"200":{"description":"Token","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Token"}}}},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound")}},
+            "delete":{"tags":["Tokens"],"operationId":"tokens_revoke","summary":"Revoke a token; effective on its next request","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
+                "responses":{"204":{"description":"Revoked"},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}
+        }));
         paths.insert(
             "/audit".into(),
             json!({ "get": { "tags": ["Audit"], "operationId": "audit_list", "summary": "Audit log (superusers)",
@@ -564,6 +577,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
                 "models": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string", "enum": ["view", "add", "change", "delete"] } } } } } } }));
     all_schemas.insert("Grant".into(),json!({"type":"object","required":["model","action"],"properties":{"model":{"type":"string"},"action":{"type":"string","enum":["view","add","change","delete"]}}}));
     all_schemas.insert("Group".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}},"members":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"}}}}}}));
+    all_schemas.insert("Token".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"user_id":{"type":"integer"},"name":{"type":"string"},"prefix":{"type":"string","description":"First 8 characters of the secret: a lookup hint, not a credential"},"created_at":{"type":"integer"},"expires_at":{"type":"integer"},"last_used_at":{"type":"integer","nullable":true},"revoked_at":{"type":"integer","nullable":true}}}));
     all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
     let mut model_meta_schema = json!({
         "type": "object", "properties": {

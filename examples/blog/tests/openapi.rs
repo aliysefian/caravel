@@ -156,17 +156,31 @@ async fn every_documented_operation_exists() {
     let id = created.body["id"].as_i64().unwrap().to_string();
     let group = app.post("/admin/api/groups", json!({"name":"doc-check"}), Some(&s)).await;
     let group_id = group.body["id"].as_i64().unwrap().to_string();
+    let token = app
+        .post(
+            "/admin/api/tokens",
+            json!({"username":"admin","name":"doc-check","ttl_seconds":3600}),
+            Some(&s),
+        )
+        .await;
+    assert_eq!(token.status, StatusCode::CREATED, "{:?}", token.body);
+    let token_id = token.body["id"].as_i64().unwrap().to_string();
     let doc = spec(&app, &s).await;
 
     let stale = [("if-match", "\"00000000000000000000000000000000\"")];
     let mut checked = 0;
     for (path, method, _op) in operations(&doc) {
-        // `{id}` is a record id for model routes and a group id for group routes (a missing group is a
-        // genuine 404, which this test must not mistake for an unrouted path).
-        let uri = format!(
-            "/admin/api{}",
-            path.replace("{id}", if path.starts_with("/groups/") { &group_id } else { &id })
-        );
+        // `{id}` is a record id for model routes, a group id for group routes and a token id for
+        // token routes (a missing row is a genuine 404, which this test must not mistake for an
+        // unrouted path).
+        let path_id = if path.starts_with("/groups/") {
+            &group_id
+        } else if path.starts_with("/tokens/") {
+            &token_id
+        } else {
+            &id
+        };
+        let uri = format!("/admin/api{}", path.replace("{id}", path_id));
         let m = Method::from_bytes(method.as_bytes()).unwrap();
         let body = matches!(method.as_str(), "POST" | "PUT" | "PATCH").then(|| json!({}));
         // /login is exercised separately; sending bogus credentials here just proves the route exists.

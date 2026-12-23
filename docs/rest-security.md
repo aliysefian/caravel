@@ -14,8 +14,21 @@ API uses; `caravel-rest` sees it only through the `caravel_http::Authenticator` 
 | cookie present but expired/unknown/user inactive | **401**, even on a public endpoint |
 | unsafe method (`POST PUT PATCH DELETE`) with a session | `X-CSRF-Token` must equal the session's token, else **403**; an `Origin` header, if present, must match `Host` or `trusted_origins`, else **403** |
 | safe method (`GET HEAD`) | no CSRF token needed |
+| `Authorization: Bearer cv_…` **and** a session cookie | **400**: the two credential kinds are never mixed (ADR-0021) |
+| `Authorization: Bearer …` alone | bearer path (below); no CSRF or `Origin` check applies |
 
-Bearer tokens/API keys are **not** implemented, and no placeholder is offered: implement `Authenticator` yourself if you need one.
+### Bearer / API-key tokens
+
+`caravel-auth` implements `BearerAuthenticator` (task M4-04, ADR-0021); `AdminSite::authenticator()` composes it with
+the session path (`CompositeAuthenticator`, in `caravel-admin`). A token is 256 random bits, presented as
+`cv_<8-char prefix>_<43-char base64url secret>`; the database keeps only the lookup prefix and the SHA-256 of the whole
+secret, so a stolen database does not hand out credentials. A token acts **as its owner**: the owner's grants, groups,
+`is_staff` and `is_active` are re-read on every request, and a token never widens authority — deactivating the account
+stops its tokens on the next request. Lookup is rate-limited per peer IP (the login limiter's budget), as is issuance;
+revocation is effective immediately; use-after-expiry is audited, use-after-revocation is not. CSRF is not required for
+bearer requests (they carry no ambient authority). Tokens are issued, listed and revoked through the admin API
+(`GET/POST /admin/api/tokens`, `GET/DELETE /admin/api/tokens/{id}`, superusers only — see [api.md](api.md));
+the admin's own routes ignore `Authorization` headers (`Authed` stays session-only).
 
 ### The session cookie path
 The admin sets `Path=/admin`, so a browser would never send it to `/api/v1`. To use REST from a browser with the admin session, set

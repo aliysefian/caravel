@@ -310,7 +310,7 @@ out-of-scope row is invisible to list, count and retrieve.
 
 ## Not implemented / proposed
 
-* **Authentication:** only the admin's session cookie. No bearer tokens/API keys/OAuth (the `Authenticator` trait is the extension point).
+* **Authentication:** the admin's session cookie, or a bearer / API token (`caravel-auth` `tokens`, M4-04; ADR-0021). OAuth is not implemented.
 * Content negotiation other than JSON.
 * Nested relation writes and `HEAD`/`OPTIONS` handling beyond Axum's defaults.
 * **Macros:** no `#[derive]` generating resources or DTOs ([ADR-0016](adr/0016-rest-macro-feasibility-spike.md)); DTOs and mappings are written by hand, `caravel startapp` writes the first copy.
