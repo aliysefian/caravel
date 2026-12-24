@@ -182,6 +182,38 @@ async fn password_changes_require_current_password_and_a_version() {
 }
 
 #[tokio::test]
+async fn password_change_current_password_verification_is_rate_limited() {
+    // M6-02 audit: a stolen session must not become an unlimited Argon2id-verification oracle.
+    // The budget is per account (keyed by user id), shared in shape with the login limiters.
+    let mut cfg = AdminConfig::default();
+    cfg.login_attempts_per_user = 3;
+    cfg.login_window = Duration::from_secs(600);
+    let app = TestApp::with_config(cfg).await;
+    let admin = app.login().await;
+    let etag = app
+        .get("/admin/api/account", Some(&admin))
+        .await
+        .headers
+        .get(header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .expect("account response carries an ETag");
+    let url = "/admin/api/account/password";
+    let body = json!({"current_password": "wrong password", "new_password": "a safe updated secret"});
+    // The first `login_attempts_per_user` guesses reach the verifier and are refused as 403...
+    for i in 0..3 {
+        let r = app
+            .send(Method::PUT, url, Some(body.clone()), Some(&admin), &[("if-match", etag.as_str())])
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "attempt {i}");
+    }
+    // ...and the next one is refused before any password verification happens.
+    let r = app.send(Method::PUT, url, Some(body), Some(&admin), &[("if-match", etag.as_str())]).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.headers.contains_key(header::RETRY_AFTER));
+}
+
+#[tokio::test]
 async fn failed_audit_insert_rolls_back_account_creation() {
     let app = TestApp::new().await;
     let admin = app.login().await;

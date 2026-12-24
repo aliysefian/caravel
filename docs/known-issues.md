@@ -48,6 +48,10 @@
 
 ## Behavioural limitations
 
+* **CSRF tokens are stored in plaintext at rest while session tokens are hashed — deliberate** (M6-02 audit; rationale in
+  [docs/security.md](security.md) item 5). A CSRF token is not a bearer credential: it authenticates nothing without the
+  HttpOnly session cookie, which the database never holds, so hashing it at rest adds no protection against database read
+  access while breaking the `current_session` bootstrap the UI uses for new tabs.
 * `PUT` requires every required field. Concurrency is optimistic (ETag/If-Match, ADR-0009). Expanded REST retrieves use a
   weak representation ETag that also covers serialized related data; fetch the unexpanded object for the strong `If-Match` value.
 * List `total` uses `COUNT(*)` on each request; fine for small tables, unmeasured for large ones.

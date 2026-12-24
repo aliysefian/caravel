@@ -132,7 +132,10 @@ Goal: an API someone else can depend on.
 * ✅ Public API review and freeze (`#[non_exhaustive]` on every open enum — error types, field/filter and permission
   vocabularies, CLI commands; `AdminConfig` behind `Default`; extension-point traits stay open), deprecation policy
   in CONTRIBUTING.md, `cargo semver-checks` in CI (skips until the first tag); MSRV policy applied in practice
-* ⬜ Independent security review / penetration test of the admin, REST and auth surfaces; fixes shipped
+* ✅ Independent security review of the admin, REST and auth surfaces (three audits, 2026-12-24): no confirmed
+  vulnerabilities; hardening fixes shipped — per-account rate limit on password-change verification, fail-closed
+  `Contains`/`StartsWith` filters, integer-bound rejection for non-integer JSON numbers, unified FK-violation
+  classifier; the CSRF-at-rest asymmetry is documented as deliberate (`docs/security.md`)
 * ⬜ Field-level permissions and time-limited grants; composite / application-assigned primary keys (or a documented "never")
 * ⬜ Plugin points (admin pages, CLI subcommands, REST authenticators) — explicit registration, still no global registries
 * ⬜ Performance: `COUNT(*)` strategy for large tables, true server-side export cursors, FTS relevance ranking, measured
@@ -140,7 +143,8 @@ Goal: an API someone else can depend on.
 
 ## Now / next / later
 
-* **Now:** review ADR-0024 (M2 is closed; M4-32, nested relation writes, has shipped).
+* **Now:** review ADR-0024 (M2 is closed; M4-32, nested relation writes, has shipped) and the newly proposed
+  ADR-0025/0026/0027 (they gate M6-03/04/05 and authorize nothing until accepted).
 * **Next:** M4-25 (benchmarks) is the next gated M4 item; M4-24 (MySQL) needs an
   ADR. ADR-0021's remaining tasks (M4-02…08) proceed on the accepted skeleton.
 * **Later:** M5 after at least one M4 item has shipped and `v0.1.0` exists; M6 when there are users.

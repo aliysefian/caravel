@@ -829,11 +829,17 @@ fn escape_like(s: &str) -> String {
 
 impl ParsedQuery {
     /// Apply filters and search (call **after** authorization scoping, **before** counting).
+    ///
+    /// Fails closed: a `Contains`/`StartsWith` predicate whose value is not a string is rejected
+    /// rather than silently dropped. [`FilterOp::valid_for`] gates those ops to `String`/`Text`
+    /// kinds and [`Filter::parse_value`] always yields a string for them, so the rejection arm is
+    /// unreachable through the request path today; if that gating ever changes, a malformed filter
+    /// must surface as an error, not as a quietly broadened result set (M6-02 audit).
     pub fn filter<M: AdminModel>(
         &self,
         spec: &QuerySpec,
         mut select: Select<M::Entity>,
-    ) -> Select<M::Entity> {
+    ) -> Result<Select<M::Entity>, RestError> {
         for p in &self.filters {
             let col = M::column_by_name(p.field).expect("allowlisted names exist (checked at registration)");
             select = match p.op {
@@ -843,7 +849,12 @@ impl ParsedQuery {
                 FilterOp::Lt => select.filter(col.lt(p.value.clone())),
                 FilterOp::Lte => select.filter(col.lte(p.value.clone())),
                 FilterOp::Contains | FilterOp::StartsWith => {
-                    let Value::String(Some(s)) = &p.value else { continue };
+                    let Value::String(Some(s)) = &p.value else {
+                        return Err(RestError::invalid(format!(
+                            "filter '{}' requires a string value",
+                            p.field
+                        )));
+                    };
                     let esc = escape_like(&s.to_lowercase());
                     let pattern =
                         if p.op == FilterOp::Contains { format!("%{esc}%") } else { format!("{esc}%") };
@@ -860,7 +871,7 @@ impl ParsedQuery {
             }
             select = select.filter(any);
         }
-        select
+        Ok(select)
     }
 
     /// Apply ordering, always ending with the primary key so pages are deterministic.

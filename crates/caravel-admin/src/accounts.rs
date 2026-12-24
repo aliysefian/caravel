@@ -262,10 +262,20 @@ async fn change_password(
     headers: HeaderMap,
     ApiJson(body): ApiJson<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
+    // Bound the Argon2id verification cost per account (M6-02 audit): a stolen session must not
+    // become an unlimited password-guessing oracle, and every guess costs a full hash. Same budget
+    // and window as login, keyed per user, cleared on success.
+    let pw_key = format!("pw:{}", auth.user.id);
+    state
+        .user_limiter
+        .check(&pw_key)
+        .await
+        .map_err(|retry| ApiError::TooManyRequests { retry_after_secs: retry.as_secs().max(1) })?;
     let expected = if_match(&headers)?;
     if !verify(body.current_password, auth.user.password_hash.clone()).await? {
         return Err(ApiError::Forbidden("Current password is incorrect."));
     }
+    state.user_limiter.reset(&pw_key).await;
     change_secret(&state, &auth, auth.user.id, expected, body.new_password, "password_changed").await
 }
 

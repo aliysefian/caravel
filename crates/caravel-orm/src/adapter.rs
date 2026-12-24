@@ -156,7 +156,10 @@ fn is_unique_violation(e: &DbErr) -> bool {
 /// SeaORM classifies SQLite error codes 787/1555/2067, but SQLite reports `ON DELETE RESTRICT`
 /// violations as extended code 1811 (`SQLITE_CONSTRAINT_TRIGGER`) with the ordinary message, which it
 /// does not recognise; fall back to the message.
-fn is_foreign_key_violation(e: &DbErr) -> bool {
+///
+/// This is the framework's *single* foreign-key classifier (M6-02 audit): every surface that maps a
+/// database error to a 409 must use it, so the two backends can never diverge by accident.
+pub fn is_foreign_key_violation(e: &DbErr) -> bool {
     matches!(e.sql_err(), Some(SqlErr::ForeignKeyConstraintViolation(_)))
         || e.to_string().contains("FOREIGN KEY constraint failed")
 }
@@ -170,7 +173,14 @@ fn constraint(message: &str) -> AdapterError {
 fn to_value(filter: &Filter, raw: &str, kind: FieldKind) -> Result<Value, AdapterError> {
     use serde_json::Value as J;
     match filter.parse_value(raw, kind).map_err(AdapterError::BadRequest)? {
-        J::Number(n) => Ok(Value::BigInt(n.as_i64())),
+        // Fail closed (M6-02 audit): a JSON number that is not an integer binds as SQL NULL, which
+        // would silently turn the filter into an always-false condition. `Filter::parse_value` only
+        // produces numbers for integer kinds (via `str::parse::<i64>()`), so this arm is unreachable
+        // through the request path today; reject explicitly rather than bind a silent NULL.
+        J::Number(n) => n
+            .as_i64()
+            .map(|n| Value::BigInt(Some(n)))
+            .ok_or_else(|| AdapterError::BadRequest(format!("invalid value for filter '{}'", filter.field))),
         J::Bool(b) => Ok(Value::Bool(Some(b))),
         J::String(s) => string_to_value(kind, &s)
             .ok_or_else(|| AdapterError::BadRequest(format!("invalid value for filter '{}'", filter.field))),
@@ -194,15 +204,21 @@ fn string_to_value(kind: FieldKind, raw: &str) -> Option<Value> {
     }
 }
 
-fn json_to_value(v: &serde_json::Value, kind: FieldKind) -> Value {
+fn json_to_value(v: &serde_json::Value, kind: FieldKind) -> Result<Value, AdapterError> {
     use serde_json::Value as J;
     if kind == FieldKind::Json {
-        return Value::Json(Some(Box::new(v.clone())));
+        return Ok(Value::Json(Some(Box::new(v.clone()))));
     }
     match v {
-        J::Number(n) => Value::BigInt(n.as_i64()),
-        J::Bool(b) => Value::Bool(Some(*b)),
-        J::String(s) => string_to_value(kind, s).expect("model serialization matches field metadata"),
+        // Fail closed (M6-02 audit): like [`to_value`], a JSON number that is not an integer would
+        // bind as SQL NULL and silently empty the result. Callers pass server-rendered records or
+        // DTO-typed payloads, so this is unreachable today; reject explicitly rather than bind NULL.
+        J::Number(n) => n
+            .as_i64()
+            .map(|n| Value::BigInt(Some(n)))
+            .ok_or_else(|| AdapterError::BadRequest("invalid value: expected an integer".into())),
+        J::Bool(b) => Ok(Value::Bool(Some(*b))),
+        J::String(s) => Ok(string_to_value(kind, s).expect("model serialization matches field metadata")),
         J::Array(_) | J::Object(_) => unreachable!("only JSON fields serialize arrays or objects"),
         J::Null => unreachable!("null handled by caller"),
     }
@@ -238,12 +254,13 @@ where
     let exclude = record
         .get(primary_key.name)
         .filter(|value| !value.is_null())
-        .map(|value| json_to_value(value, primary_key.kind));
+        .map(|value| json_to_value(value, primary_key.kind))
+        .transpose()?;
 
     for field in M::META.fields.iter().filter(|field| field.unique) {
         let Some(value) = record.get(field.name).filter(|value| !value.is_null()) else { continue };
         let column = M::column_by_name(field.name).expect("derive keeps metadata and columns in sync");
-        let mut query = M::Entity::find().filter(column.eq(json_to_value(value, field.kind)));
+        let mut query = M::Entity::find().filter(column.eq(json_to_value(value, field.kind)?));
         if let Some(pk) = exclude.clone() {
             query = query.filter(M::pk_column().ne(pk));
         }
@@ -263,7 +280,7 @@ where
         let mut condition = Condition::all();
         for (field, value) in values {
             let column = M::column_by_name(field.name).expect("derive keeps metadata and columns in sync");
-            condition = condition.add(column.eq(json_to_value(value, field.kind)));
+            condition = condition.add(column.eq(json_to_value(value, field.kind)?));
         }
         let mut query = M::Entity::find().filter(condition);
         if let Some(pk) = exclude.clone() {
@@ -282,16 +299,20 @@ where
 /// "The row still looks exactly like this": every column equal to the values previously read (as the
 /// record rendered by [`AdminModel::to_record`]). Used as an extra `WHERE` on the write itself, so the
 /// compare-and-write is one atomic SQL statement, not check-then-act. Shared by the admin adapter and REST.
-pub fn unchanged<M: AdminModel>(record: &JsonMap) -> Condition {
+///
+/// Returns `Err` only if the record carries a value the field metadata cannot represent (a non-integer
+/// JSON number on an integer column); callers pass server-rendered records, so this is unreachable in
+/// practice — the error exists so the value can never bind as a silent SQL NULL (M6-02 audit).
+pub fn unchanged<M: AdminModel>(record: &JsonMap) -> Result<Condition, AdapterError> {
     let mut all = Condition::all();
     for f in M::META.fields {
         let col = M::column_by_name(f.name).expect("derive keeps these in sync");
         all = match record.get(f.name) {
             None | Some(serde_json::Value::Null) => all.add(col.is_null()),
-            Some(v) => all.add(col.eq(json_to_value(v, f.kind))),
+            Some(v) => all.add(col.eq(json_to_value(v, f.kind)?)),
         };
     }
-    all
+    Ok(all)
 }
 
 fn escape_like(s: &str) -> String {
@@ -456,7 +477,7 @@ where
             update = update.filter(policy.clone());
         }
         if expected_etag.is_some() {
-            update = update.filter(unchanged::<M>(&before));
+            update = update.filter(unchanged::<M>(&before)?);
         }
         match update.exec(db).await {
             Ok(model) => Ok(model.to_record()),
@@ -489,7 +510,7 @@ where
             if etag(&before) != expected {
                 return Err(AdapterError::Conflict);
             }
-            del = del.filter(unchanged::<M>(&before));
+            del = del.filter(unchanged::<M>(&before)?);
         }
         let res = del.exec(db).await.map_err(delete_error)?;
         if res.rows_affected > 0 {

@@ -13,7 +13,7 @@ pub mod testing;
 pub use connection::{connect, connect_with_pool};
 pub use schema_check::{ColumnSchema, TableConstraints, TableSchema, check_schema, inspect_table};
 
-pub use adapter::{SeaAdapter, unchanged, validate_candidate};
+pub use adapter::{SeaAdapter, is_foreign_key_violation, unchanged, validate_candidate};
 
 pub use caravel_core::{
     AdapterError, ChoiceMeta, FieldKind, FieldMeta, ForeignKeyMeta, JsonMap, ListQuery, ModelAdapter,

@@ -80,6 +80,11 @@ manage their own audit transaction. See [rest-security.md](rest-security.md) and
    defaults, not tuned for the deployment hardware.
 5. **Sessions:** no concurrent-session limits, no "log out everywhere"; expired rows are purged opportunistically at
    login only. CSRF/session tokens live in JS memory/HttpOnly cookie respectively; an XSS bug would still be serious.
+   Session tokens are stored hashed (SHA-256); the paired CSRF token is stored in plaintext in `admin_sessions` —
+   deliberately, not an oversight (M6-02 audit): a CSRF token is not a bearer credential (it authenticates nothing
+   without the HttpOnly session cookie, which the database never holds), so hashing it at rest adds nothing against
+   the only relevant threat (database read access) while breaking the `current_session` bootstrap the UI relies on
+   for new tabs.
 6. **CSP** allows `'self'` only, and the UI has no inline scripts; styles come from the built CSS file. The one exception is
    the Swagger UI subtree (`/admin/api/docs/**`), which allows inline *styles* (never scripts). Any future inline
    script/style elsewhere needs an explicit policy change.

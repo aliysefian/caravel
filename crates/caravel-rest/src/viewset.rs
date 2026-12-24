@@ -18,7 +18,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use caravel_core::{FieldKind, JsonMap, MAX_BULK_ITEMS, ModelMeta, RowPolicy, etag};
-use caravel_orm::{AdminModel, unchanged, validate_candidate};
+use caravel_orm::{AdminModel, is_foreign_key_violation, unchanged, validate_candidate};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
     EntityTrait, FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -396,7 +396,7 @@ impl<R: ModelResource> Handle<R> {
         validate_candidate::<R::Model, _>(&txn, &candidate).await?;
         let mut update = <EntityOf<R>>::update(active).validate().map_err(RestError::internal)?;
         if conditional {
-            update = update.filter(unchanged::<R::Model>(&before));
+            update = update.filter(unchanged::<R::Model>(&before)?);
         }
         let after = match update.exec(&txn).await {
             Ok(m) => m,
@@ -569,7 +569,7 @@ fn clip_record(r: &JsonMap) -> Value {
 pub(crate) fn write_error(e: DbErr) -> RestError {
     if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
         RestError::Conflict("A record with the same unique value already exists.".into())
-    } else if is_fk(&e) {
+    } else if is_foreign_key_violation(&e) {
         RestError::Conflict("A related record does not exist.".into())
     } else {
         RestError::internal(e)
@@ -577,16 +577,11 @@ pub(crate) fn write_error(e: DbErr) -> RestError {
 }
 
 fn delete_error(e: DbErr) -> RestError {
-    if is_fk(&e) {
+    if is_foreign_key_violation(&e) {
         RestError::Conflict("This record is still referenced by other records and cannot be deleted.".into())
     } else {
         RestError::internal(e)
     }
-}
-
-fn is_fk(e: &DbErr) -> bool {
-    matches!(e.sql_err(), Some(SqlErr::ForeignKeyConstraintViolation(_)))
-        || e.to_string().contains("FOREIGN KEY constraint failed")
 }
 
 // ----- handlers ----------------------------------------------------------------
@@ -604,7 +599,7 @@ async fn list_h<R: ModelResource>(
     let query = h.query.parse(params)?;
     // Scope first, then filter, then count: the total never includes rows the caller may not see.
     let select = h.resource.scope(&caller, <EntityOf<R>>::find());
-    let select = query.filter::<R::Model>(&h.query, select);
+    let select = query.filter::<R::Model>(&h.query, select)?;
     let total = select.clone().count(&h.db).await.map_err(RestError::internal)?;
     let (rows, has_more) = if let Some(cursor) = &page.cursor {
         let mut select = select;
@@ -783,7 +778,7 @@ async fn destroy_h<R: ModelResource>(
     let pk: R::Pk = id.parse().map_err(|_| RestError::NotFound)?;
     let mut del = <EntityOf<R>>::delete_many().filter(<R::Model as AdminModel>::pk_column().eq(pk_value(pk)));
     if conditional {
-        del = del.filter(unchanged::<R::Model>(&before));
+        del = del.filter(unchanged::<R::Model>(&before)?);
     }
     let txn = h.db.begin().await.map_err(RestError::internal)?;
     let res = del.exec(&txn).await.map_err(delete_error)?;
@@ -840,7 +835,7 @@ async fn bulk_update_h<R: ModelResource>(
         let update = <EntityOf<R>>::update(active)
             .validate()
             .map_err(RestError::internal)?
-            .filter(unchanged::<R::Model>(&before));
+            .filter(unchanged::<R::Model>(&before)?);
         let after = match update.exec(&txn).await {
             Ok(model) => model,
             Err(DbErr::RecordNotUpdated) => return Err(RestError::PreconditionFailed),
@@ -886,7 +881,7 @@ async fn bulk_delete_h<R: ModelResource>(
         let pk: R::Pk = id.parse().map_err(|_| RestError::NotFound)?;
         let result = <EntityOf<R>>::delete_many()
             .filter(<R::Model as AdminModel>::pk_column().eq(pk_value(pk)))
-            .filter(unchanged::<R::Model>(&before))
+            .filter(unchanged::<R::Model>(&before)?)
             .exec(&txn)
             .await
             .map_err(delete_error)?;

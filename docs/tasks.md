@@ -123,7 +123,7 @@ can be picked up at any time.
 | ID | P | Status | Task | Done when | Needs |
 |---|---|---|---|---|---|
 | M6-01 | P0 | ✅ | Public API review and freeze; deprecation policy | `#[non_exhaustive]`/sealed where needed; `cargo semver-checks` in CI | — |
-| M6-02 | P0 | ⬜ | Independent security review of admin, REST and auth | findings fixed or documented in `known-issues.md` | M4-04 |
+| M6-02 | P0 | ✅ | Independent security review of admin, REST and auth | findings fixed or documented in `known-issues.md` | M4-04 |
 | M6-03 | P1 | ⬜ | Field-level permissions and time-limited grants | both surfaces; matrix tests | [ADR-0025](adr/0025-field-permissions-and-time-limited-grants.md) (Proposed) |
 | M6-04 | P1 | ⬜ | Composite / application-assigned primary keys — or a documented "never" | decision recorded | [ADR-0026](adr/0026-composite-and-app-assigned-primary-keys.md) (Proposed) |
 | M6-05 | P1 | ⬜ | Plugin points: admin pages, CLI subcommands, REST authenticators (explicit registration) | no `inventory`/`linkme`; example plugin in the repo | [ADR-0027](adr/0027-plugin-points.md) (Proposed) |

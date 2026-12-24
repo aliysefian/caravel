@@ -8,6 +8,27 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Security — independent audit findings (2026-12-24)
+
+* M6-02: three independent audits of the admin, auth and REST/ORM surfaces found **no confirmed vulnerabilities**;
+  every hardening finding is addressed:
+  * The `current_password` verification in `PUT /admin/api/account/password` is now rate-limited per account —
+    the same budget and window as login, keyed by user id, cleared on success. A stolen session can no longer act
+    as an unlimited Argon2id-verification oracle (hostile test added in `examples/blog/tests/security.rs`).
+  * REST `Contains`/`StartsWith` filters fail closed: a predicate whose value is not a string is rejected (400)
+    instead of being silently dropped. Unreachable through the request path under the current op/kind gating, but
+    the silent-broadening direction is now structurally impossible (`ParsedQuery::filter` returns `Result`).
+  * JSON numbers that are not integers (`1.5`, `1e30`) in filter values and write payloads are rejected with
+    `AdapterError::BadRequest` instead of binding as SQL `NULL` (which silently emptied result sets).
+    `caravel_orm::unchanged` now returns `Result` to propagate this; unreachable from client input (server-rendered
+    records, DTO-typed payloads), but the fail-closed direction is enforced at the boundary.
+  * Foreign-key violation classification is unified: `caravel_orm::is_foreign_key_violation` is exported and is
+    the single classifier used by both surfaces (the REST layer's private duplicate is gone), so the two backends
+    can no longer drift apart by accident.
+  * The CSRF-at-rest asymmetry (session tokens hashed, CSRF tokens plaintext) is documented as deliberate in
+    `docs/security.md` and `docs/known-issues.md`: a CSRF token is not a bearer credential — it authenticates
+    nothing without the HttpOnly session cookie, which the database never holds.
+
 ### Added — public API freeze and deprecation policy (2026-12-23)
 
 * M6-01: the public API surface is audited and frozen. Every open enum is `#[non_exhaustive]`: all error types
