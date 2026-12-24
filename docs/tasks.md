@@ -127,7 +127,7 @@ can be picked up at any time.
 | M6-03 | P1 | ⬜ | Field-level permissions and time-limited grants | both surfaces; matrix tests | [ADR-0025](adr/0025-field-permissions-and-time-limited-grants.md) (Proposed) |
 | M6-04 | P1 | ⬜ | Composite / application-assigned primary keys — or a documented "never" | decision recorded | [ADR-0026](adr/0026-composite-and-app-assigned-primary-keys.md) (Proposed) |
 | M6-05 | P1 | ⬜ | Plugin points: admin pages, CLI subcommands, REST authenticators (explicit registration) | no `inventory`/`linkme`; example plugin in the repo | [ADR-0027](adr/0027-plugin-points.md) (Proposed) |
-| M6-06 | P1 | ⬜ | Performance: `COUNT(*)` strategy for large tables; server-side export cursors; FTS relevance ranking | measured with `bench/run.sh` before and after | — |
+| M6-06 | P1 | ✅ | Performance: `COUNT(*)` strategy for large tables; server-side export cursors; FTS relevance ranking | measured with `bench/run.sh` before and after | — |
 | M6-07 | P2 | ⬜ | Support policy and release cadence | `SECURITY.md` and `CONTRIBUTING.md` | M4-13 |
 
 ## Backlog (small, any time)

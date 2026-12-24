@@ -11,7 +11,8 @@ produced by the real blog migration):
 * `--path /api/posts` (default): the newest 25 published posts as a bare JSON array (one query);
 * `--path '/api/v1/posts?page_size=25'`: **the REST endpoint**: the same rows inside the paginated envelope
   (`count`, `page`, `page_size`, `total_pages`, `next`, `previous`, `results`), published posts only for anonymous callers, `page_size` ≤ 100,
-  a COUNT and a page query per request. The three implementations are *equivalent by construction and by check*: `run.sh` prints a hash of
+  a COUNT and a page query per request — the COUNT is cached (M6-06, 1 s TTL), so warm repeats of the same query shape skip it.
+  The three implementations are *equivalent by construction and by check*: `run.sh` prints a hash of
   the body per target and they must match.
 
 | Target | Source | Production configuration |
@@ -34,8 +35,9 @@ compared yet (listed in the roadmap). The public endpoint was added to the blog 
 
 `bench/run.sh --auth --path PATH --duration 3 --reps 2 --connections 8` measures the real blog
 REST API with a generated superuser session and CSRF header. `PATH` is one of
-`'/api/v1/posts?page_size=25'` (list), `'/api/v1/posts/1'` (retrieve) or
-`'/api/v1/posts'` (POST create). The harness seeds a fresh SQLite database for each mode and
+`'/api/v1/posts?page_size=25'` (list), `'/api/v1/posts/1'` (retrieve), `'/api/v1/posts'` (POST create),
+`'/admin/api/models/posts/export?format=csv'` (CSV export) or `'/admin/api/models/posts?q=Post&per_page=25'` (FTS search).
+The harness seeds a fresh SQLite database for each mode and
 stores raw `oha` output and sampled process resources in the ignored `bench/results/<run>/` folder.
 
 | Authenticated operation | req/s median (min–max) | p50 ms | p95 ms | p99 ms | non-2xx/error % | Environment |
@@ -49,6 +51,27 @@ clients and the unchanged single-connection SQLite pool. The harness counted 16 
 deadline per operation, with no non-2xx responses. These short runs verify the path and provide local
 measurements, not a cross-framework comparison or long-duration capacity estimate. The environment files
 record the toolchain, hardware, path and run settings; raw samples remain in the local results folder.
+
+## Measured: M6-06 performance work (2026-12-24)
+
+Before/after on the same host, matched parameters (`--duration 15 --connections 64`, SQLite file, 10 000 rows,
+default single-connection pool unless noted). Baseline runs: `bench/results/20261223T230623Z-auth-list`,
+`20261224T102845Z-auth-export`, `20261224T102425Z-auth-fts`, `20261223T225605Z` (unauth). After-runs:
+`20261224T121421Z-auth-list` and `20261224T122834Z-auth-list` (two matched repeats),
+`20261224T121514Z-auth-export`, `20261224T122210Z-auth-export` (pool 8),
+`20261224T122523Z-auth-export` (old code, pool 8), `20261224T121640Z-auth-fts`, `20261224T122927Z` (unauth).
+Mismatched-parameter runs (`20261224T121252Z`, `20261224T121314Z`, 5 s × 8 connections) are kept for reference only.
+
+| Authenticated case (64 connections) | before | after | notes |
+|---|---|---|---|
+| REST list (`/api/v1/posts?page_size=25`) | 281 req/s, p50 230 ms | **1,284–1,314 req/s, p50 ≈ 44 ms** | count cache: warm repeats skip the O(N) COUNT |
+| CSV export (pool = 1) | 29 req/s, RSS 86 MB | 23 req/s, **RSS 27 MB** | streaming holds a pool slot for the body |
+| CSV export (pool = 8) | 36 req/s, RSS 205 MB | **40 req/s, RSS 43 MB** | streaming wins once the pool has slack |
+| FTS search (`q=Post`) | 1,843 req/s | 1,830 req/s | ranking is the functional gain, not throughput |
+
+Unauthenticated `/api/posts` (the hand-written blog route, unchanged code): 2,498 → 2,375 req/s — within run-to-run
+drift; raw Axum moved 2,821 → 2,490 across the same two runs. The export rows are the honest trade: bounded memory
+everywhere, a slight throughput cost at pool=1, a gain at pool≥2 — see `docs/known-issues.md`.
 
 ## Fairness rules enforced by `run.sh`
 
@@ -106,8 +129,10 @@ aarch64 Linux 6.17 (20 cores; server pinned to CPUs 0–3, `oha` to 4–5), Rust
 | 4 connections | raw Axum | 1 571 (1 570–1 578) | 40.7 | 44.5 | 46.4 | 21 | 305 |
 | — | Django + DRF (4 workers) | 1 114 (1 105–1 115) | 57.5 | 59.0 | 65.7 | 219 | 393 |
 
-SQL statements per request (`bench/query-counts.sh`): **2** (COUNT + page) in all three; the REST framework adds no queries for anonymous
-callers (an authenticated list adds the session lookup: 3 fixed statements, independent of page size; tested in `examples/blog/tests/rest.rs`).
+SQL statements per request (`bench/query-counts.sh`): **2** (COUNT + page) in all three; caravel's COUNT is cached (M6-06),
+so a warm repeat of the same query shape is **1** — pinned in `examples/blog/tests/rest.rs` and
+`crates/caravel-rest/tests/related.rs`. The REST framework adds no queries for anonymous
+callers (an authenticated list adds the session lookup: 3 fixed statements, independent of page size).
 
 What these numbers do and do not say:
 

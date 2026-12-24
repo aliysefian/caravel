@@ -567,17 +567,26 @@ async fn query_count_is_constant_no_n_plus_one() {
             (n, sql)
         }
     };
-    // Anonymous list of a full page: one COUNT and one SELECT, whatever the page size.
+    // Anonymous list, cold count cache: one COUNT and one SELECT.
     let (small, _) = queries("/api/v1/posts?page_size=1", None).await;
+    assert_eq!(small, 2, "a cold list pays for COUNT and SELECT");
+    // Warm count cache: the total is served from cache — a repeat list is one
+    // SELECT, and the page size must not change that (no N+1).
     let (big, sql) = queries("/api/v1/posts?page_size=25", None).await;
     println!("QUERIES caravel GET /api/v1/posts (anonymous) = {big}");
-    assert_eq!(small, 2, "{sql}");
-    assert_eq!(big, 2, "page size must not change the number of queries (no N+1):\n{sql}");
-    // Authenticated: the shared session check adds a fixed number of statements, independent of page size.
+    assert_eq!(big, 1, "the count cache removes the per-request COUNT:\n{sql}");
+    // A write invalidates the cached total: the next list pays for the COUNT again.
+    let r = app.post("/api/v1/posts", json!({"title": "fresh", "content": "c"}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let (after, sql) = queries("/api/v1/posts?page_size=25", None).await;
+    assert_eq!(after, 2, "a write invalidates the cached total:\n{sql}");
+    // Authenticated: the shared session check adds a fixed number of statements,
+    // independent of page size. The first list for this identity is cold (COUNT +
+    // SELECT); a repeat is warm (SELECT only).
     let (a_small, _) = queries("/api/v1/posts?page_size=1", Some(&s)).await;
     let (a_big, sql) = queries("/api/v1/posts?page_size=100", Some(&s)).await;
-    assert_eq!(a_small, a_big, "{sql}");
-    assert!(a_big <= 6, "session + user + grants + count + select: {sql}");
+    assert_eq!(a_small, a_big + 1, "the cold authenticated list pays for the COUNT:\n{sql}");
+    assert!(a_big <= 5, "session + user + grants + groups + select: {sql}");
     // One object: authentication + a single SELECT.
     let (one_anon, _) = queries("/api/v1/posts/1", None).await;
     assert_eq!(one_anon, 1);

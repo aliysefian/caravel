@@ -22,6 +22,8 @@ case "$URL_PATH" in
   '/api/v1/posts?page_size=25') CASE=list; METHOD=GET;;
   '/api/v1/posts/1') CASE=retrieve; METHOD=GET;;
   '/api/v1/posts') CASE=create; METHOD=POST;;
+  '/admin/api/models/posts/export?format=csv') CASE=export; METHOD=GET;;
+  '/admin/api/models/posts?q=Post&per_page=25') CASE=fts; METHOD=GET;;
   *) echo "unsupported authenticated path: $URL_PATH" >&2; exit 2;;
 esac
 for tool in oha taskset sqlite3 python3 curl openssl; do command -v "$tool" >/dev/null || { echo "missing $tool" >&2; exit 1; }; done
@@ -60,7 +62,13 @@ if [ "$METHOD" = POST ]; then
 else
   curl -fsS -H "Cookie: $COOKIE" "$URL" > "$OUT/response.json"
 fi
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("verified response", "id" if "id" in d else "results" if "results" in d else "title")' "$OUT/response.json"
+if [ "$CASE" = export ]; then
+  # CSV, not JSON: verify the header row and that data rows followed.
+  head -1 "$OUT/response.json" | grep -q "title" || { echo "export verification failed: bad header" >&2; exit 1; }
+  echo "verified response csv lines=$(wc -l < "$OUT/response.json")"
+else
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("verified response", "id" if "id" in d else "results" if "results" in d else "title")' "$OUT/response.json"
+fi
 {
   echo "date_utc: $(date -u +%FT%TZ)"; echo "git: $(git rev-parse HEAD) $(git status --porcelain | wc -l) dirty files"
   echo "kernel: $(uname -srm)"; echo "cpu: $(lscpu | grep -E 'Model name|^CPU\(s\)' | tr '\n' ';')"

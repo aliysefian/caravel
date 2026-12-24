@@ -138,7 +138,9 @@ Goal: an API someone else can depend on.
   classifier; the CSRF-at-rest asymmetry is documented as deliberate (`docs/security.md`)
 * ⬜ Field-level permissions and time-limited grants; composite / application-assigned primary keys (or a documented "never")
 * ⬜ Plugin points (admin pages, CLI subcommands, REST authenticators) — explicit registration, still no global registries
-* ⬜ Performance: `COUNT(*)` strategy for large tables, true server-side export cursors, FTS relevance ranking, measured
+* ✅ Performance (M6-06, measured 2026-12-24): cached list totals (`CountCache`, bounded staleness — authenticated list
+  281 → 1,284–1,314 req/s at 64 connections), streaming export (sea-orm `stream`; peak RSS 86 → 27 MB at the default pool,
+  40 req/s at 8 connections), FTS relevance ranking on admin lists (SQLite bm25, PostgreSQL `ts_rank`)
 * ⬜ Support policy: which versions receive security fixes; `SECURITY.md` updated accordingly
 
 ## Now / next / later

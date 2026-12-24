@@ -7,7 +7,7 @@
 
 use axum::extract::{FromRequestParts, Query};
 use axum::http::request::Parts;
-use caravel_core::{FieldKind, ModelMeta, SortDirection};
+use caravel_core::{FieldKind, ModelMeta, SortDirection, count_key};
 use caravel_orm::AdminModel;
 use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
@@ -828,6 +828,23 @@ fn escape_like(s: &str) -> String {
 }
 
 impl ParsedQuery {
+    /// Collision-free fingerprint of everything that changes the counted set
+    /// (M6-06): the filters (sorted, so client-supplied parameter order cannot
+    /// split the cache) and the search term. Ordering and paging never change
+    /// the total and stay out of the key.
+    pub(crate) fn count_fingerprint(&self) -> String {
+        let mut parts: Vec<String> = self
+            .filters
+            .iter()
+            .map(|p| count_key(&[p.field, &format!("{:?}", p.op), &format!("{:?}", p.value)]))
+            .collect();
+        parts.sort();
+        let search = self.search.as_deref().unwrap_or("");
+        let mut keyed: Vec<&str> = parts.iter().map(String::as_str).collect();
+        keyed.push(search);
+        count_key(&keyed)
+    }
+
     /// Apply filters and search (call **after** authorization scoping, **before** counting).
     ///
     /// Fails closed: a `Contains`/`StartsWith` predicate whose value is not a string is rejected

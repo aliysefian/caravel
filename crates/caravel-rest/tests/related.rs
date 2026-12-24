@@ -4,6 +4,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode, header};
 use caravel_orm::sea_orm::ActiveValue::{Set, Unchanged};
@@ -401,16 +402,26 @@ async fn expansion_is_opt_in_scoped_and_batched() {
     let private = rows.iter().find(|row| row["title"] == "Hidden relation").unwrap();
     assert_eq!(visible["category"]["name"], "Engineering");
     assert!(private.get("category").is_none(), "related scope leaked: {private}");
-    assert_eq!(fixture.select_count(), 3, "list count + page + one relation query: {:?}", fixture.queries);
+    // The total came from the count cache (the plain list above warmed it):
+    // page + one relation query, no COUNT.
+    assert_eq!(
+        fixture.select_count(),
+        2,
+        "page + one relation query (total from the count cache): {:?}",
+        fixture.queries
+    );
 
     for index in 0..8 {
         fixture.article("alice", &format!("Article {index}"), Some(allowed)).await;
     }
+    // Direct SQL inserts bypass the framework's write invalidation, so the
+    // cached total is stale for up to the TTL — and exact again past it.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     fixture.clear_queries();
     let many = fixture.app.get(&format!("{ARTICLES}?include=category"), Some("alice")).await;
     assert_eq!(many.status, StatusCode::OK);
     assert_eq!(many.body["count"], 10);
-    assert_eq!(fixture.select_count(), 3, "relation loading became N+1: {:?}", fixture.queries);
+    assert_eq!(fixture.select_count(), 3, "list count + page + one relation query: {:?}", fixture.queries);
 }
 
 #[tokio::test]

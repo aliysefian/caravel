@@ -54,19 +54,30 @@
   access while breaking the `current_session` bootstrap the UI uses for new tabs.
 * `PUT` requires every required field. Concurrency is optimistic (ETag/If-Match, ADR-0009). Expanded REST retrieves use a
   weak representation ETag that also covers serialized related data; fetch the unexpanded object for the strong `If-Match` value.
-* List `total` uses `COUNT(*)` on each request; fine for small tables, unmeasured for large ones.
+* **List `total` is a cached `COUNT(*)` with bounded staleness (M6-06).** No strategy makes an exact count O(1), so admin and
+  REST list totals are memoized in a process-local TTL cache (`caravel_core::CountCache`; 1 s default, 256 query shapes) keyed by
+  model, caller row-policy identity, search term and filters — paging and ordering are excluded from the key. Framework writes
+  invalidate the model's entries after commit, so totals stay exact under sequential use; concurrent writes, writes from other
+  processes and direct SQL can leave a stale `total` for up to the TTL (per node in a multi-process deployment). Transactional
+  `*_in` writes invalidate *before* the caller's transaction commits: a rollback costs a spurious re-measure, never a wrong
+  total. The records themselves and REST's `exists()` are always exact.
 * Backend full-text search is opt-in per model and requires explicit migration objects (FTS5 table/triggers on SQLite,
-  matching GIN expression index on PostgreSQL). It is phrase matching with no relevance ranking; models without the option
-  retain case-insensitive substring search. Admin filters support repeated exact values and inclusive ranges, but not
-  arbitrary contains/regex operators.
+  matching GIN expression index on PostgreSQL). It is phrase matching; admin **list** results are relevance-ranked (SQLite:
+  bm25 via a JOIN on the FTS table, PostgreSQL: `ts_rank`), unless the client asks for an explicit `sort`, which wins.
+  Exports keep the deterministic query order — ranking is a list concern. Models without the option retain case-insensitive
+  substring search. Admin filters support repeated exact values and inclusive ranges, but not arbitrary contains/regex operators.
 * The UI sends `PUT` with all editable fields on edit; a dirty-form warning protects closing the form, but there is no automatic merge after a conflict (the user reloads the latest version and re-applies their change).
 * Bulk update/delete is intentionally bounded to 100 unique targets and all-or-nothing. The admin UI selects records on
   the current page and updates one field per operation; there is no cross-page "select all matching" action.
-* **Export is capped, not truly unbounded.** `GET /models/{slug}/export` streams the HTTP response lazily (one record per
-  body chunk), but the row set is materialized in the adapter up to `MAX_EXPORT_ROWS` (10 000) before streaming starts:
-  sqlx buffers query results, and sea-orm's cursor `stream` feature is not enabled. Truncation is signalled with
-  `X-Caravel-Truncated`. Exports are read operations and write no audit entries (like list). True server-side row cursors
-  would need a sea-orm streaming decision of their own.
+* **Export is capped and streams, but holds a pool slot for the body's life.** `GET /models/{slug}/export` streams the row set
+  from the database (sea-orm's `stream` feature; one record per body chunk, pulled as the connection drains) up to
+  `MAX_EXPORT_ROWS` (10 000); neither the row set nor the file is buffered whole. Truncation is signalled with
+  `X-Caravel-Truncated` (decided before the first record via the cached count, so a stale total can make it off by the bounded
+  staleness window at the cap). A database failure *during* the body cannot change the 200 status: it is logged and the body
+  ends. Exports are read operations and write no audit entries (like list). The stream holds one pooled connection until the
+  body finishes or is abandoned: at the default single-connection SQLite pool this can lower export throughput under load
+  (measured 29 → 23 req/s at 64 connections) while cutting peak RSS 86 → 27 MB; with `CARAVEL_DB_MAX_CONNECTIONS=8` streaming
+  is faster again (40 vs 36 req/s) and uses far less memory (43 vs 205 MB). Raise the pool for export-heavy deployments.
 * Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are managed by the CLI and by the superuser-only admin API/UI; the user screens show direct grants only, not the grants a user receives through groups (the CLI's `permissions --username` shows provenance). Row-level rules are application-supplied (`RowPolicy`). On create, the policy's `on_create` hook sees the caller and the validated editable values and may override them or reject the request; it cannot set primary-key or read-only fields, and on REST it runs only when the resource returns the policy from `ModelResource::row_policy` (scoping stays in `scope`).
 * **`is_staff` is a creation-time decision (ADR-0021).** A non-staff account (the `createuser` default) gets 403 on every `/admin/` route even with a valid session; accounts created through the admin UI or with `createuser --staff` are staff. There is no UI screen or CLI command to flip the flag afterwards — promoting an account means touching the database directly (`UPDATE admin_users SET is_staff = TRUE`), which is deliberately out of band until the identity work of M4 settles. The REST API is unaffected by the flag: `IsAdmin` still means superuser, and `ModelPermissions` still means grants.
 * **Password recovery (M4-07) has no UI surface yet.** Reset tokens are issued over the admin API (superusers) and the CLI (`resetpassword`); the exchange endpoint (`POST /admin/api/reset-password`) is public by design. There is no email delivery until M5-03, so the token travels out of band. A token issued while an account is active stays redeemable after deactivation (the account still cannot sign in).
@@ -99,9 +110,10 @@
 * **DTOs, mappings and policies are hand-written** (no derive; ADR-0016), and validation is hand-written (no Garde/Validator). Function-based
   views must check access themselves; nothing but authentication and CSRF is enforced for them, and their `#[utoipa::path]` text is only as
   truthful as its author (the framework checks conflicts and duplicate operation ids, not schema accuracy).
-* **Query cost.** Page-number and limit/offset pagination can require an `OFFSET` scan, `count` is a `COUNT(*)` per list
-  request, and `search`/`contains` use `LOWER(col) LIKE '%…%'`, which cannot use an index. Cursor pagination avoids deep
-  offsets but still counts. Sizes and filter values are capped, but there is no general query cost limit.
+* **Query cost.** Page-number and limit/offset pagination can require an `OFFSET` scan (cursor pagination avoids deep
+  offsets); list `total` is a cached `COUNT(*)` (bounded staleness — see above), so repeated identical query shapes skip the
+  O(N) count scan; `search`/`contains` use `LOWER(col) LIKE '%…%'`, which cannot use an index (models with a full-text index
+  rank through their index instead). Sizes and filter values are capped, but there is no general query cost limit.
 * **Audit:** admin and REST model CRUD plus account writes commit their audit row in the same database transaction. Login/logout,
   CLI grants and custom actions performing SQL directly remain best-effort. A no-op update (empty PATCH) writes and audits nothing.
 * **Fail-closed DTOs:** a request/patch/update DTO whose schema is not a plain object (`#[serde(flatten)]`, enums) cannot be used with a ViewSet or `Body`

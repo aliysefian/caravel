@@ -1,18 +1,21 @@
 use std::marker::PhantomData;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use caravel_core::{
-    AdapterError, Export, FieldKind, Filter, FilterOperator, JsonMap, ListQuery, ModelAdapter, ModelMeta,
-    Page, PayloadMode, Record, RowCaller, RowOp, RowPolicy, SortDirection, ValidationErrors, etag,
-    validate_payload, validate_record,
+    AdapterError, CountCache, Export, ExportStream, FieldKind, Filter, FilterOperator, JsonMap, ListQuery,
+    ModelAdapter, ModelMeta, Page, PayloadMode, Record, RecordStream, RowCaller, RowOp, RowPolicy,
+    SortDirection, ValidationErrors, caller_identity_key, count_key, etag, validate_payload, validate_record,
 };
 use sea_orm::entity::prelude::{ChronoTime, Date, DateTimeUtc, Decimal, Uuid};
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr};
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, JoinType, LikeExpr};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbBackend, DbErr, EntityName, EntityTrait, FromQueryResult, IntoActiveModel, Order,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, Value,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryStream, QueryTrait, SqlErr, StreamTrait,
+    Value,
 };
 
 use crate::AdminModel;
@@ -26,12 +29,13 @@ type ActiveOf<M> = <<M as AdminModel>::Entity as EntityTrait>::ActiveModel;
 pub struct SeaAdapter<M> {
     db: DatabaseConnection,
     row_policy: Option<Arc<dyn RowPolicy>>,
+    counts: CountCache,
     _model: PhantomData<fn() -> M>,
 }
 
 impl<M> SeaAdapter<M> {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db, row_policy: None, _model: PhantomData }
+        Self { db, row_policy: None, counts: CountCache::default(), _model: PhantomData }
     }
 
     /// Attach a row-level policy (ADR-0020). Rows the policy hides are
@@ -40,6 +44,74 @@ impl<M> SeaAdapter<M> {
     pub fn with_row_policy(mut self, policy: impl RowPolicy) -> Self {
         self.row_policy = Some(Arc::new(policy));
         self
+    }
+
+    /// Replace the list-total cache (M6-06). The default caches each distinct
+    /// query shape's `COUNT(*)` for [`caravel_core::DEFAULT_COUNT_TTL`];
+    /// [`CountCache::disabled`] restores an exact count on every request.
+    /// Writes through this adapter invalidate the cache, so the only staleness
+    /// window is concurrent or cross-process writes.
+    pub fn with_count_cache(mut self, cache: CountCache) -> Self {
+        self.counts = cache;
+        self
+    }
+
+    /// Cache-key prefix for this model's entries; writes drop everything under it.
+    fn count_prefix(&self) -> String
+    where
+        M: AdminModel,
+    {
+        caravel_core::count_key(&[M::META.slug])
+    }
+
+    /// The list-total cache key for `query` and `caller`: everything that
+    /// changes the counted set — the model, the caller's row-policy identity,
+    /// the search term and the filters (sorted, so client-supplied parameter
+    /// order cannot split the cache). Paging and ordering never change the
+    /// total and stay out of the key (M6-06).
+    fn list_count_key(&self, caller: &RowCaller, query: &ListQuery) -> String
+    where
+        M: AdminModel,
+    {
+        let identity = caller_identity_key(caller);
+        let mut filters: Vec<String> = query.filters.iter().map(filter_fingerprint).collect();
+        filters.sort();
+        let search = query.search.as_deref().filter(|s| !s.is_empty()).unwrap_or("");
+        let mut parts: Vec<&str> = Vec::with_capacity(filters.len() + 3);
+        parts.push(M::META.slug);
+        parts.push(&identity);
+        parts.push(search);
+        parts.extend(filters.iter().map(String::as_str));
+        count_key(&parts)
+    }
+
+    /// The list total for `query`: the cached value while a live entry exists,
+    /// otherwise one exact measurement that populates the cache (M6-06). The
+    /// cache is per-process and bounded by its TTL; writes through this adapter
+    /// invalidate it, so the only staleness window is concurrent or
+    /// cross-process writes — documented in `docs/known-issues.md`.
+    async fn cached_count(&self, caller: &RowCaller, query: &ListQuery) -> Result<u64, AdapterError>
+    where
+        M: AdminModel + FromQueryResult,
+    {
+        let key = self.list_count_key(caller, query);
+        if let Some(total) = self.counts.get(&key) {
+            return Ok(total);
+        }
+        // The select is rebuilt per miss: it is cheap (no I/O) and the cache
+        // hit path never reaches here under load.
+        let select = self.build_select(query, self.policy_condition(caller, RowOp::Read), false)?;
+        let total = select.count(&self.db).await.map_err(internal)?;
+        self.counts.set(&key, total);
+        Ok(total)
+    }
+
+    /// Drop every cached list total for this model after a successful write.
+    fn invalidate_counts(&self)
+    where
+        M: AdminModel,
+    {
+        self.counts.invalidate_prefix(&self.count_prefix());
     }
 
     /// The policy condition for this caller and operation, or `None` when
@@ -54,15 +126,22 @@ impl<M> SeaAdapter<M> {
     /// The SELECT shared by [`ModelAdapter::list`] and [`ModelAdapter::export`]:
     /// validated filters, search, the row-policy condition and the deterministic
     /// order (query sort, tie-broken on the primary key). No pagination is applied.
+    ///
+    /// `rank` enables FTS relevance ranking when the query shape allows it: an
+    /// active search over a model with a full-text index and no explicit sort.
+    /// Lists rank; exports keep the deterministic query order (ranking is a
+    /// list concern; an export is data movement).
     fn build_select(
         &self,
         query: &ListQuery,
         policy: Option<Condition>,
+        rank: bool,
     ) -> Result<sea_orm::query::Select<M::Entity>, AdapterError>
     where
         M: AdminModel,
     {
         query.validate(&M::META)?;
+        let backend = self.db.get_database_backend();
         let mut select = M::Entity::find();
         if let Some(policy) = policy {
             select = select.filter(policy);
@@ -93,9 +172,21 @@ impl<M> SeaAdapter<M> {
             };
         }
 
+        // FTS relevance ranking applies only when the client did not ask for a
+        // sort (an explicit sort wins), the search is active and the model has
+        // a full-text index.
+        let ranked = rank
+            && query.sort.is_none()
+            && query.search.as_deref().is_some_and(|s| !s.is_empty())
+            && M::META.full_text.is_some();
+
         if let Some(term) = query.search.as_deref().filter(|s| !s.is_empty()) {
             if let Some(index) = M::META.full_text {
-                select = select.filter(full_text_condition::<M>(self.db.get_database_backend(), index, term));
+                // On the ranked SQLite path the FTS table is JOINed (below), so
+                // it can be filtered directly instead of through the rowid
+                // subquery.
+                let direct = ranked && backend == DbBackend::Sqlite;
+                select = select.filter(full_text_condition::<M>(backend, index, term, direct));
             } else {
                 // LOWER(col) LIKE lower(pattern): the same case-insensitive behaviour on SQLite and PostgreSQL
                 // (plain LIKE is case-insensitive only on SQLite).
@@ -110,6 +201,11 @@ impl<M> SeaAdapter<M> {
             }
         }
 
+        if ranked {
+            let term = query.search.clone().expect("ranked requires an active search");
+            apply_rank_order::<M>(&mut select, backend, &term);
+        }
+
         let (sort_col, dir) = match &query.sort {
             Some((name, dir)) => (M::column_by_name(name).expect("validated"), *dir),
             None => (M::pk_column(), SortDirection::Desc),
@@ -121,6 +217,111 @@ impl<M> SeaAdapter<M> {
         // Tie-break on the primary key so pagination and exports are deterministic.
         Ok(select.order_by(sort_col, order.clone()).order_by(M::pk_column(), order))
     }
+}
+
+/// Order a search result by FTS relevance, backend-specifically (M6-06).
+///
+/// SQLite: the FTS table is JOINed here and its hidden `rank` column ordered —
+/// bm25 scores are *ascending* best-first (a more negative score is a better
+/// match; verified empirically). PostgreSQL: `ts_rank` of the same document
+/// the `@@` filter matches on, descending (higher is better). The search term
+/// is always bound as a parameter, never concatenated into the SQL text.
+fn apply_rank_order<M: AdminModel>(
+    select: &mut sea_orm::query::Select<M::Entity>,
+    backend: DbBackend,
+    term: &str,
+) {
+    match backend {
+        DbBackend::Sqlite => {
+            // One query, exact pagination: the 1:1 JOIN neither duplicates nor
+            // drops rows, and the FTS5 `rank` column carries the bm25 score.
+            let bare = M::META.full_text.expect("ranked requires a full-text index");
+            let table = quoted_identifier(M::Entity::default().table_name());
+            let index = quoted_identifier(bare);
+            let pk = quoted_identifier(M::META.primary_key().name);
+            // The JOIN's table name is a bare ident (sea-query quotes it once);
+            // the raw ON expression quotes every identifier itself.
+            QueryTrait::query(select).join(
+                JoinType::InnerJoin,
+                bare,
+                Expr::cust(format!("{table}.{pk} = {index}.rowid")),
+            );
+            QueryTrait::query(select).order_by_expr(Expr::cust(format!("{index}.rank")), Order::Asc);
+        }
+        DbBackend::Postgres => {
+            let document = full_text_document::<M>();
+            QueryTrait::query(select).order_by_expr(
+                Expr::cust_with_values(
+                    format!("ts_rank(to_tsvector('simple', {document}), phraseto_tsquery('simple', $1))"),
+                    [term.to_owned()],
+                ),
+                Order::Desc,
+            );
+        }
+        _ => unreachable!("Caravel currently supports SQLite and PostgreSQL"),
+    }
+}
+
+/// The searchable-fields document expression shared by the `@@` filter and the
+/// PostgreSQL ranking expression, so both always score the same text.
+fn full_text_document<M: AdminModel>() -> String {
+    M::META
+        .fields
+        .iter()
+        .filter(|field| field.searchable)
+        .map(|field| format!("coalesce({}, '')", quoted_identifier(field.name)))
+        .collect::<Vec<_>>()
+        .join(" || ' ' || ")
+}
+
+/// Maps a SeaORM [`QueryStream`] onto Caravel's [`RecordStream`], converting
+/// each row as it arrives: an export streams with bounded memory instead of
+/// materialising the whole result set (M6-06).
+struct QueryRecordStream<M> {
+    inner: Pin<Box<QueryStream>>,
+    _model: PhantomData<fn() -> M>,
+}
+
+impl<M> futures_core::stream::Stream for QueryRecordStream<M>
+where
+    M: AdminModel + FromQueryResult,
+{
+    type Item = Result<Record, AdapterError>;
+
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Record, AdapterError>>> {
+        match self.inner.as_mut().poll_next(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Ready(Some(Ok(result))) => match M::from_query_result(&result, "") {
+                Ok(model) => Poll::Ready(Some(Ok(M::to_record(&model)))),
+                Err(e) => Poll::Ready(Some(Err(internal(e)))),
+            },
+            Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(internal(e)))),
+        }
+    }
+}
+
+/// Collision-free fingerprint of one filter for the count-cache key: every part
+/// is length-prefixed ([`count_key`]), so no two distinct filters share a key
+/// and client-supplied parameter order cannot split the cache (the caller sorts
+/// the fingerprints).
+fn filter_fingerprint(filter: &Filter) -> String {
+    let operator = match filter.operator {
+        FilterOperator::Exact => "exact",
+        FilterOperator::Gte => "gte",
+        FilterOperator::Lte => "lte",
+        // `FilterOperator` is `#[non_exhaustive]`: a variant added in a future
+        // framework release must not silently share a key with an existing one.
+        other => return format!("__opaque:{other:?}"),
+    };
+    let mut parts: Vec<&str> = Vec::with_capacity(filter.values.len() + 2);
+    parts.push(&filter.field);
+    parts.push(operator);
+    parts.extend(filter.values.iter().map(String::as_str));
+    count_key(&parts)
 }
 
 fn internal(e: DbErr) -> AdapterError {
@@ -335,12 +536,18 @@ fn full_text_condition<M: AdminModel>(
     backend: DbBackend,
     index: &str,
     term: &str,
+    direct: bool,
 ) -> sea_orm::sea_query::SimpleExpr {
     match backend {
         DbBackend::Sqlite => {
             // Quote the whole term as one FTS phrase so client input cannot
             // inject MATCH operators or malformed FTS syntax.
             let phrase = format!("\"{}\"", term.replace('"', "\"\""));
+            if direct {
+                // The FTS table is JOINed for relevance ranking: filter it
+                // directly instead of through a rowid subquery.
+                return Expr::cust_with_values(format!("{} MATCH ?", quoted_identifier(index)), [phrase]);
+            }
             let pk = quoted_identifier(M::META.primary_key().name);
             let index = quoted_identifier(index);
             Expr::cust_with_values(
@@ -349,13 +556,7 @@ fn full_text_condition<M: AdminModel>(
             )
         }
         DbBackend::Postgres => {
-            let document = M::META
-                .fields
-                .iter()
-                .filter(|field| field.searchable)
-                .map(|field| format!("coalesce({}, '')", quoted_identifier(field.name)))
-                .collect::<Vec<_>>()
-                .join(" || ' ' || ");
+            let document = full_text_document::<M>();
             Expr::cust_with_values(
                 format!("to_tsvector('simple', {document}) @@ phraseto_tsquery('simple', $1)"),
                 [term.to_owned()],
@@ -444,6 +645,7 @@ where
         let candidate = M::active_record(&active);
         validate_candidate::<M, _>(db, &candidate).await?;
         let model = active.insert(db).await.map_err(write_error)?;
+        self.invalidate_counts();
         Ok(model.to_record())
     }
 
@@ -480,7 +682,10 @@ where
             update = update.filter(unchanged::<M>(&before)?);
         }
         match update.exec(db).await {
-            Ok(model) => Ok(model.to_record()),
+            Ok(model) => {
+                self.invalidate_counts();
+                Ok(model.to_record())
+            }
             Err(DbErr::RecordNotUpdated) => {
                 if self.exists_on(db, id, policy).await? {
                     Err(AdapterError::Conflict)
@@ -514,6 +719,7 @@ where
         }
         let res = del.exec(db).await.map_err(delete_error)?;
         if res.rows_affected > 0 {
+            self.invalidate_counts();
             Ok(())
         } else if self.exists_on(db, id, policy).await? {
             Err(AdapterError::Conflict)
@@ -538,8 +744,9 @@ where
     }
 
     async fn list(&self, caller: &RowCaller, query: &ListQuery) -> Result<Page, AdapterError> {
-        let select = self.build_select(query, self.policy_condition(caller, RowOp::Read))?;
-        let total = select.clone().count(&self.db).await.map_err(internal)?;
+        // Lists apply FTS relevance ranking when the query shape allows it (M6-06).
+        let select = self.build_select(query, self.policy_condition(caller, RowOp::Read), true)?;
+        let total = self.cached_count(caller, query).await?;
         let offset = (query.page - 1)
             .checked_mul(query.per_page)
             .filter(|o| *o <= i64::MAX as u64)
@@ -554,13 +761,38 @@ where
     }
 
     async fn export(&self, caller: &RowCaller, query: &ListQuery, max: u64) -> Result<Export, AdapterError> {
-        let select = self.build_select(query, self.policy_condition(caller, RowOp::Read))?;
+        // Exports keep the deterministic query order: ranking is a list concern.
+        let select = self.build_select(query, self.policy_condition(caller, RowOp::Read), false)?;
         // Fetch one extra row to detect truncation without a second COUNT query.
         let rows = select.limit(max.saturating_add(1)).all(&self.db).await.map_err(internal)?;
         let truncated = rows.len() as u64 > max;
         let take = usize::try_from(max).unwrap_or(usize::MAX);
         let records = rows.into_iter().take(take).map(|m| M::to_record(&m)).collect();
         Ok(Export { records, truncated })
+    }
+
+    async fn export_stream(
+        &self,
+        caller: &RowCaller,
+        query: &ListQuery,
+        max: u64,
+    ) -> Result<ExportStream, AdapterError> {
+        // Exports keep the deterministic query order: ranking is a list concern.
+        let select = self.build_select(query, self.policy_condition(caller, RowOp::Read), false)?;
+        // The truncation decision must precede the first record (the response
+        // headers travel with it): reuse the list-total cache; a miss measures
+        // once and populates the entry the matching list query would hit. A
+        // stale cached total can therefore make `truncated` off by the
+        // bounded-staleness window at the cap — documented in known-issues.
+        let total = self.cached_count(caller, query).await?;
+        let truncated = total > max;
+        let stmt = select.limit(max).build(self.db.get_database_backend());
+        // One connection for the life of the body: a slow client holds a pool
+        // slot, an abandoned body releases it on drop. The row cap bounds the work.
+        let stream = self.db.stream_raw(stmt).await.map_err(internal)?;
+        let records: RecordStream =
+            Box::pin(QueryRecordStream::<M> { inner: Box::pin(stream), _model: PhantomData });
+        Ok(ExportStream { records, truncated })
     }
 
     async fn get(&self, caller: &RowCaller, id: &str) -> Result<Record, AdapterError> {

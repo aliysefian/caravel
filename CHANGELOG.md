@@ -8,6 +8,31 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — performance trio: cached totals, streaming export, FTS ranking (2026-12-24)
+
+* M6-06, measured with `bench/run.sh` before and after (SQLite file, 10 000 rows, 64 connections; matched parameters, raw
+  runs in `bench/results/`):
+  * **Cached list totals.** `caravel_core::CountCache` — an in-process TTL cache (default 1 s, 256 query shapes) keyed by
+    model, caller row-policy identity, search term and filters; paging and ordering stay out of the key so repeated queries
+    hit. Admin and REST list totals go through it; framework writes invalidate the model's entries after commit. Bounded
+    staleness by design: concurrent writes, writes from other processes and direct SQL can leave a `total` stale for up to
+    the TTL (per node in a multi-process deployment); transactional `*_in` writes invalidate *before* the caller's commit
+    (a rollback costs a spurious re-measure, never a wrong total). Authenticated list: **281 → 1,284–1,314 req/s** (p50 230 →
+    ≈ 44 ms at 64 connections, two matched runs).
+  * **Streaming export.** `GET /models/{slug}/export` streams the row set from the database (sea-orm's `stream` feature, one
+    record per body chunk) instead of materializing it: peak RSS drops 86 → 27 MB at the default single-connection SQLite
+    pool, and with `CARAVEL_DB_MAX_CONNECTIONS=8` throughput improves 36 → 40 req/s (RSS 205 → 43 MB). The trade is that a
+    stream holds one pooled connection for the body's life — at pool=1 that lowers export throughput (29 → 23 req/s); raise
+    the pool for export-heavy deployments (`docs/known-issues.md`).
+  * **FTS relevance ranking.** Admin list search over a model with a full-text index ranks by relevance unless the client
+    asks for an explicit sort (SQLite: bm25 via a JOIN on the FTS table; PostgreSQL: `ts_rank` / `phraseto_tsquery`, term
+    bound as a parameter). Exports keep the deterministic query order. Throughput is flat (1,843 → 1,830 req/s): ranking is
+    the functional gain, not a speed one.
+  * Hostile cases (exact totals after writes, cache-key separation incl. filter-order invariance and row-policy identity
+    scoping, ranking vs explicit sort, export order, hostile search terms) are tested on SQLite and PostgreSQL
+    (`examples/blog/tests/perf.rs`); the framework query-count contracts were updated to the cache reality (cold list = 2
+    SELECTs, warm repeat = 1).
+
 ### Security — independent audit findings (2026-12-24)
 
 * M6-02: three independent audits of the admin, auth and REST/ORM surfaces found **no confirmed vulnerabilities**;

@@ -10,6 +10,7 @@
 //! * row-level permission hooks ([`RowPolicy`], ADR-0020).
 
 mod adapter;
+mod count_cache;
 mod error;
 mod etag;
 mod meta;
@@ -17,7 +18,12 @@ mod query;
 mod row_policy;
 mod validate;
 
-pub use adapter::{Export, MAX_BULK_ITEMS, MAX_EXPORT_ROWS, ModelAdapter, Page, Record};
+pub use adapter::{
+    Export, ExportStream, MAX_BULK_ITEMS, MAX_EXPORT_ROWS, ModelAdapter, Page, Record, RecordStream,
+};
+pub use count_cache::{
+    CountCache, DEFAULT_COUNT_CAPACITY, DEFAULT_COUNT_TTL, caller_identity_key, count_key,
+};
 pub use error::{AdapterError, ValidationErrors};
 pub use etag::etag;
 pub use meta::{ChoiceMeta, FieldKind, FieldMeta, ForeignKeyMeta, ModelMeta};

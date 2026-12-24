@@ -22,6 +22,56 @@ pub struct Export {
     pub truncated: bool,
 }
 
+/// The record stream yielded by [`ModelAdapter::export_stream`]: records are
+/// pulled one at a time as the response body drains, so the server never
+/// materialises the whole export (M6-06). `Send` so a multi-threaded runtime
+/// can drive the body; `'static` because implementations own whatever they
+/// stream (a database stream owns its connection until it is dropped or the
+/// client disconnects).
+pub type RecordStream = futures_core::stream::BoxStream<'static, Result<Record, AdapterError>>;
+
+/// Turn an owned [`Vec`] of records into a [`RecordStream`] (default
+/// [`ModelAdapter::export_stream`] behaviour; useful for custom adapters).
+pub fn stream_records(records: Vec<Record>) -> RecordStream {
+    Box::pin(VecRecords { iter: records.into_iter() })
+}
+
+/// The result of [`ModelAdapter::export_stream`]: the records themselves plus
+/// the truncation decision. The decision is part of the return value (not a
+/// side channel) because HTTP response headers precede the body: callers can
+/// set a truncation header before the first record is yielded (M6-06).
+pub struct ExportStream {
+    /// At most `max` records, in the query's deterministic order.
+    pub records: RecordStream,
+    /// Whether the query matched more records than the cap allowed.
+    pub truncated: bool,
+}
+
+impl std::fmt::Debug for ExportStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The record stream is an opaque boxed stream; only the decision is meaningful here.
+        f.debug_struct("ExportStream").field("truncated", &self.truncated).finish_non_exhaustive()
+    }
+}
+
+struct VecRecords {
+    iter: std::vec::IntoIter<Record>,
+}
+
+impl futures_core::Stream for VecRecords {
+    type Item = Result<Record, AdapterError>;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        match self.get_mut().iter.next() {
+            Some(record) => std::task::Poll::Ready(Some(Ok(record))),
+            None => std::task::Poll::Ready(None),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Page {
     pub results: Vec<Record>,
@@ -57,6 +107,27 @@ pub trait ModelAdapter: Send + Sync {
     /// sort, tie-broken on the primary key). [`Export::truncated`] reports
     /// whether the query matched more records than the cap allowed.
     async fn export(&self, caller: &RowCaller, query: &ListQuery, max: u64) -> Result<Export, AdapterError>;
+    /// Streaming counterpart of [`export`](ModelAdapter::export): yields at most
+    /// `max` records in the same deterministic order without materialising them
+    /// first (M6-06). The truncation decision is part of the returned
+    /// [`ExportStream`], made before the first record is yielded, so callers
+    /// can still set a truncation response header; implementations that cannot
+    /// stream cheaply fall back to [`export`](ModelAdapter::export) via the
+    /// default body.
+    ///
+    /// A database-backed stream owns one connection until it is dropped or fully
+    /// consumed: a client that abandons the body releases it, but a slow client
+    /// holds a pool slot. Export endpoints therefore stream the body with a hard
+    /// row cap and never hold the connection longer than the cap allows.
+    async fn export_stream(
+        &self,
+        caller: &RowCaller,
+        query: &ListQuery,
+        max: u64,
+    ) -> Result<ExportStream, AdapterError> {
+        let export = self.export(caller, query, max).await?;
+        Ok(ExportStream { records: stream_records(export.records), truncated: export.truncated })
+    }
     async fn get(&self, caller: &RowCaller, id: &str) -> Result<Record, AdapterError>;
     /// Read on a caller-owned transaction, used by atomic bulk mutations.
     async fn get_in(

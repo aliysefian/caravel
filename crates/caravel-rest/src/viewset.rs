@@ -17,7 +17,10 @@ use axum::extract::{OriginalUri, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
-use caravel_core::{FieldKind, JsonMap, MAX_BULK_ITEMS, ModelMeta, RowPolicy, etag};
+use caravel_core::{
+    CountCache, FieldKind, JsonMap, MAX_BULK_ITEMS, ModelMeta, RowPolicy, caller_identity_key, count_key,
+    etag,
+};
 use caravel_orm::{AdminModel, is_foreign_key_violation, unchanged, validate_candidate};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
@@ -38,7 +41,7 @@ use crate::context::{
 };
 use crate::doc::{OpDoc, etag_header, if_match_param, if_none_match_param, path_param, security};
 use crate::permission::{ModelPermissions, Operation, Permission};
-use crate::query::{PageData, PageNumberPagination, Pagination, Params, QueryPairs, QuerySpec};
+use crate::query::{PageData, PageNumberPagination, Pagination, Params, ParsedQuery, QueryPairs, QuerySpec};
 use crate::related::{IncludeSet, IncludeSpec};
 use crate::router::BuildError;
 use crate::schema::{Schemas, writable_fields};
@@ -260,6 +263,9 @@ pub struct Handle<R: ModelResource> {
     pub(crate) includes: IncludeSpec,
     pub(crate) if_match: IfMatch,
     writable: [Option<BTreeSet<String>>; 3],
+    /// Bounded-staleness cache for list totals (M6-06). Writes invalidate the
+    /// model's entries; the TTL bounds staleness for cross-process deployments.
+    counts: CountCache,
 }
 
 impl<R: ModelResource> Handle<R> {
@@ -279,7 +285,21 @@ impl<R: ModelResource> Handle<R> {
             resource,
             db,
             if_match,
+            counts: CountCache::default(),
         }
+    }
+
+    /// The list-total cache key for `caller` and `query`: everything that changes
+    /// the counted set (model, row-policy identity, filters, search). Paging and
+    /// ordering never change the total and stay out of the key (M6-06).
+    fn count_cache_key(&self, caller: &Caller, query: &ParsedQuery) -> String {
+        let identity = caller_identity_key(&caller.row_caller());
+        count_key(&[self.slug, &identity, &query.count_fingerprint()])
+    }
+
+    /// Drop every cached total for this model after a successful write.
+    fn invalidate_counts(&self) {
+        self.counts.invalidate_prefix(&count_key(&[self.slug]));
     }
 
     pub fn resource(&self) -> &R {
@@ -424,6 +444,7 @@ impl<R: ModelResource> Handle<R> {
         )
         .await?;
         txn.commit().await.map_err(RestError::internal)?;
+        self.invalidate_counts();
         Ok(after)
     }
 
@@ -600,7 +621,18 @@ async fn list_h<R: ModelResource>(
     // Scope first, then filter, then count: the total never includes rows the caller may not see.
     let select = h.resource.scope(&caller, <EntityOf<R>>::find());
     let select = query.filter::<R::Model>(&h.query, select)?;
-    let total = select.clone().count(&h.db).await.map_err(RestError::internal)?;
+    // The total is cached per query shape for a bounded time (M6-06): repeated
+    // identical queries skip the O(N) count scan; writes invalidate the model's
+    // entries, so a write followed by a list is always exact.
+    let cache_key = h.count_cache_key(&caller, &query);
+    let total = match h.counts.get(&cache_key) {
+        Some(total) => total,
+        None => {
+            let total = select.clone().count(&h.db).await.map_err(RestError::internal)?;
+            h.counts.set(&cache_key, total);
+            total
+        }
+    };
     let (rows, has_more) = if let Some(cursor) = &page.cursor {
         let mut select = select;
         if let Some(raw) = &cursor.value {
@@ -720,6 +752,7 @@ async fn create_h<R: ModelResource>(
     )
     .await?;
     txn.commit().await.map_err(RestError::internal)?;
+    h.invalidate_counts();
     let mut res = h.respond(StatusCode::CREATED, &model)?;
     if let Some(id) =
         record.get(h.meta.primary_key().name).map(|v| v.to_string().trim_matches('"').to_owned())
@@ -798,6 +831,7 @@ async fn destroy_h<R: ModelResource>(
     )
     .await?;
     txn.commit().await.map_err(RestError::internal)?;
+    h.invalidate_counts();
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -856,6 +890,7 @@ async fn bulk_update_h<R: ModelResource>(
         models.push(after);
     }
     txn.commit().await.map_err(RestError::internal)?;
+    h.invalidate_counts();
     let results = h.render_many(&caller, &models, &IncludeSet::default()).await?;
     Ok(Json(json!({ "updated": updated, "results": results })).into_response())
 }
@@ -900,6 +935,7 @@ async fn bulk_delete_h<R: ModelResource>(
         .await?;
     }
     txn.commit().await.map_err(RestError::internal)?;
+    h.invalidate_counts();
     Ok(Json(json!({ "deleted": count })).into_response())
 }
 

@@ -1,10 +1,13 @@
 //! Bounded streaming export of model records: `GET /models/{slug}/export`.
 //!
-//! The adapter materializes the row set with a hard cap
-//! ([`MAX_EXPORT_ROWS`]); this module serializes it lazily into a streaming
+//! The adapter streams the row set ([`caravel_core::ExportStream`], capped at
+//! [`MAX_EXPORT_ROWS`]); this module serializes it lazily into a streaming
 //! HTTP response — one record per body chunk, pulled as the connection drains —
-//! so the server never buffers the whole file. Truncation is reported with the
-//! `X-Caravel-Truncated` response header (`0`/`1`, always present).
+//! so neither the row set nor the file is ever buffered whole. Truncation is
+//! reported with the `X-Caravel-Truncated` response header (`0`/`1`, always
+//! present); the decision is made before the first record, since headers
+//! precede the body. A database failure *during* the body cannot change the
+//! status code (it is already 200): it is logged and the body ends.
 //!
 //! CSV follows RFC 4180: CRLF record separators, minimal quoting (a field is
 //! quoted only when it contains a comma, quote, CR or LF; embedded quotes are
@@ -21,7 +24,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use caravel_core::{DEFAULT_PER_PAGE, MAX_EXPORT_ROWS, ModelMeta, Record};
+use caravel_core::{DEFAULT_PER_PAGE, MAX_EXPORT_ROWS, ModelMeta, Record, RecordStream};
 use caravel_http::ApiError;
 use futures_core::Stream;
 use serde_json::Value;
@@ -60,7 +63,7 @@ pub(crate) async fn export_records(
 
     let adapter = model(&state, &auth, &slug, Action::View)?;
     let caller = auth.row_caller();
-    let export = adapter.export(&caller, &query, MAX_EXPORT_ROWS).await?;
+    let export = adapter.export_stream(&caller, &query, MAX_EXPORT_ROWS).await?;
 
     let (content_type, extension) = match format {
         ExportFormat::Csv => ("text/csv; charset=utf-8", "csv"),
@@ -102,37 +105,42 @@ impl ExportFormat {
 // ----- streaming ----------------------------------------------------------
 
 /// One body chunk per record, pulled by the HTTP layer as the connection
-/// drains. The row set is already materialized and bounded by the adapter, so
-/// serialization is synchronous and infallible; each poll emits at most one
-/// chunk and the stream ends with `None`.
+/// drains. Each poll emits at most one chunk and the stream ends with `None`.
+/// A record the adapter reports as failed is logged and ends the body: the
+/// status code is already 200 by then, so there is nothing left to report.
 struct CsvStream {
     /// Field names, in export order: the header row and every record row use
     /// the same order.
     names: Vec<&'static str>,
     /// True until the header row has been emitted.
     header_pending: bool,
-    rows: std::vec::IntoIter<Record>,
+    rows: RecordStream,
+    /// True once the body has ended (stream exhausted or failed).
+    done: bool,
 }
 
 impl CsvStream {
-    fn new(meta: &ModelMeta, records: Vec<Record>) -> Self {
+    fn new(meta: &ModelMeta, records: RecordStream) -> Self {
         let names = meta.fields.iter().map(|field| field.name).collect();
-        Self { names, header_pending: true, rows: records.into_iter() }
+        Self { names, header_pending: true, rows: records, done: false }
     }
 }
 
 impl Stream for CsvStream {
     type Item = Result<Vec<u8>, Infallible>;
 
-    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
+        if this.done {
+            return Poll::Ready(None);
+        }
         if this.header_pending {
             this.header_pending = false;
             let line = this.names.iter().map(|name| csv_quote(name)).collect::<Vec<_>>().join(",");
             return Poll::Ready(Some(Ok(terminate(line))));
         }
-        match this.rows.next() {
-            Some(record) => {
+        match this.rows.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(record))) => {
                 let line = this
                     .names
                     .iter()
@@ -141,7 +149,16 @@ impl Stream for CsvStream {
                     .join(",");
                 Poll::Ready(Some(Ok(terminate(line))))
             }
-            None => Poll::Ready(None),
+            Poll::Ready(Some(Err(error))) => {
+                tracing::error!(error = %error, "export stream failed mid-body");
+                this.done = true;
+                Poll::Ready(None)
+            }
+            Poll::Ready(None) => {
+                this.done = true;
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
         }
     }
 }
@@ -181,19 +198,19 @@ struct JsonStream {
     first: bool,
     /// True once the closing `]` has been emitted.
     done: bool,
-    rows: std::vec::IntoIter<Record>,
+    rows: RecordStream,
 }
 
 impl JsonStream {
-    fn new(records: Vec<Record>) -> Self {
-        Self { open: true, first: true, done: false, rows: records.into_iter() }
+    fn new(records: RecordStream) -> Self {
+        Self { open: true, first: true, done: false, rows: records }
     }
 }
 
 impl Stream for JsonStream {
     type Item = Result<Vec<u8>, Infallible>;
 
-    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
         if this.done {
             return Poll::Ready(None);
@@ -202,8 +219,8 @@ impl Stream for JsonStream {
             this.open = false;
             return Poll::Ready(Some(Ok(b"[".to_vec())));
         }
-        match this.rows.next() {
-            Some(record) => {
+        match this.rows.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(record))) => {
                 let mut chunk = if this.first { Vec::new() } else { b",".to_vec() };
                 this.first = false;
                 match serde_json::to_vec(&record) {
@@ -221,10 +238,18 @@ impl Stream for JsonStream {
                     }
                 }
             }
-            None => {
+            Poll::Ready(Some(Err(error))) => {
+                // The status code is already 200: log and end the body with the
+                // closing bracket rather than abort mid-write.
+                tracing::error!(error = %error, "export stream failed mid-body");
                 this.done = true;
                 Poll::Ready(Some(Ok(b"]".to_vec())))
             }
+            Poll::Ready(None) => {
+                this.done = true;
+                Poll::Ready(Some(Ok(b"]".to_vec())))
+            }
+            Poll::Pending => Poll::Pending,
         }
     }
 }

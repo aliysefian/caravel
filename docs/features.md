@@ -28,7 +28,8 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 |---|---|---|
 | Model discovery and metadata | Done | filtered by permissions; `blog/tests/api.rs`, `permissions.rs` |
 | List: pagination (≤ 100/page) | Done | `pagination_sorting_filtering_search` |
-| Allowlisted sort, exact/multi-value and range filters, backend full-text search | Done | FTS5 / `tsvector`, bound values and injection regressions; substring fallback without opt-in |
+| Cached list totals (M6-06) | Done | in-process TTL cache with bounded staleness; framework writes invalidate it; `examples/blog/tests/perf.rs` |
+| Allowlisted sort, exact/multi-value and range filters, backend full-text search | Done | FTS5 / `tsvector`, bound values and injection regressions; substring fallback without opt-in; relevance-ranked admin list results (M6-06; `perf.rs`) |
 | Persisted admin column chooser | Done | per-model selection, unknown saved fields discarded, primary key retained; Playwright |
 | Create / retrieve / replace / patch / delete | Done | `full_crud_lifecycle` |
 | Structured 422 validation errors | Done | `invalid_input_is_rejected_with_structured_errors` |
