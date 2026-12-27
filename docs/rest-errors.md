@@ -23,7 +23,8 @@ document and referenced by every 4xx/5xx response of every operation.
 | 401 | `authentication-required` | no credentials where required, or invalid/expired credentials (always, even on public endpoints) |
 | 403 | `permission-denied` | policy or object-level denial, failed CSRF or `Origin` check |
 | 404 | `not-found` | unknown route (inside the API prefix), unknown/unparsable id, object out of the caller's scope |
-| 405 | `method-not-allowed` | the route exists but not for this method (`Allow` header set by Axum) |
+| 405 | `method-not-allowed` | the route exists but not for this method (the `Allow` header lists the methods that are served) |
+| 406 | `not-acceptable` | the `Accept` header excludes every media type the operation produces; checked before the handler runs |
 | 409 | `conflict` | unique/foreign-key violation caused by the request, or a business conflict you return (`RestError::Conflict`) |
 | 412 | `precondition-failed` | `If-Match` does not match the current object |
 | 413 | `payload-too-large` | body over the limit |

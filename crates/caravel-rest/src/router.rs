@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use axum::Extension;
 use axum::Router;
-use axum::extract::{ConnectInfo, MatchedPath, Request};
+use axum::extract::{ConnectInfo, Request};
 use axum::http::{HeaderName, HeaderValue, Method, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -27,6 +27,7 @@ use utoipa_swagger_ui::{Config, SwaggerUi};
 
 use crate::context::{Caller, RestServices};
 use crate::error::Problem;
+use crate::negotiation::{self, METHODS, RouteTable, matched_route, normalize, registered_method};
 use crate::permission::{All, IsAdmin, IsAuthenticated, Operation, Permission};
 use crate::schema::Schemas;
 use crate::{RestError, ViewSet, viewset::ModelResource};
@@ -183,8 +184,6 @@ impl<S: Clone + Send + Sync + 'static> Default for RestRouter<S> {
     }
 }
 
-const METHODS: [&str; 8] = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
-
 impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
     pub fn new() -> Self {
         Self::default()
@@ -294,6 +293,7 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
 
         let mut seen_routes = BTreeSet::new();
         let mut seen_ops = BTreeSet::new();
+        let mut table = RouteTable::new(&base);
         let mut inner = OpenApiRouter::<S>::with_openapi(OpenApi::default());
         for (schemas, mut paths, mr) in self.endpoints {
             paths.paths = std::mem::take(&mut paths.paths)
@@ -309,6 +309,7 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
                             path: format!("{base}{path}"),
                         });
                     }
+                    table.add(path, method, &doc[*method]);
                     match doc[*method].get("operationId").and_then(Value::as_str) {
                         Some(id) if !seen_ops.insert(id.to_owned()) => {
                             errors.push(BuildError::DuplicateOperationId(id.to_owned()))
@@ -359,19 +360,19 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
                 let limits = limits.clone();
                 let prefix = prefix.clone();
                 async move {
-                    if let Some(matched) = req.extensions().get::<MatchedPath>() {
-                        let relative = matched.as_str().strip_prefix(&prefix).unwrap_or(matched.as_str());
-                        let path = normalize(relative);
-                        if let Some(limiter) =
-                            limits.get(&(req.method().as_str().to_lowercase(), path.clone()))
-                        {
+                    if let Some(path) = matched_route(&req, &prefix) {
+                        // HEAD runs the GET handler, so it spends the GET budget.
+                        let method = registered_method(req.method(), |m| {
+                            limits.contains_key(&(m.to_owned(), path.clone()))
+                        });
+                        if let Some(limiter) = limits.get(&(method.clone(), path.clone())) {
                             // Never trust forwarded addresses: proxies must budget their own clients upstream.
                             let peer = req
                                 .extensions()
                                 .get::<ConnectInfo<SocketAddr>>()
                                 .map_or_else(|| "unknown".to_owned(), |addr| addr.0.ip().to_string());
                             if let Err(retry) =
-                                limiter.check(&format!("{}:{path}:{peer}", req.method())).await
+                                limiter.check(&format!("{}:{path}:{peer}", method.to_uppercase())).await
                             {
                                 return RestError::RateLimited { retry_after_secs: retry.as_secs().max(1) }
                                     .into_response();
@@ -382,7 +383,14 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
                 }
             }));
         }
-        if !origins.is_empty() {
+        let table = Arc::new(table);
+        let negotiated = table.clone();
+        inner_router = inner_router.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
+            let table = negotiated.clone();
+            async move { negotiation::negotiate(&table, req, next).await }
+        }));
+        let cors = !origins.is_empty();
+        if cors {
             inner_router = inner_router.layer(
                 CorsLayer::new()
                     .allow_origin(origins)
@@ -399,7 +407,14 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
             );
         }
 
-        let doc = document(config, &base, inner_doc);
+        // Outside CORS, whose layer would answer every OPTIONS request itself.
+        let answered = table.clone();
+        inner_router = inner_router.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
+            let table = answered.clone();
+            async move { negotiation::options(&table, cors, req, next).await }
+        }));
+
+        let doc = document(config, &base, &table, inner_doc);
         let doc = Arc::new(doc);
 
         let mut router: Router<S> = Router::new().nest(&base, inner_router);
@@ -442,23 +457,18 @@ fn apply_slash(path: &str, mode: TrailingSlash) -> String {
     }
 }
 
-/// `/posts/{id}` and `/posts/{pk}` are the same route.
-fn normalize(path: &str) -> String {
-    path.split('/')
-        .map(|seg| if seg.starts_with('{') && seg.ends_with('}') { "{}" } else { seg })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 /// Assemble the final document: prefix paths, add info, security schemes, the `Problem` schema.
-fn document(config: &RestConfig, base: &str, inner: OpenApi) -> OpenApi {
+fn document(config: &RestConfig, base: &str, table: &RouteTable, inner: OpenApi) -> OpenApi {
     let mut value = serde_json::to_value(&inner).expect("serializable");
     let paths: serde_json::Map<String, Value> = value["paths"]
         .as_object()
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .map(|(p, item)| (if p == "/" { base.to_owned() } else { format!("{base}{p}") }, item))
+        .map(|(p, mut item)| {
+            describe_negotiation(&mut item, table.allow(&p));
+            (if p == "/" { base.to_owned() } else { format!("{base}{p}") }, item)
+        })
         .collect();
     value["paths"] = Value::Object(paths);
     value["info"] = json!({
@@ -486,6 +496,28 @@ fn document(config: &RestConfig, base: &str, inner: OpenApi) -> OpenApi {
         }
     });
     serde_json::from_value(value).expect("assembled document is a valid OpenAPI document")
+}
+
+/// Document what the router does around every operation: 406 where a body is negotiated, and `HEAD`/`OPTIONS`
+/// on the path item (as text: separate operations would double the document and every generated client).
+fn describe_negotiation(item: &mut Value, allow: Option<String>) {
+    for method in METHODS {
+        let Some(op) = item.get_mut(method) else { continue };
+        if negotiation::success_media_types(op).is_some()
+            && let Some(responses) = op.get_mut("responses").and_then(Value::as_object_mut)
+        {
+            responses.entry("406").or_insert_with(|| crate::doc::problem_response(406));
+        }
+    }
+    if let (Some(allow), None) = (allow, item.get("description")) {
+        let head = if item.get("get").is_some() && item.get("head").is_none() {
+            " `HEAD` answers like `GET`, without a body."
+        } else {
+            ""
+        };
+        item["description"] =
+            json!(format!("`OPTIONS` answers 204 with `Allow: {allow}`, without authentication.{head}"));
+    }
 }
 
 /// `{ui_path}` (embedded Swagger UI) and `{spec_path}` (the document, behind the access policy).
@@ -540,12 +572,6 @@ mod tests {
         assert_eq!(apply_slash("/posts/", TrailingSlash::Never), "/posts");
         assert_eq!(apply_slash("/posts", TrailingSlash::Always), "/posts/");
         assert_eq!(apply_slash("/", TrailingSlash::Never), "/");
-    }
-
-    #[test]
-    fn param_names_do_not_matter_for_conflicts() {
-        assert_eq!(normalize("/posts/{id}"), normalize("/posts/{pk}"));
-        assert_ne!(normalize("/posts/{id}"), normalize("/posts/search"));
     }
 
     #[test]

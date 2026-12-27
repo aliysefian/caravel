@@ -573,3 +573,181 @@ async fn function_based_views_get_the_same_authentication() {
     assert_eq!(r.headers[header::CONTENT_TYPE], "application/problem+json");
     assert_eq!(app.get("/api/v1/whoami", Some("ghost")).await.status, StatusCode::UNAUTHORIZED);
 }
+
+#[utoipa::path(get, path = "/", operation_id = "api_root", responses((status = 200, body = String)))]
+async fn api_root() -> &'static str {
+    "root"
+}
+
+fn one_per_minute(path: &str) -> RouteLimit {
+    RouteLimit {
+        method: Method::GET,
+        path: path.into(),
+        limiter: Arc::new(RateLimiter::new(1, Duration::from_secs(60))),
+    }
+}
+
+#[tokio::test]
+async fn head_spends_the_get_budget() {
+    let app = App::with(
+        RestConfig {
+            docs: DocsConfig::disabled(),
+            rate_limits: vec![one_per_minute("/notes")],
+            ..Default::default()
+        },
+        |r, db| r.viewset(ViewSet::new(NoteResource, db)),
+    )
+    .await;
+    // HEAD runs the GET handler (same queries), so it must not be a way around the limit.
+    let first = app.send(Method::HEAD, "/api/v1/notes", Some("root"), None, &[]).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let head = app.send(Method::HEAD, "/api/v1/notes", Some("root"), None, &[]).await;
+    assert_eq!(head.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(app.get("/api/v1/notes", Some("root")).await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn rate_limit_on_the_api_root_is_enforced() {
+    let app = App::with(
+        RestConfig {
+            docs: DocsConfig::disabled(),
+            rate_limits: vec![one_per_minute("/")],
+            ..Default::default()
+        },
+        |r, _| r.routes(routes!(api_root)),
+    )
+    .await;
+    assert_eq!(app.get("/api/v1", None).await.status, StatusCode::OK);
+    assert_eq!(app.get("/api/v1", None).await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn options_lists_the_served_methods_without_authentication() {
+    let app = App::with(RestConfig { docs: DocsConfig::disabled(), ..Default::default() }, |r, db| {
+        r.viewset(ViewSet::new(NoteResource, db)).routes(routes!(api_root))
+    })
+    .await;
+    for (uri, allow) in [
+        ("/api/v1/notes", "GET, HEAD, POST, OPTIONS"),
+        // The row does not exist: OPTIONS describes the route and must not reveal which ids do.
+        ("/api/v1/notes/999", "GET, HEAD, PUT, PATCH, DELETE, OPTIONS"),
+        ("/api/v1/notes/bulk", "PATCH, DELETE, OPTIONS"),
+        ("/api/v1", "GET, HEAD, OPTIONS"),
+    ] {
+        for user in [None, Some("ghost"), Some("root")] {
+            let r = app.send(Method::OPTIONS, uri, user, None, &[("accept", "text/html")]).await;
+            assert_eq!(r.status, StatusCode::NO_CONTENT, "{uri} {user:?}");
+            assert_eq!(r.headers[header::ALLOW], allow, "{uri}");
+            assert_eq!(r.body, "", "{uri}");
+            assert!(r.headers.contains_key(header::CONTENT_SECURITY_POLICY), "base layers apply");
+        }
+    }
+    let r = app.send(Method::OPTIONS, "/api/v1/nowhere", None, None, &[]).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert!(r.headers.get(header::ALLOW).is_none());
+
+    // 405 advertises the same list.
+    let r = app.send(Method::DELETE, "/api/v1/notes", Some("root"), None, &[]).await;
+    assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(r.headers[header::ALLOW], "GET, HEAD, POST, OPTIONS");
+    assert_eq!(r.body["code"], "method-not-allowed");
+}
+
+#[tokio::test]
+async fn plain_options_works_next_to_cors() {
+    let app = App::with(
+        RestConfig {
+            cors_origins: vec!["https://app.example".into()],
+            docs: DocsConfig::disabled(),
+            ..Default::default()
+        },
+        |r, db| r.viewset(ViewSet::new(NoteResource, db)),
+    )
+    .await;
+    let r = app.send(Method::OPTIONS, "/api/v1/notes", None, None, &[]).await;
+    assert_eq!(
+        (r.status, &r.headers[header::ALLOW]),
+        (StatusCode::NO_CONTENT, &"GET, HEAD, POST, OPTIONS".parse().unwrap())
+    );
+    // A 406 is readable by an allowed origin, like every other error.
+    let r = app
+        .send(
+            Method::GET,
+            "/api/v1/notes",
+            Some("root"),
+            None,
+            &[("origin", "https://app.example"), ("accept", "text/html")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_ACCEPTABLE);
+    assert_eq!(r.headers["access-control-allow-origin"], "https://app.example");
+}
+
+#[tokio::test]
+async fn head_answers_like_get_without_a_body() {
+    let app = App::new().await;
+    let id = app.seed("alice", "one", false, 1).await;
+    let item = format!("/api/v1/notes/{id}");
+    for uri in ["/api/v1/notes", &item] {
+        let get = app.get(uri, Some("alice")).await;
+        let head = app.send(Method::HEAD, uri, Some("alice"), None, &[]).await;
+        assert_eq!((get.status, head.status), (StatusCode::OK, StatusCode::OK), "{uri}");
+        assert_eq!(head.body, "", "{uri}");
+        assert_eq!(get.headers.get(header::ETAG), head.headers.get(header::ETAG), "{uri}");
+        assert_eq!(get.headers[header::CONTENT_TYPE], head.headers[header::CONTENT_TYPE], "{uri}");
+    }
+    // The same access rules as GET.
+    assert_eq!(app.send(Method::HEAD, &item, None, None, &[]).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        app.send(Method::HEAD, &item, Some("bob"), None, &[]).await.status,
+        app.get(&item, Some("bob")).await.status
+    );
+    assert_eq!(
+        app.send(Method::HEAD, "/api/v1/notes/999", Some("alice"), None, &[]).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let etag = app.etag(&item, "alice").await;
+    let r = app.send(Method::HEAD, &item, Some("alice"), None, &[("if-none-match", &etag)]).await;
+    assert_eq!(r.status, StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test]
+async fn unsupported_accept_is_406_before_anything_happens() {
+    let app = App::with(RestConfig { docs: DocsConfig::disabled(), ..Default::default() }, |r, db| {
+        r.viewset(ViewSet::new(NoteResource, db)).routes(routes!(ping_a))
+    })
+    .await;
+    let id = app.seed("alice", "one", false, 1).await;
+    let item = format!("/api/v1/notes/{id}");
+    for accept in ["text/html", "application/xml", "application/json;q=0, */*", "garbage", "*/json"] {
+        for method in [Method::GET, Method::HEAD] {
+            let r = app.send(method, "/api/v1/notes", Some("alice"), None, &[("accept", accept)]).await;
+            assert_eq!(r.status, StatusCode::NOT_ACCEPTABLE, "{accept}");
+        }
+        // The refused write is not performed and not audited.
+        let body = Some(json!({"title": "x"}));
+        let r = app.send(Method::POST, "/api/v1/notes", Some("alice"), body, &[("accept", accept)]).await;
+        assert_eq!(r.status, StatusCode::NOT_ACCEPTABLE, "{accept}");
+        assert_eq!(r.headers[header::CONTENT_TYPE], "application/problem+json");
+        assert_eq!(r.body["code"], "not-acceptable");
+        assert!(!r.body.to_string().contains(accept), "the header is not echoed");
+    }
+    assert_eq!(app.count().await, 1);
+    assert!(app.audit.0.lock().unwrap().is_empty());
+
+    for accept in ["*/*", "application/*", "text/html, */*;q=0.1", "application/json; charset=utf-8"] {
+        let r = app.send(Method::GET, "/api/v1/notes", Some("alice"), None, &[("accept", accept)]).await;
+        assert_eq!(r.status, StatusCode::OK, "{accept}");
+    }
+    // A function-based view is held to the media type it documents, not to JSON.
+    let ping = |accept| app.send(Method::GET, "/api/v1/ping", None, None, accept);
+    assert_eq!(ping(&[("accept", "text/plain")]).await.status, StatusCode::OK);
+    assert_eq!(ping(&[("accept", "application/json")]).await.status, StatusCode::NOT_ACCEPTABLE);
+
+    // DELETE answers 204: there is no representation to negotiate.
+    let etag = app.etag(&item, "alice").await;
+    let r = app
+        .send(Method::DELETE, &item, Some("alice"), None, &[("accept", "text/html"), ("if-match", &etag)])
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+}

@@ -38,8 +38,9 @@ let config = RestConfig {
 Per operation: unique `operationId` (`posts_list`, `posts_publish`, …), tag (the model slug), summary and a description that includes the
 effective access policy, path/query/header parameters (pagination, every allowlisted filter and operator, `ordering`, `search`,
 `If-Match`), request body schema (`Create`/`Update`/`Patch` DTO with `readOnly`, `maxLength`, `additionalProperties: false`), success
-status and schema (the page envelope is `<Response>Page`), `ETag`/`Location` headers, every error status with the `Problem` schema, and
-`security`. `info.version` is `RestConfig::api_version`; the URL version (`/api/v1`) is part of every path.
+status and schema (the page envelope is `<Response>Page`), `ETag`/`Location` headers, every error status with the `Problem` schema (406
+wherever a success body is negotiated), and `security`. `HEAD` and `OPTIONS` are described in each path item's `description`, with the exact
+`Allow` value, instead of as separate operations, which would double the document and every generated client. `info.version` is `RestConfig::api_version`; the URL version (`/api/v1`) is part of every path.
 
 Security schemes: `sessionCookie` (apiKey in a cookie) and `csrfToken` (apiKey header `X-CSRF-Token`). State-changing operations
 require both; safe ones the cookie; operations the policy opens to anonymous callers also list the empty requirement.

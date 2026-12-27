@@ -45,6 +45,23 @@ none), `api_version` (`info.version`), `trailing_slash` (`Never` default / `Alwa
 `RestRouter::nest("/x", other)` re-roots another router's endpoints; `merge(other)` combines routers at the same level.
 Routers outside the API prefix (the admin, your own routes) keep their own 404 behaviour: the Problem fallbacks live inside the prefix.
 
+### `HEAD`, `OPTIONS` and `Accept`
+
+These are answered for every registered route, function-based views included, from the same registration that produces the
+OpenAPI document:
+
+* `HEAD` runs the `GET` handler (same permissions, scoping, headers and `ETag`) and sends no body. It spends the `GET`
+  rate-limit budget.
+* `OPTIONS` answers 204 with `Allow`. It needs no credentials and runs no query, so it describes the route, never whether an
+  object exists. Preflights from configured CORS origins are still answered by the CORS layer. A 405 carries the same `Allow`.
+* `Accept` is checked against the media types the operation documents for success. If none is acceptable the answer is a
+  406 Problem, sent **before** the handler runs, so a refused write changes nothing. No header, an empty one and `*/*` accept
+  everything; the most specific range wins (`application/json;q=0, */*` refuses JSON); parameters other than `q` are ignored.
+  Operations without a success body (204) are not negotiated, and errors are always `application/problem+json`.
+
+ViewSets and actions produce JSON only. A function-based view that returns something else must say so
+(`content_type = "text/csv"` in `#[utoipa::path]`), because that declaration is what `Accept` is compared with.
+
 ### Browser origins and request budgets
 
 Both controls are opt-in. Supply full origins (scheme, host, optional port), not a wildcard, in
@@ -313,7 +330,7 @@ out-of-scope row is invisible to list, count and retrieve.
 ## Not implemented / proposed
 
 * **Authentication:** the admin's session cookie, or a bearer / API token (`caravel-auth` `tokens`, M4-04; ADR-0021). OAuth is not implemented.
-* Content negotiation other than JSON.
-* Nested relation writes and `HEAD`/`OPTIONS` handling beyond Axum's defaults.
+* Representations other than JSON for ViewSets and actions (an `Accept` that excludes JSON is a 406).
+* Nested relation writes.
 * **Macros:** no `#[derive]` generating resources or DTOs ([ADR-0016](adr/0016-rest-macro-feasibility-spike.md)); DTOs and mappings are written by hand, `caravel startapp` writes the first copy.
 * Validation is hand-written (no Garde/Validator derive).

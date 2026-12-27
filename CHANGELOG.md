@@ -8,6 +8,19 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — REST `HEAD`, `OPTIONS` and `Accept` negotiation (2026-12-27)
+
+* M4-33: `OPTIONS` on a REST route answers 204 with `Allow` (no credentials, no query) and 405 carries the same list. A
+  request whose `Accept` excludes every media type the operation documents is refused with a 406 Problem
+  (`RestError::NotAcceptable`) before the handler runs. Both are derived from the registered OpenAPI operations and
+  documented there. **Behaviour change:** such requests used to receive JSON anyway, and `OPTIONS` used to be a 405;
+  function-based views are held to the `content_type` their `#[utoipa::path]` declares.
+
+### Fixed — two ways around a REST `RouteLimit` (2026-12-27)
+
+* `HEAD` runs the `GET` handler but was not counted: it now spends the `GET` budget.
+* A limit on the API root (`path: "/"`) passed validation but never matched a request; it is now enforced.
+
 ### Added — performance trio: cached totals, streaming export, FTS ranking (2026-12-24)
 
 * M6-06, measured with `bench/run.sh` before and after (SQLite file, 10 000 rows, 64 connections; matched parameters, raw

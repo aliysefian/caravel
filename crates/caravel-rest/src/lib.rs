@@ -13,6 +13,7 @@ pub mod actions;
 pub mod context;
 mod doc;
 pub mod error;
+mod negotiation;
 pub mod permission;
 pub mod query;
 pub mod related;

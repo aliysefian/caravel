@@ -591,3 +591,42 @@ async fn query_count_is_constant_no_n_plus_one() {
     let (one_anon, _) = queries("/api/v1/posts/1", None).await;
     assert_eq!(one_anon, 1);
 }
+
+#[tokio::test]
+async fn options_and_refused_accept_headers_cost_no_query_and_reveal_no_draft() {
+    let (app, log) = TestApp::with_query_log().await;
+    let s = app.login().await;
+    let id = create(&app, &s, "draft").await;
+    let draft = format!("{POSTS}/{id}");
+    assert_eq!(app.get(&draft, None).await.status, StatusCode::NOT_FOUND, "drafts are hidden");
+
+    // Hidden, existing and missing ids, with good, bad and no credentials: one answer.
+    log.lock().unwrap().clear();
+    for uri in [draft.as_str(), "/api/v1/posts/999999", "/api/v1/posts/not-an-id"] {
+        for auth in [None, Some("Bearer cv_forged"), Some("Basic eDp5")] {
+            let extra: Vec<_> = auth.iter().map(|a| ("authorization", *a)).collect();
+            let r = app.send(Method::OPTIONS, uri, None, None, &extra).await;
+            assert_eq!(r.status, StatusCode::NO_CONTENT, "{uri} {auth:?}");
+            assert_eq!(r.headers[header::ALLOW], "GET, HEAD, PUT, PATCH, DELETE, OPTIONS");
+        }
+        let r = app.send(Method::GET, uri, None, None, &[("accept", "text/html")]).await;
+        assert_eq!(r.status, StatusCode::NOT_ACCEPTABLE, "{uri}");
+    }
+    let r = app.send(Method::POST, POSTS, Some(valid()), Some(&s), &[("accept", "application/xml")]).await;
+    assert_eq!(r.status, StatusCode::NOT_ACCEPTABLE);
+    let sql = log.lock().unwrap().join("\n");
+    assert!(sql.is_empty(), "no statement may run for these requests:\n{sql}");
+    assert_eq!(blog::post::Entity::find().count(&app.db).await.unwrap(), 1, "the refused POST wrote nothing");
+
+    // HEAD follows GET's visibility rules.
+    assert_eq!(app.send(Method::HEAD, &draft, None, None, &[]).await.status, StatusCode::NOT_FOUND);
+    let head = app.send(Method::HEAD, &draft, None, Some(&s), &[]).await;
+    assert_eq!((head.status, head.body.as_str()), (StatusCode::OK, Some("")));
+    assert_eq!(head.headers[header::ETAG], app.etag(&draft, &s).await);
+
+    // A function-based view documents 406 too, and the admin API is not affected.
+    let r = app.send(Method::GET, "/api/v1/blog/summary", None, Some(&s), &[("accept", "text/csv")]).await;
+    assert_eq!(r.status, StatusCode::NOT_ACCEPTABLE);
+    let r = app.send(Method::GET, ADMIN_POSTS, None, Some(&s), &[("accept", "text/html")]).await;
+    assert_eq!(r.status, StatusCode::OK);
+}

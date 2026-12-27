@@ -34,6 +34,9 @@ pub enum RestError {
     /// 405
     #[error("method not allowed")]
     MethodNotAllowed,
+    /// 406: no media type the operation produces is acceptable to the client.
+    #[error("not acceptable")]
+    NotAcceptable,
     /// 409: the write conflicts with existing data (e.g. a unique value is taken).
     #[error("conflict: {0}")]
     Conflict(String),
@@ -81,6 +84,7 @@ impl RestError {
             Self::PermissionDenied => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Self::NotAcceptable => StatusCode::NOT_ACCEPTABLE,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
             Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
@@ -100,6 +104,7 @@ impl RestError {
             Self::PermissionDenied => "permission-denied",
             Self::NotFound => "not-found",
             Self::MethodNotAllowed => "method-not-allowed",
+            Self::NotAcceptable => "not-acceptable",
             Self::Conflict(_) => "conflict",
             Self::PreconditionFailed => "precondition-failed",
             Self::PreconditionRequired => "precondition-required",
@@ -118,6 +123,7 @@ impl RestError {
             Self::PermissionDenied => "Permission denied",
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "Method not allowed",
+            Self::NotAcceptable => "Not acceptable",
             Self::Conflict(_) => "Conflict",
             Self::PreconditionFailed => "Precondition failed",
             Self::PreconditionRequired => "Precondition required",
@@ -137,6 +143,9 @@ impl RestError {
             Self::PermissionDenied => "You do not have permission to perform this action.".into(),
             Self::NotFound => "The requested resource does not exist.".into(),
             Self::MethodNotAllowed => "This HTTP method is not supported on this resource.".into(),
+            Self::NotAcceptable => {
+                "This resource cannot be represented in any media type allowed by the Accept header.".into()
+            }
             Self::PreconditionFailed => {
                 "The resource was changed by someone else since you read it. Fetch it again and retry.".into()
             }

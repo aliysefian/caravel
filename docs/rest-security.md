@@ -14,6 +14,7 @@ API uses; `caravel-rest` sees it only through the `caravel_http::Authenticator` 
 | cookie present but expired/unknown/user inactive | **401**, even on a public endpoint |
 | unsafe method (`POST PUT PATCH DELETE`) with a session | `X-CSRF-Token` must equal the session's token, else **403**; an `Origin` header, if present, must match `Host` or `trusted_origins`, else **403** |
 | safe method (`GET HEAD`) | no CSRF token needed |
+| `OPTIONS` | answered by the router with `Allow`; credentials are not looked at and no row is read |
 | `Authorization: Bearer cv_…` **and** a session cookie | **400**: the two credential kinds are never mixed (ADR-0021) |
 | `Authorization: Bearer …` alone | bearer path (below); no CSRF or `Origin` check applies |
 

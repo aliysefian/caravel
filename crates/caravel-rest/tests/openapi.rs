@@ -73,8 +73,21 @@ async fn document_is_valid_openapi_31() {
     ids.dedup();
     assert_eq!(ids.len(), n, "operation ids are unique");
 
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        let text = item["description"].as_str().unwrap_or_default();
+        assert!(text.contains("`OPTIONS` answers 204 with `Allow: "), "{path}: {text}");
+        assert_eq!(text.contains("`HEAD`"), item.get("get").is_some(), "{path}: {text}");
+    }
+
     for (method, path, op) in &ops {
         let at = format!("{method} {path}");
+        // 406 is documented exactly where a success body is negotiated.
+        let has_body = op["responses"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .any(|(status, r)| status.starts_with('2') && r.get("content").is_some());
+        assert_eq!(op["responses"].get("406").is_some(), has_body, "{at}: 406");
         assert!(op["responses"].as_object().is_some_and(|r| !r.is_empty()), "{at}: responses");
         assert!(op["tags"].as_array().is_some_and(|t| !t.is_empty()), "{at}: tags");
         assert!(op["summary"].as_str().is_some_and(|s| !s.is_empty()), "{at}: summary");

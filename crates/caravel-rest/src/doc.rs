@@ -47,6 +47,7 @@ pub(crate) fn problem_description(status: u16) -> &'static str {
         401 => "Authentication required.",
         403 => "Permission denied (or CSRF check failed).",
         404 => "Not found.",
+        406 => "None of the media types this operation produces is acceptable (`Accept` header).",
         409 => "Conflict with existing data.",
         412 => "The `If-Match` ETag no longer matches: the resource changed since it was read.",
         413 => "Request body too large.",
@@ -55,6 +56,13 @@ pub(crate) fn problem_description(status: u16) -> &'static str {
         428 => "An `If-Match` header is required for this write.",
         _ => StatusCode::from_u16(status).ok().and_then(|s| s.canonical_reason()).unwrap_or("Error"),
     }
+}
+
+pub(crate) fn problem_response(status: u16) -> Value {
+    json!({
+        "description": problem_description(status),
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+    })
 }
 
 impl OpDoc {
@@ -79,13 +87,7 @@ impl OpDoc {
             );
         }
         for status in self.problems {
-            responses.insert(
-                status.to_string(),
-                json!({
-                    "description": problem_description(status),
-                    "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
-                }),
-            );
+            responses.insert(status.to_string(), problem_response(status));
         }
         let mut op = json!({
             "tags": [self.tag],

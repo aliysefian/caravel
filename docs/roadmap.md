@@ -94,7 +94,8 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   (M4-07: hashed at rest, one-hour expiry, single use, audited; email delivery waits for M5-03); ✅ own-session
   management in the admin UI and API (list/revoke own sessions, a revoked session is 401 on its next request, M4-08);
   optional TOTP deferred (M4-06, open, unscheduled)
-* 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); nested relation writes (explicit, allowlisted)
+* 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); ✅ nested relation writes (explicit, allowlisted);
+  ✅ REST `HEAD`/`OPTIONS`/406 negotiation (M4-33)
 * 🔧 **Distribution** (ADR-0022, accepted): ✅ `caravel-admin` ships `frontend/dist` (packaging proven with
   `cargo package --list`) and the release workflow builds the UI before publishing (M4-11; ADR-0022 amended —
   packaging verifies in debug, so the workflow enforces "no UI, no publish"); ⏸ publish the nine crates in lockstep
