@@ -7,14 +7,30 @@ use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use blog::migrator::Migrator;
 use caravel_admin::{AdminConfig, auth};
-use caravel_orm::testing::TestDatabase;
+use caravel_orm::testing::{Factory, TestDatabase};
 use http_body_util::BodyExt;
-use sea_orm::DatabaseConnection;
+use sea_orm::{ActiveValue::Set, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 pub const PASSWORD: &str = "correct horse battery";
+
+/// Posts "Post 1", "Post 2", …: drafts with the content "c" unless a test says otherwise. Written straight to the
+/// database, for tests that need posts to exist and do not test how they are created.
+pub fn posts() -> Factory<blog::post::Model> {
+    Factory::new(|n| blog::post::ActiveModel {
+        title: Set(format!("Post {n}")),
+        content: Set("c".into()),
+        published: Set(false),
+        ..Default::default()
+    })
+}
+
+/// Notes "Note 1", "Note 2", … without an owner: every test must name one.
+pub fn notes() -> Factory<blog::note::Model> {
+    Factory::new(|n| blog::note::ActiveModel { body: Set(format!("Note {n}")), ..Default::default() })
+}
 
 /// A real SQLite file in a temp dir, fully migrated, with one administrator.
 pub struct TestApp {

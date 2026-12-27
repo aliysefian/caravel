@@ -17,6 +17,13 @@ Nothing has been released. Everything below is on `main`.
   with a single-flight `get_or_compute`. Keys are unambiguous whatever their parts contain and every entry needs a lifetime. An
   unreachable cache is a miss, never a failed request. Nothing in the framework uses it by default. Guide: `docs/cache.md`.
 
+### Added — factories and fixtures for tests (2026-12-27)
+
+* M5-11: `caravel_orm::testing` gains `Factory` (valid rows from explicit defaults with per-test changes) and `Fixtures` (rows
+  from a JSON file of at most 1 MiB into explicitly registered models, in one transaction; errors name the entry). Both keep
+  PostgreSQL sequences correct after explicit ids. Fixtures cannot write accounts, sessions, grants, tokens or the audit log.
+  Guide: `docs/development.md`.
+
 ### Added — typed application settings (2026-12-27)
 
 * M5-07: `caravel_core::settings` (also `caravel_cli::settings`) loads an application's serde struct from an optional TOML

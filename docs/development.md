@@ -67,12 +67,81 @@ self-signed server certificate is trusted by pointing `SSL_CERT_FILE` at it (the
 on every platform; nothing in the system trust store is touched). CI starts such a Redis on every leg — the "Start a TLS
 Redis" steps in `.github/workflows/ci.yml` are the reference recipe.
 
+## Test data: factories and fixtures
+
+`caravel_orm::testing` helps applications test against a real database. `TestDatabase` gives each test its own database;
+`Factory` and `Fixtures` put rows in it. Both work on SQLite and PostgreSQL, with any model that derives `AdminModel`.
+
+**Factories** create valid rows in Rust. The defaults are an ordinary SeaORM `ActiveModel`; each test changes only what it
+is about:
+
+```rust
+use caravel_orm::testing::{Factory, TestDatabase};
+
+fn posts() -> Factory<post::Model> {
+    Factory::new(|n| post::ActiveModel {
+        title: Set(format!("Post {n}")),
+        content: Set("content".into()),
+        published: Set(false),
+        ..Default::default()
+    })
+}
+
+let t = TestDatabase::new().await;
+Migrator::up(&t.db, None).await?;
+let posts = posts();
+let draft = posts.create(&t.db).await?;                                                  // "Post 1"
+let live = posts.create_with(&t.db, |p| p.published = Set(true)).await?;                 // "Post 2"
+let many = posts.create_many(&t.db, 30, |i, p| p.published = Set(i % 2 == 0)).await?;    // "Post 3" to "Post 32"
+```
+
+* `n` counts the rows this factory value has built, from 1. Nothing is random or global, so a test sees the same values
+  on every run. Create one factory per model and test: a second one starts at 1 again and may collide on unique columns.
+* `create`, `create_with` and `create_many` apply the admin's validation (required fields, field rules, validators,
+  uniqueness). For a row that the application would refuse, such as one from before a rule existed, call
+  `create_unvalidated`; only the database's own constraints apply then. Read-only fields may be set either way, and row
+  policies do not run.
+* Related rows are never created for you: create the parent and set the foreign key. Leave a required foreign key out of
+  the defaults, and a test that forgets it fails with "This field is required."
+* A UUID key that is not set becomes the sequence number (`00000000-0000-0000-0000-000000000001`), not a random value.
+
+**Fixtures** load a reviewable JSON file, for tests and local demo data:
+
+```json
+[
+  {"model": "authors", "pk": 1, "fields": {"name": "Ada"}},
+  {"model": "books", "pk": 1, "fields": {"title": "Notes", "author_id": 1}}
+]
+```
+
+```rust
+let fixtures = Fixtures::new().register::<author::Model>()?.register::<book::Model>()?;
+fixtures.load_file(&t.db, concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/library.json")).await?;
+```
+
+* `model` is the slug. Only registered models can be loaded. Entries are inserted in file order, so a referenced row
+  comes first. `fields` accepts what the admin accepts on create, with the same validation.
+* The load is one transaction. An unknown model or field, a wrong type, a missing reference or a violated constraint is an
+  error that names the entry (`fixture entry 1 (books): A related record does not exist.`, counted from 0), and nothing
+  is stored. The exception is a constraint declared `INITIALLY DEFERRED`: it fails at commit, without an entry.
+* `pk` is required, so loading the same file twice fails instead of duplicating or overwriting rows. The PostgreSQL
+  sequence is moved past the loaded ids, and ordinary inserts continue after them.
+* A file is limited to 1 MiB (`MAX_FIXTURE_BYTES`).
+* Accounts, sessions, grants, tokens and the audit log cannot be loaded: their entities are not `AdminModel`s, and
+  registering a model of your own that maps to one of those tables (`FRAMEWORK_TABLES`) is an error. Create test accounts
+  with `caravel_admin::auth::create_user`.
+
+Both write directly to the database: no audit entry is recorded, and a list total that a running application has already
+cached stays stale until it expires. In a test, create the rows before the first list request. The blog uses both:
+`examples/blog/tests/common/mod.rs` defines its factories and `examples/blog/tests/fixtures.rs` loads
+`tests/data/demo.json`.
+
 ## Test suites
 
 | Suite | Command | What it covers |
 |---|---|---|
 | core/http unit | `cargo test -p caravel-core -p caravel-http` | validation, allowlists, rate limiter, bind policy, tokens |
-| macro + ORM | `cargo test -p caravel-orm` | typed CRUD on real SQLite, injection, LIKE escaping; trybuild pass/fail |
+| macro + ORM | `cargo test -p caravel-orm` | typed CRUD on real SQLite, injection, LIKE escaping, factories and fixtures; trybuild pass/fail |
 | admin | `cargo test -p caravel-admin` | embedded asset serving, SPA fallback, traversal, cookie/Origin parsing |
 | blog integration | `cargo test -p blog` | migrations (incl. schema-vs-metadata check, superuser backfill), CRUD API, validation, SQLi regression, auth, CSRF, rate limits, sessions, headers, ETag/If-Match concurrency, permissions, audit log, CLI |
 | rest | `cargo test -p caravel-rest` | the REST framework against a real database: CRUD, validation, PATCH, mass assignment, auth matrix, scoping, object permissions, If-Match, pagination/filter/order/search, SQL-injection regressions, route conflicts, trailing slash/versioning, actions, OpenAPI validity and consistency, Swagger assets |

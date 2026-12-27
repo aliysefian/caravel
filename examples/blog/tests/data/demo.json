@@ -1,0 +1,6 @@
+[
+  {"model": "posts", "pk": 1, "fields": {"title": "Welcome", "content": "The first post.", "published": true}},
+  {"model": "posts", "pk": 2, "fields": {"title": "Release notes", "content": "What changed.", "published": true}},
+  {"model": "posts", "pk": 5, "fields": {"title": "Ideas", "content": "", "published": false}},
+  {"model": "notes", "pk": 1, "fields": {"owner_id": 1, "body": "Publish \"Ideas\" next week"}}
+]

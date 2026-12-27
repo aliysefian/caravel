@@ -5,16 +5,20 @@ mod common;
 use axum::http::{Method, StatusCode};
 use caravel_admin::groups::{self, GroupError};
 use caravel_admin::permissions::{self, Action};
-use common::{PASSWORD, TestApp};
+use common::{PASSWORD, TestApp, posts};
+use sea_orm::ActiveValue::Set;
 use serde_json::{Value, json};
 
 const POSTS: &str = "/admin/api/models/posts/records";
 const NEW: fn() -> Value = || json!({"title": "t", "content": "c", "published": true});
 
+/// One published post, "t" / "c"; returns its URL.
 async fn seeded(app: &TestApp) -> String {
-    let admin = app.login().await;
-    let r = app.post(POSTS, NEW(), Some(&admin)).await;
-    format!("{POSTS}/{}", r.body["id"])
+    let published = |p: &mut blog::post::ActiveModel| {
+        (p.title, p.published) = (Set("t".into()), Set(true));
+    };
+    let post = posts().create_with(&app.db, published).await.unwrap();
+    format!("{POSTS}/{}", post.id)
 }
 
 #[tokio::test]
@@ -88,7 +92,7 @@ async fn view_only_user_can_read_but_every_write_is_forbidden() {
 #[tokio::test]
 async fn export_requires_the_view_grant() {
     let app = TestApp::new().await;
-    let _item = seeded(&app).await; // one post: {"title":"t","content":"c","published":true}
+    let _item = seeded(&app).await;
 
     // View-only: can export, and the export is subject to the same allowlists as listing.
     let viewer = app.restricted_session("viewer").await;

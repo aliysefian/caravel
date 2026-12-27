@@ -15,7 +15,8 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use caravel_admin::permissions::{self, Action};
-use common::TestApp;
+use common::{TestApp, notes, posts};
+use sea_orm::ActiveValue::Set;
 use serde_json::{Value, json};
 
 const POSTS: &str = "/admin/api/models/posts/records";
@@ -91,18 +92,7 @@ async fn count_cache_keys_never_mix_counted_sets() {
     let s = app.login().await;
 
     // Filters separate: three published, two draft.
-    for published in [true, true, true, false, false] {
-        let r = app
-            .send(
-                Method::POST,
-                POSTS,
-                Some(json!({"title": "t", "content": "c", "published": published})),
-                Some(&s),
-                &[],
-            )
-            .await;
-        assert_eq!(r.status, StatusCode::CREATED);
-    }
+    posts().create_many(&app.db, 5, |i, p| p.published = Set(i < 3)).await.unwrap();
     let published = app.get(&format!("{POSTS}?filter.published=true"), Some(&s)).await;
     assert_eq!(published.body["total"], 3);
     let draft = app.get(&format!("{POSTS}?filter.published=false"), Some(&s)).await;
@@ -132,12 +122,8 @@ async fn count_cache_keys_never_mix_counted_sets() {
     grant_notes(&app, &["carol", "dave"]).await;
     let carol_id = app.user_id("carol").await;
     let dave_id = app.user_id("dave").await;
-    for body in ["carol 1", "carol 2"] {
-        let r = app.post(NOTES, json!({"owner_id": carol_id, "body": body}), Some(&carol)).await;
-        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
-    }
-    let r = app.post(NOTES, json!({"owner_id": dave_id, "body": "dave 1"}), Some(&dave)).await;
-    assert_eq!(r.status, StatusCode::CREATED);
+    let owners = [carol_id, carol_id, dave_id];
+    notes().create_many(&app.db, 3, |i, n| n.owner_id = Set(owners[i])).await.unwrap();
     assert_eq!(app.get(NOTES, Some(&carol)).await.body["total"], 2);
     assert_eq!(app.get(NOTES, Some(&dave)).await.body["total"], 1);
     assert_eq!(app.get(NOTES, Some(&admin)).await.body["total"], 3);
@@ -164,12 +150,9 @@ async fn fts_search_ranks_by_relevance_and_an_explicit_sort_wins() {
 
     // Same token count, different term frequency: bm25 / ts_rank must order the
     // double occurrence first on both SQLite and PostgreSQL.
-    let heavy = app.post(POSTS, valid("zebra zebra alpha beta gamma"), Some(&s)).await;
-    assert_eq!(heavy.status, StatusCode::CREATED, "{:?}", heavy.body);
-    let light = app.post(POSTS, valid("zebra alpha beta gamma delta"), Some(&s)).await;
-    assert_eq!(light.status, StatusCode::CREATED);
-    let none = app.post(POSTS, valid("other stuff goes here"), Some(&s)).await;
-    assert_eq!(none.status, StatusCode::CREATED);
+    let titles = ["zebra zebra alpha beta gamma", "zebra alpha beta gamma delta", "other stuff goes here"];
+    let rows = posts().create_many(&app.db, 3, |i, p| p.title = Set(titles[i].into())).await.unwrap();
+    let (heavy, light) = (&rows[0], &rows[1]);
 
     // Ranked list: heavy first, light second, non-match absent.
     let r = app.get(&format!("{POSTS}?q=zebra"), Some(&s)).await;
@@ -202,11 +185,9 @@ async fn fts_search_ranks_by_relevance_and_an_explicit_sort_wins() {
     let rows: Vec<&str> = csv.lines().skip(1).collect();
     assert_eq!(rows.len(), 2);
     let ids: Vec<&str> = rows.iter().map(|row| row.split(',').next().unwrap()).collect();
-    let heavy_id = heavy.body["id"].as_i64().unwrap().to_string();
-    let light_id = light.body["id"].as_i64().unwrap().to_string();
     assert_eq!(
         ids,
-        vec![light_id.as_str(), heavy_id.as_str()],
+        [light.id.to_string(), heavy.id.to_string()],
         "export order is the query order, not relevance"
     );
 

@@ -20,7 +20,7 @@ use sea_orm::{
 
 use crate::AdminModel;
 
-type ActiveOf<M> = <<M as AdminModel>::Entity as EntityTrait>::ActiveModel;
+pub(crate) type ActiveOf<M> = <<M as AdminModel>::Entity as EntityTrait>::ActiveModel;
 
 /// Typed CRUD for one [`AdminModel`], exposed through the type-erased
 /// [`ModelAdapter`] trait. All SQL is built with SeaQuery and bound as
@@ -332,7 +332,7 @@ fn internal(e: DbErr) -> AdapterError {
 
 /// Turn constraint failures the *client* can cause into a 422 with a readable message instead
 /// of a 500. Everything else stays an internal error (logged, never shown).
-fn write_error(e: DbErr) -> AdapterError {
+pub(crate) fn write_error(e: DbErr) -> AdapterError {
     if is_unique_violation(&e) {
         constraint("A record with the same unique value already exists.")
     } else if is_foreign_key_violation(&e) {

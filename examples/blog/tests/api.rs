@@ -3,7 +3,8 @@
 mod common;
 
 use axum::http::{Method, StatusCode, header};
-use common::TestApp;
+use common::{TestApp, posts};
+use sea_orm::ActiveValue::Set;
 use serde_json::json;
 
 const POSTS: &str = "/admin/api/models/posts/records";
@@ -277,10 +278,11 @@ async fn bulk_requests_reject_unbounded_duplicate_and_hostile_targets() {
 async fn pagination_sorting_filtering_search() {
     let app = TestApp::new().await;
     let s = app.login().await;
-    for i in 0..12 {
-        let p = json!({"title": format!("Post {i:02}"), "content": "c", "published": i % 3 == 0});
-        assert_eq!(app.post(POSTS, p, Some(&s)).await.status, StatusCode::CREATED);
-    }
+    let numbered = |i: usize, p: &mut blog::post::ActiveModel| {
+        p.title = Set(format!("Post {i:02}"));
+        p.published = Set(i.is_multiple_of(3));
+    };
+    posts().create_many(&app.db, 12, numbered).await.unwrap();
 
     let r = app.get(&format!("{POSTS}?page=2&per_page=5"), Some(&s)).await;
     assert_eq!((r.body["total"].as_u64(), r.body["page"].as_u64()), (Some(12), Some(2)));
@@ -379,13 +381,13 @@ async fn errors_do_not_leak_internals() {
 #[tokio::test]
 async fn public_endpoint_lists_only_published() {
     let app = TestApp::new().await;
-    let s = app.login().await;
-    app.post(POSTS, json!({"title": "draft", "content": "c", "published": false}), Some(&s)).await;
-    app.post(POSTS, json!({"title": "live", "content": "c", "published": true}), Some(&s)).await;
+    let posts = posts();
+    posts.create(&app.db).await.unwrap();
+    let live = posts.create_with(&app.db, |p| p.published = Set(true)).await.unwrap();
     let r = app.get("/api/posts", None).await;
     assert_eq!(r.status, StatusCode::OK);
     let titles: Vec<_> = r.body.as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect();
-    assert_eq!(titles, ["live"]);
+    assert_eq!(titles, [live.title]);
 }
 
 const EXPORT: &str = "/admin/api/models/posts/export";
@@ -409,20 +411,12 @@ async fn seed_posts_sql(app: &TestApp, n: u64) {
 async fn export_streams_csv_and_json_with_the_list_allowlists() {
     let app = TestApp::new().await;
     let s = app.login().await;
-    assert_eq!(
-        app.post(POSTS, json!({"title": "plain", "content": "c1", "published": true}), Some(&s)).await.status,
-        StatusCode::CREATED
-    );
-    assert_eq!(
-        app.post(
-            POSTS,
-            json!({"title": "has, comma and \"quotes\"", "content": "line1\nline2", "published": false}),
-            Some(&s)
-        )
-        .await
-        .status,
-        StatusCode::CREATED
-    );
+    let rows = [("plain", "c1", true), ("has, comma and \"quotes\"", "line1\nline2", false)];
+    let from_rows = |i: usize, p: &mut blog::post::ActiveModel| {
+        let (title, content, published) = rows[i];
+        (p.title, p.content, p.published) = (Set(title.into()), Set(content.into()), Set(published));
+    };
+    posts().create_many(&app.db, rows.len(), from_rows).await.unwrap();
 
     // CSV is the default format; RFC 4180 quoting covers the hostile values.
     let r = app.get(EXPORT, Some(&s)).await;

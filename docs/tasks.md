@@ -115,7 +115,7 @@ can be picked up at any time.
 | M5-08 | P1 | ⬜ | i18n: message catalogs for admin UI and validation messages | e2e in two locales; untranslated keys fail CI | ADR |
 | M5-09 | P2 | ⬜ | Signals/events (in-process, typed) | ADR; no global registries | ADR |
 | M5-10 | P2 | ⬜ | WebSocket live updates in the admin | ADR; auth and CSP covered | ADR |
-| M5-11 | P2 | ⬜ | Fixtures and factories for tests | `docs/development.md`; blog tests use them | — |
+| M5-11 | P2 | ✅ | Fixtures and factories for tests | `docs/development.md`; blog tests use them | — |
 | M5-13 | P1 | ⏸ | Account recovery by email (follow-up of M4-07) | single-use link mailed on request; no account enumeration; rate-limited | decision: accounts have no email address, and it adds a public endpoint |
 | M5-12 | P2 | ⬜ | Hot reload for `runserver`; richer scaffolding | documented | — |
 

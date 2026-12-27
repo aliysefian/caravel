@@ -2,13 +2,16 @@
 //! Needs `CARAVEL_TEST_REDIS_URL`; skipped with a message otherwise. The TLS variant
 //! (`the_applications_own_job_runs_over_tls`) needs `CARAVEL_TEST_REDIS_TLS_URL` instead.
 
+mod common;
+
 use std::time::Duration;
 
-use blog::{Blog, jobs::PostDigest, migrator::Migrator, post};
+use blog::{Blog, jobs::PostDigest, migrator::Migrator};
 use caravel_admin::audit::entity as audit_log;
 use caravel_cli::{Project, TaskContext, WorkerRuntime};
 use caravel_orm::testing::TestDatabase;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+use common::posts;
+use sea_orm::{ActiveValue::Set, EntityTrait};
 use sea_orm_migration::MigratorTrait;
 use tokio::sync::watch;
 
@@ -24,17 +27,8 @@ fn env_url(var: &str) -> Option<String> {
 async fn the_applications_own_job_runs(url: &str, ns_label: &str) {
     let t = TestDatabase::new().await;
     Migrator::up(&t.db, None).await.unwrap();
-    for (title, published) in [("a", true), ("b", true), ("draft", false)] {
-        post::ActiveModel {
-            title: Set(title.into()),
-            content: Set("x".into()),
-            published: Set(published),
-            ..Default::default()
-        }
-        .insert(&t.db)
-        .await
-        .unwrap();
-    }
+    // Two published posts and a draft.
+    posts().create_many(&t.db, 3, |i, p| p.published = Set(i < 2)).await.unwrap();
 
     let ctx = TaskContext::new(t.db.clone(), url).with_namespace(format!(
         "caravel-test:{ns_label}:{}:{}",

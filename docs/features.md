@@ -89,6 +89,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Email: `Mailer` trait, in-memory and SMTP backends | Done (opt-in) | `caravel_core::mail`, SMTP behind the `smtp` feature; hostile input in `caravel-core/tests/mail.rs`; dialogue, TLS verification, missing STARTTLS, timeouts and redaction in `mail_smtp.rs` (in-process server, never a real one). The framework itself sends no email. [email.md](email.md) |
 | Cache: in-memory and Redis, explicit keys and TTLs, `get_or_compute` | Done (opt-in) | `caravel_http::cache`; one behaviour suite on memory, `redis://` and `rediss://` in `caravel-http/tests/cache.rs`; never used by the framework itself. [cache.md](cache.md) |
 | Typed application settings (TOML file + environment), checked before the database opens | Done | `caravel_core::settings`, `Project::startup`; `core/tests/settings.rs`, and the real binary in `blog/tests/cli.rs`. [settings.md](settings.md) |
+| Test data: model factories and JSON fixtures | Done | `caravel_orm::testing::{Factory, Fixtures}` on both databases; `caravel-orm/tests/{factories,fixtures}.rs`, used by the blog's tests. [development.md](development.md) |
 
 ## Admin UI
 

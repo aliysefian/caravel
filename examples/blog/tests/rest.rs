@@ -4,8 +4,8 @@ mod common;
 
 use axum::http::{Method, StatusCode, header};
 use caravel_admin::permissions::{self, Action};
-use common::{PASSWORD, Session, TestApp};
-use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+use common::{PASSWORD, Session, TestApp, posts};
+use sea_orm::{ActiveValue::Set, ConnectionTrait, EntityTrait, PaginatorTrait};
 use serde_json::{Value, json};
 
 const POSTS: &str = "/api/v1/posts";
@@ -267,17 +267,19 @@ async fn grants_are_the_admins_grants() {
 async fn anonymous_callers_see_only_published_posts() {
     let app = TestApp::new().await;
     let s = app.login().await;
-    let draft = create(&app, &s, "draft").await;
-    let live = create(&app, &s, "live").await;
-    let r = publish(&app, live, &s).await;
-    assert_eq!(r.status, StatusCode::OK);
+    let posts = posts();
+    let draft = posts.create_with(&app.db, |p| p.title = Set("draft".into())).await.unwrap();
+    let publish_live = |p: &mut blog::post::ActiveModel| {
+        (p.title, p.published) = (Set("live".into()), Set(true));
+    };
+    let live = posts.create_with(&app.db, publish_live).await.unwrap();
 
     let list = app.get(POSTS, None).await;
     assert_eq!(list.status, StatusCode::OK);
     assert_eq!(list.body["count"], 1);
     assert_eq!(list.body["results"][0]["title"], "live");
-    assert_eq!(app.get(&format!("{POSTS}/{live}"), None).await.status, StatusCode::OK);
-    assert_eq!(app.get(&format!("{POSTS}/{draft}"), None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get(&format!("{POSTS}/{}", live.id), None).await.status, StatusCode::OK);
+    assert_eq!(app.get(&format!("{POSTS}/{}", draft.id), None).await.status, StatusCode::NOT_FOUND);
     // Filtering for drafts cannot widen the scope.
     assert_eq!(app.get(&format!("{POSTS}?published=false"), None).await.body["count"], 0);
     assert_eq!(app.get(&format!("{POSTS}?search=draft"), None).await.body["count"], 0);
@@ -329,18 +331,7 @@ async fn publish_action() {
     assert_eq!((r.status, r.body["code"].as_str()), (StatusCode::CONFLICT, Some("conflict")));
 
     // Business rule: no content, no publishing (content is blank-able in the admin).
-    // (The admin refuses blank content, so seed such a legacy row straight into the table.)
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-    let empty = blog::post::ActiveModel {
-        title: Set("empty".into()),
-        content: Set(" ".into()),
-        published: Set(false),
-        ..Default::default()
-    }
-    .insert(&app.db)
-    .await
-    .unwrap()
-    .id;
+    let empty = posts().create_with(&app.db, |p| p.content = Set(" ".into())).await.unwrap().id;
     let tag = app.etag(&format!("{POSTS}/{empty}"), &admin).await;
     let r = app
         .send(Method::POST, &format!("{POSTS}/{empty}/publish"), None, Some(&admin), &[("if-match", &tag)])
@@ -470,12 +461,11 @@ async fn hostile_input() {
 async fn filtering_ordering_and_pagination_over_http() {
     let app = TestApp::new().await;
     let s = app.login().await;
-    for i in 0..30 {
-        let id = create(&app, &s, &format!("post {i:02}")).await;
-        if i % 3 == 0 {
-            publish(&app, id, &s).await;
-        }
-    }
+    let numbered = |i: usize, p: &mut blog::post::ActiveModel| {
+        p.title = Set(format!("post {i:02}"));
+        p.published = Set(i.is_multiple_of(3));
+    };
+    posts().create_many(&app.db, 30, numbered).await.unwrap();
     assert_eq!(app.get(&format!("{POSTS}?published=true"), Some(&s)).await.body["count"], 10);
     assert_eq!(app.get(&format!("{POSTS}?search=post%2005"), Some(&s)).await.body["count"], 1);
     let r = app.get(&format!("{POSTS}?page_size=7&page=5&ordering=title"), Some(&s)).await;
@@ -510,9 +500,7 @@ async fn function_based_view_and_nested_router() {
     let app = TestApp::new().await;
     assert_eq!(app.get("/api/v1/blog/summary", None).await.status, StatusCode::UNAUTHORIZED);
     let s = app.login().await;
-    let id = create(&app, &s, "a").await;
-    create(&app, &s, "b").await;
-    publish(&app, id, &s).await;
+    posts().create_many(&app.db, 2, |i, p| p.published = Set(i == 0)).await.unwrap();
     let r = app.get("/api/v1/blog/summary", Some(&s)).await;
     assert_eq!(
         (r.status, r.body["total"].as_u64(), r.body["published"].as_u64()),
@@ -524,10 +512,9 @@ async fn function_based_view_and_nested_router() {
 async fn existing_public_endpoint_and_admin_still_work() {
     let app = TestApp::new().await;
     let s = app.login().await;
-    let id = create(&app, &s, "visible").await;
-    publish(&app, id, &s).await;
+    let visible = posts().create_with(&app.db, |p| p.published = Set(true)).await.unwrap();
     let r = app.get("/api/posts", None).await;
-    assert_eq!((r.status, r.body[0]["title"].as_str()), (StatusCode::OK, Some("visible")));
+    assert_eq!((r.status, r.body[0]["title"].as_str()), (StatusCode::OK, Some(visible.title.as_str())));
     assert_eq!(app.get("/admin/api/models", Some(&s)).await.status, StatusCode::OK);
 }
 
@@ -556,12 +543,7 @@ fn docs_policy_from_configuration() {
 async fn query_count_is_constant_no_n_plus_one() {
     let (app, log) = TestApp::with_query_log().await;
     let s = app.login().await;
-    for i in 0..30 {
-        let id = create(&app, &s, &format!("post {i}")).await;
-        if i % 2 == 0 {
-            publish(&app, id, &s).await;
-        }
-    }
+    posts().create_many(&app.db, 30, |i, p| p.published = Set(i.is_multiple_of(2))).await.unwrap();
     let queries = |uri: &'static str, session: Option<&Session>| {
         let (app, log) = (&app, &log);
         let session = session.cloned();

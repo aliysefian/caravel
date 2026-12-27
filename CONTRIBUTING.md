@@ -70,8 +70,9 @@ that keep additions non-breaking:
 * **Open sets are `#[non_exhaustive]`.** Every enum whose variant set may grow carries the attribute: all error
   types (`AdapterError`, `ApiError`, `BindError`, `RestError`, `BuildError`, `AuthError`, `TokenError`,
   `GroupError`, `ResetError`, `PermissionError`, `CliError`, `ScaffoldError`, `RegisterError`, `TaskError`,
-  `CronError`, `MailError`, `MessageError`, `CacheError`), `SettingSource` and `SmtpSecurity`, the field vocabulary (`FieldKind`, `FilterOperator`, `FilterOp`), the permission vocabulary
-  (`Action`, `Grant`, `Operation`) and the CLI commands (`Command`, `OpenapiCommand`). Adding a variant to one
+  `CronError`, `MailError`, `MessageError`, `CacheError`,
+  `FixtureError`), `SettingSource` and `SmtpSecurity`, the field vocabulary (`FieldKind`, `FilterOperator`, `FilterOp`),
+  the permission vocabulary (`Action`, `Grant`, `Operation`) and the CLI commands (`Command`, `OpenapiCommand`). Adding a variant to one
   of these is a **minor** release; downstream code matching them must already carry a wildcard arm, and every
   cross-crate match in this repository does.
 * **Closed enums stay exhaustive.** `SortDirection`, `RowOp`, `PayloadMode`, `Patch`, `IfMatch`, `TrailingSlash`,

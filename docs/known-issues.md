@@ -134,6 +134,13 @@
 * **Benchmark scope:** authenticated list/retrieve/create have short Caravel-only SQLite samples;
   PostgreSQL and sustained write workloads have not been benchmarked (see `bench/README.md`).
 
+## Test data (`caravel_orm::testing`)
+
+* Fixtures and factories write directly to the database: no audit entry is recorded, row policies do not run, and a running
+  application may show a cached list total until it expires.
+* A fixture that violates an `INITIALLY DEFERRED` constraint is refused at commit, without naming the entry.
+* PostgreSQL sequences are adjusted only when the id column owns its sequence (`SERIAL` or identity).
+
 ## Application settings (`caravel_core::settings`)
 
 * Sections using `#[serde(flatten)]`, `#[serde(tag)]` or `#[serde(untagged)]` are refused at startup, because unknown keys

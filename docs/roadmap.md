@@ -122,7 +122,7 @@ plus the supporting services applications always end up needing.
   (M5-13: accounts have no email address yet)
 * ⬜ i18n: message catalogs for the admin UI and validation messages; e2e in two locales
 * ⬜ Signals/events, WebSocket live updates in the admin (ADR first)
-* ⬜ Developer experience: fixtures and factories for tests; hot reload for `runserver`; richer scaffolding
+* 🔧 Developer experience: ✅ fixtures and factories for tests (M5-11); ⬜ hot reload for `runserver`; richer scaffolding
 
 Exit: the blog example serves a public, server-rendered, localized site with a contact form that sends email, with
 the admin and REST unchanged behind it.
