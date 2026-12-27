@@ -8,6 +8,12 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — generated TypeScript client, exercised in CI (2026-12-27)
+
+* M4-15: `examples/blog-client` generates types from the exported OpenAPI document (`openapi-typescript`) and calls the
+  release binary with them (`openapi-fetch`) using bearer tokens. CI fails if the document stops describing the server or if a
+  request it forbids (missing `If-Match`, unknown filter, missing or read-only field) starts to compile.
+
 ### Added — REST `HEAD`, `OPTIONS` and `Accept` negotiation (2026-12-27)
 
 * M4-33: `OPTIONS` on a REST route answers 204 with `Allow` (no credentials, no query) and 405 carries the same list. A

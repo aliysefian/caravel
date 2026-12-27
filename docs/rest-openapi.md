@@ -64,5 +64,29 @@ document the server serves (tested).
 `cargo test -p caravel-rest --test openapi` parses the document with an independent OpenAPI 3.1 implementation (`oas3`), checks that every
 `$ref` resolves, operation ids are unique, every operation has tags/summary/responses, every path parameter is declared, every 4xx/5xx
 is a `Problem`, every referenced security scheme exists and `csrfToken` is required exactly on state-changing operations, then
-requests every documented operation from the live router. **Not done:** validation against the official OpenAPI JSON Schema or
-Spectral rules, and client generation.
+requests every documented operation from the live router. CI also validates the exported document against the official OpenAPI 3.1
+JSON Schema (`scripts/validate-openapi.py`) and runs a client generated from it (below). **Not done:** Spectral rules.
+
+## A generated TypeScript client
+
+[`examples/blog-client`](../examples/blog-client) generates types from the exported document with `openapi-typescript` and calls the
+API with `openapi-fetch`. Copy it as a starting point; it needs Node.js, the server does not.
+
+```bash
+cargo build --release -p blog
+cd examples/blog-client && npm ci && npm test    # generate, typecheck, then call a real server
+```
+```ts
+const api = blogClient('https://blog.example', token)            // a bearer token, see rest-security.md
+const read = await api.GET('/api/v1/posts/{id}', { params: { path: { id: 1 } } })
+const saved = await api.PATCH('/api/v1/posts/{id}', {
+  params: { path: { id: 1 }, header: { 'If-Match': etagOf(read.response) } },   // leaving this out does not compile
+  body: { title: 'Renamed' },
+})
+if (saved.error) console.error(saved.error.code)                  // errors are typed as Problem
+```
+
+The generated files are not committed: every run exports the document from the binary under test. Two limits to know about:
+an unknown field in an **inline** `body` is not a type error (a limit of `openapi-fetch`'s generics), so annotate bodies with
+their schema type as the example does — the server answers 422 either way; and string lengths and other value rules are not
+expressible as types. The package pins TypeScript 5 because the generator uses its compiler API.

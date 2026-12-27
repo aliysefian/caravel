@@ -42,7 +42,7 @@ Details in [features.md](features.md) and the [CHANGELOG](../CHANGELOG.md).
   page-number / limit-offset / cursor pagination, filter/order/search, related-object expansion, bulk update/delete,
   opt-in CORS and per-operation rate limits, OpenAPI 3.1 validated against the official schema, embedded Swagger UI,
   `startapp`, `openapi export`
-* Bearer / API-key authentication was deferred to M4 (it waited for the auth crate, ADR-0021) and shipped there as M4-04; a generated client is still open
+* Bearer / API-key authentication was deferred to M4 (it waited for the auth crate, ADR-0021) and shipped there as M4-04, as did a generated TypeScript client (M4-15)
 
 ## M2 — Trustworthy enough for a small team ✅
 
@@ -104,8 +104,8 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
 * 🔧 **Operations** (ADR-0023, accepted): ✅ declared cron-style schedules with single-enqueuer locking (M4-20/M4-21);
   ✅ jobs dashboard in the admin (M4-22): queues/runs/schedules page, superuser retry/cancel with audit; ✅ TLS to Redis
   (`rediss://`, M4-23); MySQL/MariaDB as a third backend (P2, M4-24, needs an ADR)
-* ⬜ **Evidence**: authenticated admin API benchmarked against an equivalent Django admin; PostgreSQL and write-heavy
-  samples; a generated TypeScript client exercised in CI
+* 🔧 **Evidence**: authenticated admin API benchmarked against an equivalent Django admin; PostgreSQL and write-heavy
+  samples; ✅ a generated TypeScript client exercised in CI (M4-15)
 
 Exit: `cargo install caravel-cli && caravel new demo` builds and serves a project that authenticates a REST client with a
 token, runs a scheduled job, and shows the job in the admin — all covered on SQLite and PostgreSQL, CI green.

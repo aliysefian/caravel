@@ -78,6 +78,7 @@ Redis" steps in `.github/workflows/ci.yml` are the reference recipe.
 | rest | `cargo test -p caravel-rest` | the REST framework against a real database: CRUD, validation, PATCH, mass assignment, auth matrix, scoping, object permissions, If-Match, pagination/filter/order/search, SQL-injection regressions, route conflicts, trailing slash/versioning, actions, OpenAPI validity and consistency, Swagger assets |
 | scaffold | `cargo test -p caravel-cli --test scaffold_e2e -- --ignored` | `new` + `startapp`: generated project compiles, migrates, serves REST (needs `curl`) |
 | smoke | `scripts/smoke.sh target/release/blog` | release binary with minimal PATH |
+| TypeScript client | `cd examples/blog-client && npm ci && npm test` | types generated from the exported OpenAPI document compile, forbidden requests do not, and the client works against `target/release/blog` |
 | browser | `cd e2e && npx playwright test` | login, Post create/edit/delete, server validation display, search/filter/sort/pagination, XSS-as-text, mobile drawer, two-session edit/delete conflicts, view-only user, audit log page |
 
 ### Last verified run (2026-12-13)

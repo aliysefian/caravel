@@ -350,12 +350,22 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: e2e/package-lock.json
+          cache-dependency-path: |
+            e2e/package-lock.json
+            examples/blog-client/package-lock.json
       - uses: actions/download-artifact@v4
         with:
           name: blog-release
           path: ${{ runner.temp }}/bin
       - run: chmod +x "$RUNNER_TEMP/bin/blog"
+      - name: Generated TypeScript client against the release binary
+        working-directory: examples/blog-client
+        env:
+          BLOG_BIN: ${{ runner.temp }}/bin/blog
+        run: |
+          npm ci --ignore-scripts
+          npm audit --audit-level=low
+          npm test
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx playwright install --with-deps chromium

@@ -74,7 +74,7 @@ can be picked up at any time.
 | M4-12 | P0 | ⏸ | Publish the eight crates in lockstep; `cargo install caravel-cli` | `caravel new demo` (no `--framework-path`) compiles, migrates and serves on a clean machine; `scaffold_e2e` gains a registry-mode variant | M4-11 |
 | M4-13 | P1 | ⏸ | `v0.1.0`: tag, CHANGELOG section, GitHub Release with CLI binaries (Linux x86_64/aarch64, macOS) and build-provenance attestations | release workflow green; `SECURITY.md` names the supported version | M4-12 |
 | M4-14 | P1 | ⏸ | Security advisory process | GitHub private reporting enabled; RustSec advisory template; documented in `SECURITY.md` | M4-10 |
-| M4-15 | P2 | ⬜ | Generated TypeScript client exercised in CI | client generated from the exported document calls the blog API in a test | — |
+| M4-15 | P2 | ✅ | Generated TypeScript client exercised in CI | client generated from the exported document calls the blog API in a test (`examples/blog-client`, SQLite) | — |
 
 > **M4-11's "packaging fails if `dist/index.html` is missing"** is enforced by the workflow, not by cargo (verified
 > 2026-12-23): `cargo package` verifies with a *debug* build, so the release-only `build.rs` guard never fires during

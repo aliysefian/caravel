@@ -66,6 +66,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | `If-Match` (428/412), atomic conditional writes, admin-compatible ETags, audit entries | Done | `conditional_writes`, `crud_lifecycle_persists_to_the_database_the_admin_uses`, `writes_appear_in_the_admin_audit_log` |
 | RFC 9457 Problem Details; no internal detail | Done | `error::tests`, `internal_errors_do_not_leak`, `hostile_input` |
 | OpenAPI 3.1 document (parameters, schemas, errors, security, ids, versions) | Done | `document_is_valid_openapi_31`; parsed by `oas3` and validated against the pinned official OpenAPI 3.1 JSON Schema in CI |
+| Generated TypeScript client | Done (example) | M4-15: `examples/blog-client` — types from the exported document, typechecked negative cases, CRUD/401/403/412/422/428 against the release binary in CI |
 | Embedded Swagger UI (`/docs`), configurable paths, access policy, can be disabled | Done | `docs_access_policies`, `docs_can_be_disabled`, `swagger_ui_is_embedded_and_needs_no_network`, Playwright `x-rest-docs.spec.ts` |
 | No N+1 queries | Done | `query_count_is_constant_no_n_plus_one` |
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |

@@ -39,7 +39,7 @@ framework in the Django/Rails/Laravel sense.
 3. **Migration ergonomics beyond the first generator.** `makemigrations` now writes reviewable files from model/schema
    differences and keeps destructive changes behind a non-runnable guard. Rename detection, defaults, backfills and
    foreign-key cycles intentionally remain manual (ADR-0019).
-4. **REST gaps.** Bearer/API-key authentication and a generated client remain. Bulk update/delete, related-object serializers,
+4. **REST gaps.** Bearer/API-key authentication and a generated TypeScript client have shipped. Bulk update/delete, related-object serializers,
    CORS, per-operation rate limits, limit/offset and cursor pagination, official OpenAPI-schema validation, and initial
    authenticated/write benchmarks are implemented.
 5. **Application layer.** Templates and forms outside the admin, static files, email, cache, i18n, settings/environment

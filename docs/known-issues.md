@@ -21,7 +21,10 @@
   document (`/openapi.json`, ADR-0015). Swagger UI cannot set the HttpOnly session cookie, so you must sign in at `/admin/` first
   (and paste the CSRF token for writes). The docs pages need a looser CSP (inline styles), confined to their subtrees.
   The REST document is validated by `oas3` plus structural checks and by the pinned official OpenAPI 3.1
-  JSON Schema in CI; Spectral is not used, and no client has been generated from it.
+  JSON Schema in CI, and a TypeScript client generated from it is exercised there against the release binary; Spectral is
+  not used. The document lists only the session cookie and CSRF header as security schemes: bearer tokens work on every
+  operation (M4-04) but are not declared, so tools that build authentication from the document (Swagger UI's "Authorize",
+  some generators) do not offer them.
 * **Single-declaration entity generation** (one macro producing the whole SeaORM entity) was **not prototyped**
   (ADR-0003). Open whether it is worth it.
 * **Identity lives in `caravel-auth`.** Accounts, sessions, grants and groups are owned by the ninth crate

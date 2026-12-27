@@ -1,0 +1,19 @@
+{
+  "name": "caravel-blog-client",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run generate && npm run typecheck && node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "^5.9.3"
+  }
+}
