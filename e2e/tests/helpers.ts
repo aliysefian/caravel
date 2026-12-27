@@ -12,6 +12,8 @@ export async function login(page: Page, user = USER) {
   if (cached) {
     await page.context().addCookies(cached)
     await page.goto('/admin/')
+    // `count()` does not wait: until the app has rendered one or the other, "no user" means nothing.
+    await page.getByTestId('current-user').or(page.getByLabel('Username')).first().waitFor({ state: 'attached' })
     if (await page.getByTestId('current-user').count()) {
       await expect(page.getByTestId('current-user')).toHaveText(user)
       return
