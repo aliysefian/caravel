@@ -10,6 +10,7 @@
 mod commands;
 mod makemigrations;
 mod scaffold;
+mod startup;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -20,10 +21,13 @@ use clap::{Parser, Subcommand};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigratorTrait;
 
+/// Typed application settings; see `docs/settings.md` and [`Project::startup`].
+pub use caravel_core::settings;
 pub use caravel_tasks::{DeclaredSchedule, MaintenanceOptions, TaskContext, TaskError, WorkerRuntime};
 pub use commands::CliError;
 pub use scaffold::{ScaffoldError, StartedApp, new_project, start_app};
 pub use serde_json;
+pub use startup::Startup;
 
 /// What a project must tell the framework.
 pub trait Project: 'static {
@@ -68,6 +72,23 @@ pub trait Project: 'static {
     /// them with `caravel_http::apply_base_layers`.
     fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
         Self::admin_site(db, config).router()
+    }
+
+    /// Called once by the commands that serve traffic (`runserver`, `worker`) before they touch the
+    /// database. Load the application's settings here and move them into what needs them; an error stops
+    /// the command with that message. The default uses [`Project::router`] and [`Project::run_workers`].
+    ///
+    /// ```ignore
+    /// fn startup() -> Result<Startup, CliError> {
+    ///     let settings: Settings = SettingsLoader::new("SHOP").optional_file("shop.toml").load()?;
+    ///     Ok(Startup::of::<Self>().with_router(move |db, config| router(db, config, &settings)))
+    /// }
+    /// ```
+    fn startup() -> Result<Startup, CliError>
+    where
+        Self: Sized,
+    {
+        Ok(Startup::of::<Self>())
     }
 }
 

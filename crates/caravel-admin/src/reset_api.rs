@@ -1,8 +1,8 @@
 //! Single-use password reset tokens over HTTP (M4-07): a superuser issues a
 //! short-lived credential for an account (`POST /admin/api/password-resets`),
 //! and the account owner redeems it exactly once
-//! (`POST /admin/api/reset-password`). Email delivery of the token arrives
-//! with M5-03; until then the token travels out of band (the administrator
+//! (`POST /admin/api/reset-password`). The token is not emailed (accounts
+//! have no email address): it travels out of band (the administrator
 //! tells the owner, e.g. through the CLI output or the admin UI response).
 //!
 //! The issuance route sits behind the [`Authed`](crate::Authed) extractor and

@@ -8,18 +8,21 @@ pub mod migrator;
 pub mod note;
 pub mod post;
 pub mod rest;
+pub mod settings;
 
 use axum::Router;
 use axum::extract::State;
 use axum::response::{Json, Redirect};
 use axum::routing::get;
 use caravel_admin::{AdminConfig, AdminSite};
-use caravel_cli::{DeclaredSchedule, TaskError, WorkerRuntime};
+use caravel_cli::{CliError, DeclaredSchedule, Startup, TaskError, WorkerRuntime};
 use caravel_orm::SeaAdapter;
-use caravel_rest::{DocsAccess, DocsConfig, RestConfig};
+use caravel_rest::{DocsConfig, RestConfig};
 use caravel_tasks::apalis::layers::retry::RetryPolicy;
 use caravel_tasks::apalis::prelude::*;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+
+use settings::{ApiDocs, BlogSettings};
 
 /// The admin site with exactly the models this application chooses to expose.
 ///
@@ -33,33 +36,18 @@ pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
         .expect("slugs are unique")
 }
 
-/// Documentation policy from `BLOG_API_DOCS`: `off`, `public`, `authenticated` (default) or `admin`.
-fn docs_config() -> DocsConfig {
-    docs_config_for(std::env::var("BLOG_API_DOCS").ok().as_deref())
-}
-
-pub fn docs_config_for(mode: Option<&str>) -> DocsConfig {
-    let access = match mode {
-        Some("off") => return DocsConfig::disabled(),
-        Some("public") => DocsAccess::Public,
-        Some("admin") => DocsAccess::Admin,
-        _ => DocsAccess::Authenticated,
-    };
-    DocsConfig { access, ..DocsConfig::default() }
-}
-
 /// The REST API (`/api/v1/posts`, OpenAPI at `/openapi.json`, Swagger UI at `/docs`).
 ///
 /// It authenticates with the admin's sessions and checks the admin's per-model grants, which is why the
 /// admin's session cookie is widened from `/admin` to `/` (see `docs/rest-framework.md`).
-pub fn rest_api(site: &AdminSite) -> caravel_rest::RestApi<DatabaseConnection> {
-    let config = RestConfig { title: "Blog API".into(), docs: docs_config(), ..RestConfig::default() };
+pub fn rest_api(site: &AdminSite, docs: DocsConfig) -> caravel_rest::RestApi<DatabaseConnection> {
+    let config = RestConfig { title: "Blog API".into(), docs, ..RestConfig::default() };
     rest::urls::router(site.database())
         .build(&config, std::sync::Arc::new(site.authenticator()), std::sync::Arc::new(site.audit_sink()))
         .unwrap_or_else(|errors| panic!("invalid REST configuration: {errors:?}"))
 }
 
-pub fn router(db: DatabaseConnection, mut config: AdminConfig) -> Router {
+pub fn router(db: DatabaseConnection, mut config: AdminConfig, settings: &BlogSettings) -> Router {
     config.session_cookie_path = "/".into();
     // The admin router carries the framework's base layers (tracing, limits,
     // security headers); the application's own routes must opt in explicitly.
@@ -72,7 +60,7 @@ pub fn router(db: DatabaseConnection, mut config: AdminConfig) -> Router {
     // The jobs dashboard (ADR-0023) lives under /admin/api/jobs, behind the admin's session auth.
     let jobs = caravel_tasks::jobs::router(&config, <Blog as caravel_cli::Project>::schedules());
     let site = admin_site(db, config);
-    let rest = rest_api(&site).router.with_state(site.database());
+    let rest = rest_api(&site, settings.api_docs.config()).router.with_state(site.database());
     site.merge_api(jobs).merge(public).merge(rest)
 }
 
@@ -102,14 +90,19 @@ impl caravel_cli::Project for Blog {
         admin_site(db, config)
     }
 
-    fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
-        router(db, config)
+    /// Loads the settings once and gives them to the router (instead of overriding `Project::router`, which
+    /// has no way to receive them). `runserver` and `worker` stop here, with the reason, when a setting is wrong.
+    fn startup() -> Result<Startup, CliError> {
+        let settings = BlogSettings::load()?;
+        Ok(Startup::of::<Self>().with_router(move |db, config| router(db, config, &settings)))
     }
 
     /// `blog openapi export`: built from the same registrations as the running API, with no database.
     fn openapi() -> Option<caravel_cli::serde_json::Value> {
         let site = admin_site(DatabaseConnection::default(), AdminConfig::default());
-        Some(caravel_cli::serde_json::to_value(&*rest_api(&site).openapi).expect("document serializes"))
+        // Who may read the served document does not change its content.
+        let api = rest_api(&site, ApiDocs::default().config());
+        Some(caravel_cli::serde_json::to_value(&*api.openapi).expect("document serializes"))
     }
 
     /// This application's cron schedules (ADR-0023): a nightly post digest at 03:00 UTC.

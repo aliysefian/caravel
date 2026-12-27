@@ -1,6 +1,8 @@
 //! Redis-backed rate limiter, against a real Redis. Set `CARAVEL_TEST_REDIS_URL`
 //! (e.g. `redis://127.0.0.1:6379/0`); without it these tests are skipped with a message.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -110,4 +112,42 @@ async fn an_unreachable_redis_degrades_to_a_per_process_limit_instead_of_failing
 fn malformed_urls_are_rejected_at_construction() {
     assert!(RedisRateLimiter::new("not a url", "p", 1, Duration::from_secs(1)).is_err());
     assert!(RedisRateLimiter::new("http://example.com", "p", 1, Duration::from_secs(1)).is_err());
+}
+
+/// Redis restarts and refuses commands while it loads its data. The limiter bridges that with its per-process
+/// fallback, and must return to the shared budget afterwards instead of staying there until the next deploy.
+#[tokio::test]
+async fn the_shared_budget_returns_after_redis_was_loading() {
+    let Some(url) = redis_url() else { return };
+    let target = url.trim_start_matches("redis://").split('/').next().unwrap().to_owned();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    // A database other than 0: connecting then needs a command, which a loading Redis refuses.
+    let ns = format!("caravel-test:{}:loading", &random_token()[..12]);
+    let new = |host: &str| {
+        RedisRateLimiter::new(&format!("redis://{host}/1"), ns.clone(), 1, Duration::from_secs(60)).unwrap()
+    };
+    let (limiter, other_instance) = (new(&address.to_string()), new(&target));
+
+    let server = common::proxy(listener, target.clone());
+    assert!(limiter.check("before").await.is_ok());
+    assert!(other_instance.check("before").await.is_err(), "shared to begin with");
+
+    server.abort();
+    let _ = server.await;
+    let server = common::loading(tokio::net::TcpListener::bind(address).await.unwrap());
+    for _ in 0..3 {
+        let _ = limiter.check("during").await;
+    }
+    assert!(limiter.check("during").await.is_err(), "the fallback still bounds guessing");
+
+    server.abort();
+    let _ = server.await;
+    let _server = common::proxy(tokio::net::TcpListener::bind(address).await.unwrap(), target);
+    // The first attempts may still meet the refused connection.
+    for i in 0..3 {
+        let _ = limiter.check(&format!("retry {i}")).await;
+    }
+    assert!(limiter.check("after").await.is_ok());
+    assert!(other_instance.check("after").await.is_err(), "the attempt was counted in Redis, not locally");
 }

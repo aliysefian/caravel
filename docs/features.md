@@ -72,7 +72,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |
 | CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
 | Bearer / API-key authentication | Done | `caravel-auth` `tokens` (`BearerAuthenticator`, hashed at rest, expiring, revocable, rate-limited issuance); `blog/tests/tokens.rs` on SQLite + PostgreSQL; admin UI and CLI management (M4-05): `blog/tests/cli.rs`, Playwright `m4-tokens.spec.ts`; declared in the OpenAPI document when the authenticator accepts it (`every_documented_operation_accepts_the_documented_bearer_scheme`). OAuth is still open |
-| Account recovery: admin-issued single-use reset tokens | Done | `caravel-auth` `resets` (hashed at rest, one-hour server-fixed TTL, atomic single-use claim, supersede on issuance); admin API issue/exchange (`blog/tests/resets.rs`) and CLI `resetpassword` (`blog/tests/cli.rs`) on SQLite + PostgreSQL. Email delivery waits for M5-03; no UI surface yet |
+| Account recovery: admin-issued single-use reset tokens | Done | `caravel-auth` `resets` (hashed at rest, one-hour server-fixed TTL, atomic single-use claim, supersede on issuance); admin API issue/exchange (`blog/tests/resets.rs`) and CLI `resetpassword` (`blog/tests/cli.rs`) on SQLite + PostgreSQL. Email delivery is M5-13; no UI surface yet |
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | `HEAD`, `OPTIONS` (`Allow`) and `Accept` negotiation (406) | Done | M4-33: `negotiation::tests`, `options_lists_the_served_methods_without_authentication`, `head_answers_like_get_without_a_body`, `unsupported_accept_is_406_before_anything_happens`; blog `options_and_refused_accept_headers_cost_no_query_and_reveal_no_draft`. JSON is the only built-in representation |
 | Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
@@ -81,6 +81,14 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | DTO/ViewSet derive macros | Rejected for now | ADR-0016 |
 | Garde / Validator integration | Not adopted | ADR-0015 (one validation vocabulary: `ValidationErrors`) |
 | Authenticated / write / PostgreSQL benchmarks | Planned | only the anonymous list endpoint is measured (`bench/README.md`) |
+
+## Application services
+
+| Feature | Status | Notes / evidence |
+|---|---|---|
+| Email: `Mailer` trait, in-memory and SMTP backends | Done (opt-in) | `caravel_core::mail`, SMTP behind the `smtp` feature; hostile input in `caravel-core/tests/mail.rs`; dialogue, TLS verification, missing STARTTLS, timeouts and redaction in `mail_smtp.rs` (in-process server, never a real one). The framework itself sends no email. [email.md](email.md) |
+| Cache: in-memory and Redis, explicit keys and TTLs, `get_or_compute` | Done (opt-in) | `caravel_http::cache`; one behaviour suite on memory, `redis://` and `rediss://` in `caravel-http/tests/cache.rs`; never used by the framework itself. [cache.md](cache.md) |
+| Typed application settings (TOML file + environment), checked before the database opens | Done | `caravel_core::settings`, `Project::startup`; `core/tests/settings.rs`, and the real binary in `blog/tests/cli.rs`. [settings.md](settings.md) |
 
 ## Admin UI
 

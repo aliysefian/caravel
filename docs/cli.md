@@ -137,7 +137,7 @@ Issues a single-use password-reset token for `<NAME>` (M4-07). The token is prin
 SHA-256 is stored), expires one hour after issuance, and issuance supersedes the account's outstanding tokens. The
 owner redeems it with `POST /admin/api/reset-password`, which replaces the password and destroys every session of the
 account. Refuses unknown and inactive owners (the same rule the admin API applies). Audited as
-`reset_token_created` with actor `cli`. Email delivery of the token arrives with M5-03; until then the token travels
+`reset_token_created` with actor `cli`. The token is not emailed (accounts have no email address): it travels
 out of band.
 
 ## Exit codes

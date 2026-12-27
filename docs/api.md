@@ -54,7 +54,7 @@ Issuance supersedes the account's outstanding tokens. The exchange checks the ne
 destroys every session of the account — in the same transaction as the `password_reset` audit row (detail
 `{"via":"reset_token"}` distinguishes it from a superuser's direct reset). The exchange deliberately does not check
 `is_active`: a token issued while the account was active stays redeemable after deactivation (the account still cannot
-sign in). Email delivery of the token arrives with M5-03.
+sign in). The token is not emailed: accounts have no email address.
 
 ## Groups
 

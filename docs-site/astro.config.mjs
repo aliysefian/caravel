@@ -84,6 +84,9 @@ export default defineConfig({
             { slug: 'reference/rest-errors' },
             { slug: 'reference/cli' },
             { slug: 'reference/configuration' },
+            { slug: 'reference/settings' },
+            { slug: 'reference/email' },
+            { slug: 'reference/cache' },
           ],
         },
         {

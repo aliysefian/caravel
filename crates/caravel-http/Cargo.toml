@@ -23,5 +23,6 @@ sea-orm = { workspace = true }
 redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager", "script", "tokio-rustls-comp"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"

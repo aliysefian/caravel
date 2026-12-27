@@ -1,10 +1,12 @@
 //! HTTP-level building blocks. Knows about Axum and `caravel-core`, nothing
 //! about the database or the admin.
 
+pub mod cache;
 mod conditional;
 mod error;
 mod layers;
 mod rate_limit;
+mod redis_connection;
 mod redis_limiter;
 mod security;
 mod serve;

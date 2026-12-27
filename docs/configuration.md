@@ -1,6 +1,7 @@
 # Configuration
 
-Caravel has deliberately few knobs. Everything below is the complete list.
+Caravel has deliberately few knobs. Everything below is the complete list. Settings that belong to your application (a file plus
+environment variables, checked at startup) are described in [settings.md](settings.md).
 
 ## Runtime: command-line flags and environment
 
@@ -92,4 +93,5 @@ Passed to `RestRouter::build`. Full guide: [rest-framework.md](rest-framework.md
 | `session_cookie_name`, `csrf_header` | `caravel_admin_session`, `X-CSRF-Token` | shown in the document's security schemes (documentation only) |
 
 Per resource (`ModelResource`): `permission`, `scope`, `object_permission`, `query_spec`, `pagination` (default 25, max 100 per page).
-Per ViewSet: `operations(...)`, `if_match(IfMatch::Required | Optional)`. The blog example additionally reads `BLOG_API_DOCS=off|public|authenticated|admin`.
+Per ViewSet: `operations(...)`, `if_match(IfMatch::Required | Optional)`. The blog example additionally reads `BLOG_API_DOCS=off|public|authenticated|admin`
+(or `api_docs` in `blog.toml`); any other value stops the server at startup.

@@ -54,5 +54,6 @@ clap = { version = "4", features = ["derive", "env"] }
 quote = "1"
 proc-macro2 = "1"
 async-trait = "0.1"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "rustls-native-certs"] }
 rust-embed = "8"
 trybuild = "1"

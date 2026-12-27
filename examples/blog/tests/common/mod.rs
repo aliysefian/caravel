@@ -61,7 +61,7 @@ impl TestApp {
         let db = t.db.clone();
         Migrator::up(&db, None).await.unwrap();
         auth::create_admin_user(&db, "admin", PASSWORD).await.unwrap();
-        let router = blog::router(db.clone(), config);
+        let router = blog::router(db.clone(), config, &Default::default());
         Self { router, db, t }
     }
 

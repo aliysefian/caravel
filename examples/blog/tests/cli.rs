@@ -593,6 +593,92 @@ async fn openapi_export_is_offline_and_matches_the_served_document() {
     // The exported file is the document the running server serves.
     let site =
         blog::admin_site(sea_orm::DatabaseConnection::default(), caravel_admin::AdminConfig::default());
-    let served = serde_json::to_value(&*blog::rest_api(&site).openapi).unwrap();
+    let served = serde_json::to_value(&*blog::rest_api(&site, Default::default()).openapi).unwrap();
     assert_eq!(doc, served);
+}
+
+/// The real binary in `dir`, with these variables and none of the caller's `BLOG_*`.
+fn blog_in(dir: &std::path::Path, vars: &[(&str, &str)], rest: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_blog"));
+    for (name, _) in std::env::vars_os().filter(|(n, _)| n.to_string_lossy().starts_with("BLOG_")) {
+        command.env_remove(name);
+    }
+    command
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "info,sqlx=warn")
+        .envs(vars.iter().copied())
+        .args(rest)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+#[test]
+fn bad_settings_stop_the_serving_commands_with_a_readable_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = ["--database-url", "sqlite://never-created.sqlite3?mode=rwc"];
+    let serve = [&db[..], &["runserver", "--addr", "127.0.0.1:0"]].concat();
+    let work = [&db[..], &["worker", "--redis-url", "redis://127.0.0.1:1/"]].concat();
+    for command in [&serve, &work] {
+        let vars = [("BLOG_API_DOCS", "hunter2-planted"), ("BLOG_API_DOC", "hunter2-planted")];
+        let out = blog_in(dir.path(), &vars, command).output().unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert_eq!(
+            stderr,
+            "error: invalid settings (2 problems)\n  \
+             - api_doc: unknown setting; expected `api_docs` (environment variable BLOG_API_DOC)\n  \
+             - api_docs: expected one of `off`, `public`, `authenticated`, `admin` \
+             (environment variable BLOG_API_DOCS)\n"
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("hunter2"));
+    }
+
+    let out = blog_in(dir.path(), &[("BLOG_SETTINGS_FILE", "absent.toml")], &serve).output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        !out.status.success() && stderr.contains("the settings file does not exist (absent.toml)"),
+        "{stderr}"
+    );
+
+    std::fs::write(dir.path().join("blog.toml"), "api_docs = hunter2-planted\n").unwrap();
+    let out = blog_in(dir.path(), &[], &serve).output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success() && stderr.contains("(blog.toml line 1)"), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+
+    assert!(!dir.path().join("never-created.sqlite3").exists(), "settings are checked before the database");
+}
+
+/// `blog.toml` and then the environment decide what the running server does.
+#[tokio::test]
+async fn runserver_uses_the_loaded_settings() {
+    use std::io::{BufRead, BufReader, Read};
+    let t = TestDatabase::new().await;
+    assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("blog.toml"), "api_docs = 'off'\n").unwrap();
+    let status_of_document = |vars: &[(&str, &str)]| {
+        let command = ["--database-url", &t.url, "runserver", "--addr", "127.0.0.1:0"];
+        let mut child = blog_in(dir.path(), vars, &command).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok);
+        let address = lines.find_map(|l| Some(l.split_once("address=")?.1.trim().to_owned()));
+        let response = address.as_ref().map(|address| {
+            let mut stream = std::net::TcpStream::connect(address).unwrap();
+            write!(stream, "GET /openapi.json HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        });
+        child.kill().unwrap();
+        let out = child.wait_with_output().unwrap();
+        let response = response.unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        response.split(' ').nth(1).unwrap().to_owned()
+    };
+    assert_eq!(status_of_document(&[]), "404", "off in the file");
+    assert_eq!(status_of_document(&[("BLOG_API_DOCS", "public")]), "200", "the variable wins");
+    assert_eq!(status_of_document(&[("BLOG_API_DOCS", "authenticated")]), "401");
 }

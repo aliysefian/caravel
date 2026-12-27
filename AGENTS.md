@@ -5,8 +5,8 @@ Guidance for AI agents and human contributors.
 ## Ground rules
 
 * **Native Rust only.** No PyO3/Python bindings/Django compatibility layers.
-* **Nine framework crates** (`core`, `http`, `orm`, `macros`, `admin`, `auth`, `cli`, `tasks`, `rest`; the seventh came
-  with ADR-0013, the eighth with ADR-0015, the ninth with ADR-0021). Do not add another without an ADR and approval.
+* **Ten framework crates** (`core`, `http`, `orm`, `macros`, `admin`, `auth`, `cli`, `tasks`, `rest`, `web`; the seventh came
+  with ADR-0013, the eighth with ADR-0015, the ninth with ADR-0021, the tenth with ADR-0024). Do not add another without an ADR and approval.
   `core` must not depend on any other Caravel crate; `macros` depends on no runtime crate; **`rest` must not depend on
   `admin` or `auth`** (it reaches accounts, sessions, grants and the audit log only through the `caravel_http`
   `Authenticator` / `AuditSink` traits); `auth` owns identity (accounts, sessions, grants, groups, tokens) and depends
@@ -19,7 +19,7 @@ Guidance for AI agents and human contributors.
 * **Don't claim what isn't tested.** Update `docs/known-issues.md` instead of hiding a limitation. Never publish
   benchmark numbers that weren't measured with `bench/run.sh`, and never claim speedups without that evidence.
 * Don't expand scope beyond the vertical slice without approval (see `docs/roadmap.md`; the task backlog with IDs is
-  `docs/tasks.md`). ADR-0021…0023 are Accepted; ADR-0024 is **Proposed**: a Proposed ADR authorizes nothing until its
+  `docs/tasks.md`). ADR-0021…0024 are Accepted; ADR-0025…0027 are **Proposed**: a Proposed ADR authorizes nothing until its
   status says Accepted.
 
 ## Commands

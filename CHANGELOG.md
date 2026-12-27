@@ -8,6 +8,30 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — email and an application cache (2026-12-27)
+
+* M5-05: `caravel_core::mail` — a validated `MailMessage`, the object-safe `Mailer` trait, `MemoryMailer` for tests, and
+  `SmtpMailer` behind the `smtp` cargo feature (implicit TLS or required STARTTLS, always verified; plaintext only to
+  loopback). Guide: `docs/email.md`. Recovery by email is a task of its own (M5-13).
+* M5-06: `caravel_http::cache` — an object-safe `Cache` trait with bounded in-memory and Redis backends, and typed JSON access
+  with a single-flight `get_or_compute`. Keys are unambiguous whatever their parts contain and every entry needs a lifetime. An
+  unreachable cache is a miss, never a failed request. Nothing in the framework uses it by default. Guide: `docs/cache.md`.
+
+### Added — typed application settings (2026-12-27)
+
+* M5-07: `caravel_core::settings` (also `caravel_cli::settings`) loads an application's serde struct from an optional TOML
+  file and prefixed environment variables, with a validation hook. All problems are reported together with the setting and
+  its source, never the value; unknown keys and variables are errors. `Secret` hides a string from `Debug`, `Display` and
+  serialization. The new `Project::startup` runs before `runserver` and `worker` open the database. Guide: `docs/settings.md`.
+* **Behaviour change (blog example):** an unknown or empty `BLOG_API_DOCS` stops the server instead of meaning
+  `authenticated`.
+
+### Fixed — the Redis login limiter could stay on its fallback until a restart (2026-12-27)
+
+* If Redis refused a reconnect for a reason other than I/O (still loading its data after a restart, a changed password), the
+  connection manager repeated that answer forever, and the limiter kept counting per process instead of across instances. It now
+  opens a new connection. Reproduced with a Redis URL naming a database other than 0.
+
 ### Added — bearer tokens in the REST OpenAPI document (2026-12-27)
 
 * Bearer tokens worked on every REST operation but the document did not say so. It now declares a `bearerToken` scheme as an

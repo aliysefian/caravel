@@ -7,15 +7,19 @@
 //! * server-side payload validation ([`validate_payload`]),
 //! * list-query allowlisting ([`ListQuery`]),
 //! * the object-safe, type-erased CRUD trait ([`ModelAdapter`]),
-//! * row-level permission hooks ([`RowPolicy`], ADR-0020).
+//! * row-level permission hooks ([`RowPolicy`], ADR-0020),
+//! * the email API ([`mail`]); its SMTP backend needs the `smtp` cargo feature,
+//! * typed application settings from a file and the environment ([`settings`]).
 
 mod adapter;
 mod count_cache;
 mod error;
 mod etag;
+pub mod mail;
 mod meta;
 mod query;
 mod row_policy;
+pub mod settings;
 mod validate;
 
 pub use adapter::{

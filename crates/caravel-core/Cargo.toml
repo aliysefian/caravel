@@ -6,6 +6,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# SMTP backend for `caravel_core::mail` (lettre over rustls). Off by default.
+smtp = ["dep:lettre", "dep:tokio"]
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -18,3 +22,14 @@ rust_decimal = { workspace = true }
 regex = { workspace = true }
 uuid = { workspace = true }
 sha2 = "0.11"
+lettre = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+toml = { version = "1", default-features = false, features = ["std", "parse"] }
+
+[dev-dependencies]
+# Turns the `smtp` feature on for every test build, so `cargo test --workspace` and clippy cover it.
+# Path only (no version): cargo strips it when the crate is published.
+caravel-core = { path = ".", features = ["smtp"] }
+tempfile = "3"
+tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

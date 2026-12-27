@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 caravel-admin = { workspace = true }
+caravel-core = { workspace = true }
 caravel-http = { workspace = true }
 caravel-orm = { workspace = true }
 caravel-tasks = { workspace = true }

@@ -82,7 +82,14 @@
   is faster again (40 vs 36 req/s) and uses far less memory (43 vs 205 MB). Raise the pool for export-heavy deployments.
 * Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are managed by the CLI and by the superuser-only admin API/UI; the user screens show direct grants only, not the grants a user receives through groups (the CLI's `permissions --username` shows provenance). Row-level rules are application-supplied (`RowPolicy`). On create, the policy's `on_create` hook sees the caller and the validated editable values and may override them or reject the request; it cannot set primary-key or read-only fields, and on REST it runs only when the resource returns the policy from `ModelResource::row_policy` (scoping stays in `scope`).
 * **`is_staff` is a creation-time decision (ADR-0021).** A non-staff account (the `createuser` default) gets 403 on every `/admin/` route even with a valid session; accounts created through the admin UI or with `createuser --staff` are staff. There is no UI screen or CLI command to flip the flag afterwards — promoting an account means touching the database directly (`UPDATE admin_users SET is_staff = TRUE`), which is deliberately out of band until the identity work of M4 settles. The REST API is unaffected by the flag: `IsAdmin` still means superuser, and `ModelPermissions` still means grants.
-* **Password recovery (M4-07) has no UI surface yet.** Reset tokens are issued over the admin API (superusers) and the CLI (`resetpassword`); the exchange endpoint (`POST /admin/api/reset-password`) is public by design. There is no email delivery until M5-03, so the token travels out of band. A token issued while an account is active stays redeemable after deactivation (the account still cannot sign in).
+* **Password recovery (M4-07) has no UI surface yet.** Reset tokens are issued over the admin API (superusers) and the CLI (`resetpassword`); the exchange endpoint (`POST /admin/api/reset-password`) is public by design. The token is not emailed (accounts have no email address, M5-13): it travels out of band. A token issued while an account is active stays redeemable after deactivation (the account still cannot sign in).
+* **Email (`caravel_core::mail`, M5-05).** SMTP is tested against an in-process server only. No attachments, custom headers, DKIM or
+  connection reuse; addresses are ASCII only. A `Timeout` leaves the outcome unknown, so a retry can deliver twice. An application
+  that enables `lettre`'s own `tracing` feature logs the SMTP login at debug level.
+* **Application cache (M5-06): the lifetime is the only guarantee against stale data.** A `delete` that fails (Redis unreachable)
+  leaves the entry in place until it expires. Single flight, and "a delete keeps an outdated computation out", hold within one
+  process. `MemoryCache` is per process. `CacheKey::for_caller` identifies the caller but not their grants: check permissions before
+  reading. `RedisCache::clear` scans the whole Redis database; Redis Cluster is not supported.
 * Admin record deep links use hash routing (`#/posts/42`); server routes remain under `/admin/`.
 * **SQLite pool size.** SeaORM opens **one** connection to a SQLite file unless told otherwise, so every query in the process is
   serialized. This is what made the Rust targets slower than Django in the first harness runs (explained 2026-12-08: with 4 connections the
@@ -126,3 +133,14 @@
   `update()` re-select binds `i32`, which is why empty PATCHes no longer call it. Any new code path that binds ids must use the same width.
 * **Benchmark scope:** authenticated list/retrieve/create have short Caravel-only SQLite samples;
   PostgreSQL and sustained write workloads have not been benchmarked (see `bench/README.md`).
+
+## Application settings (`caravel_core::settings`)
+
+* Sections using `#[serde(flatten)]`, `#[serde(tag)]` or `#[serde(untagged)]` are refused at startup, because unknown keys
+  would go unnoticed. The check relies on serde's derived wording; a custom `#[serde(expecting)]` bypasses it.
+* Lists of sections, and list items containing commas, can only be written in the file.
+* The message of a type's own `TryFrom`/`FromStr` is not shown, because it may quote a secret.
+* `Secret` does not wipe memory. Settings are read once; changing them needs a restart.
+* Only `runserver` and `worker` check the application's settings.
+* On Kubernetes, a Service named like the prefix injects variables that count as unknown settings
+  (`enableServiceLinks: false`).

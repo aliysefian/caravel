@@ -14,13 +14,13 @@ the map, that page is the backlog. Status: ✅ done · 🔧 in progress · ⬜ p
 | [REST](#rest-framework--initial-release-adr-0015) | A native REST framework on the same security model | ✅ |
 | [M2](#m2--trustworthy-enough-for-a-small-team-) | A small team can run it without reading the source | ✅ |
 | [M3](#m3--richer-models-) | Most "CRUD over a few tables" apps need no custom code | ✅ |
-| [M4](#m4--beyond-one-box-identity-distribution-operations-) | Identity beyond the admin, `cargo install`, operations | 🔧 0021/0022/0023 accepted; 0024 proposed |
-| [M5](#m5--application-layer-) | Pages, forms, email, cache, i18n: a full-stack framework | ⏸ ADR proposed |
+| [M4](#m4--beyond-one-box-identity-distribution-operations-) | Identity beyond the admin, `cargo install`, operations | 🔧 0021/0022/0023 accepted |
+| [M5](#m5--application-layer-) | Pages, forms, email, cache, i18n: a full-stack framework | 🔧 0024 accepted |
 | [M6](#m6--stable-10-) | API stability, audit, 1.0 | ⬜ |
 
 Caravel today is a model-driven **admin** plus a **REST framework** on Axum and SeaORM, with SQLite and PostgreSQL,
 Redis-shared rate limits, apalis background jobs, OpenAPI and an embedded UI. It is not yet a full-stack web
-framework (no templates, forms, email, cache or i18n), it has no non-admin identity, and it is not published.
+framework (no templates, forms or i18n yet), and it is not published.
 The comparison with Django, Rails and Loco that motivates the order below is in [../feats.md](../feats.md).
 
 ## M1 — Vertical slice ✅
@@ -75,8 +75,8 @@ Goal: most "CRUD over a few tables" applications need no custom code.
 ## M4 — Beyond one box: identity, distribution, operations 🔧
 
 Goal: Caravel can be installed with `cargo install`, authenticate callers that are not admin staff, and be operated
-(scheduled jobs, TLS everywhere) without reading the source. Four decisions gate this milestone: **0021, 0022 and 0023
-are Accepted; 0024 is still Proposed** (a Proposed ADR authorizes nothing):
+(scheduled jobs, TLS everywhere) without reading the source. Four decisions gate this milestone; **0021–0024 are
+all Accepted**:
 
 | Decision | ADR | Unblocks |
 |---|---|---|
@@ -91,7 +91,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   ✅ `is_staff` gates the admin (M4-03); ✅ REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
   rate-limited issuance) behind the existing `Authenticator` trait (M4-04); ✅ tokens are manageable in the admin UI and
   CLI (`createtoken`/`revoketoken`/list, secret shown once, M4-05); ✅ admin-issued single-use password-reset tokens
-  (M4-07: hashed at rest, one-hour expiry, single use, audited; email delivery waits for M5-03); ✅ own-session
+  (M4-07: hashed at rest, one-hour expiry, single use, audited; email delivery is M5-13); ✅ own-session
   management in the admin UI and API (list/revoke own sessions, a revoked session is 401 on its next request, M4-08);
   optional TOTP deferred (M4-06, open, unscheduled)
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); ✅ nested relation writes (explicit, allowlisted);
@@ -110,15 +110,16 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
 Exit: `cargo install caravel-cli && caravel new demo` builds and serves a project that authenticates a REST client with a
 token, runs a scheduled job, and shows the job in the admin — all covered on SQLite and PostgreSQL, CI green.
 
-## M5 — Application layer ⏸
+## M5 — Application layer 🔧
 
 Goal: Caravel becomes a full-stack framework in the Django sense: server-rendered pages and forms outside the admin,
 plus the supporting services applications always end up needing.
 
-* ⏸ Templates and forms ([ADR-0024](adr/0024-templates-and-forms.md)): engine, autoescaping, CSRF, forms that reuse
+* 🔧 Templates and forms ([ADR-0024](adr/0024-templates-and-forms.md)): engine, autoescaping, CSRF, forms that reuse
   `ValidationErrors`; the blog gets a public HTML front end
-* ⬜ Static files (embedded, hashed names, cache headers); email backend (SMTP + in-memory test backend; unlocks password
-  recovery by email); cache abstraction (in-memory + Redis); typed settings from environment/files
+* ✅ Email backend (SMTP + in-memory test backend, M5-05); ✅ application cache (in-memory + Redis, M5-06)
+* ⬜ Static files (embedded, hashed names, cache headers); ✅ typed settings from environment/files (M5-07); ⏸ password recovery by email
+  (M5-13: accounts have no email address yet)
 * ⬜ i18n: message catalogs for the admin UI and validation messages; e2e in two locales
 * ⬜ Signals/events, WebSocket live updates in the admin (ADR first)
 * ⬜ Developer experience: fixtures and factories for tests; hot reload for `runserver`; richer scaffolding
@@ -146,11 +147,11 @@ Goal: an API someone else can depend on.
 
 ## Now / next / later
 
-* **Now:** review ADR-0024 (M2 is closed; M4-32, nested relation writes, has shipped) and the newly proposed
+* **Now:** M5 templates and forms (ADR-0024, accepted 2026-12-27), and review of the proposed
   ADR-0025/0026/0027 (they gate M6-03/04/05 and authorize nothing until accepted).
 * **Next:** M4-25 (benchmarks) is the next gated M4 item; M4-24 (MySQL) needs an
   ADR. ADR-0021's remaining tasks (M4-02…08) proceed on the accepted skeleton.
-* **Later:** M5 after at least one M4 item has shipped and `v0.1.0` exists; M6 when there are users.
+* **Later:** the rest of M5; `v0.1.0` once crates.io credentials exist; M6 when there are users.
 
 ## Explicitly not planned
 

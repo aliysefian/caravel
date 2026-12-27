@@ -55,7 +55,8 @@ Laid out like a Django app. Guide: [rest-framework.md](rest-framework.md).
 | `src/rest/services.rs` | `check_publishable` (already published → 409, blank content → 422) |
 | `src/rest/views.rs` | `PostResource` (`ModelResource`: explicit mappings, `scope` = published-only unless the caller holds `view`), `NoteResource` (default `ModelPermissions`, owner-only `scope`), the `publish` action, and the function-based `summary` view |
 | `src/rest/urls.rs` | `RestRouter` registration: the ViewSet with its action, and `summary` in a nested router at `/blog` |
-| `src/lib.rs` | `rest_api(site)` builds the API from `site.authenticator()`/`site.audit_sink()`; `router()` merges it next to the admin, sets `session_cookie_path = "/"`, `docs_config()` reads `BLOG_API_DOCS` |
+| `src/lib.rs` | `rest_api(site, docs)` builds the API from `site.authenticator()`/`site.audit_sink()`; `router()` merges it next to the admin and sets `session_cookie_path = "/"`; `Project::startup` loads the settings and gives them to `router()` |
+| `src/settings.rs` | `BlogSettings`: `api_docs` from `BLOG_API_DOCS` or `blog.toml` ([settings.md](settings.md)) |
 
 Endpoints (all JSON; errors are Problem Details; writes need the admin session cookie, `X-CSRF-Token` and, for existing objects, `If-Match`):
 

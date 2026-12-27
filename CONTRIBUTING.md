@@ -45,8 +45,8 @@ CI runs the same commands ([.github/workflows/ci.yml](.github/workflows/ci.yml))
 * **Don't claim what isn't tested.** Add limitations to `docs/known-issues.md`. Never commit benchmark numbers that
   were not produced by `bench/run.sh`, with their `environment.txt`.
 * **Significant decisions get an ADR** in `docs/adr/` (copy the structure of an existing one).
-* **No new framework crate** without an ADR and prior agreement (the limit is eight: `core`, `http`, `orm`, `macros`,
-  `admin`, `cli`, `tasks`, `rest`; a ninth, `caravel-auth`, is authorized by the Accepted ADR-0021).
+* **No new framework crate** without an ADR and prior agreement (the limit is ten: `core`, `http`, `orm`, `macros`,
+  `admin`, `auth`, `cli`, `tasks`, `rest`, and `web`, authorized by the Accepted ADR-0024).
 * Frontend components under `src/components/ui/` come from shadcn; check their imports (see ADR-0002). Everything else in
   the UI must stay model-agnostic.
 
@@ -70,7 +70,7 @@ that keep additions non-breaking:
 * **Open sets are `#[non_exhaustive]`.** Every enum whose variant set may grow carries the attribute: all error
   types (`AdapterError`, `ApiError`, `BindError`, `RestError`, `BuildError`, `AuthError`, `TokenError`,
   `GroupError`, `ResetError`, `PermissionError`, `CliError`, `ScaffoldError`, `RegisterError`, `TaskError`,
-  `CronError`), the field vocabulary (`FieldKind`, `FilterOperator`, `FilterOp`), the permission vocabulary
+  `CronError`, `MailError`, `MessageError`, `CacheError`), `SettingSource` and `SmtpSecurity`, the field vocabulary (`FieldKind`, `FilterOperator`, `FilterOp`), the permission vocabulary
   (`Action`, `Grant`, `Operation`) and the CLI commands (`Command`, `OpenapiCommand`). Adding a variant to one
   of these is a **minor** release; downstream code matching them must already carry a wildcard arm, and every
   cross-crate match in this repository does.

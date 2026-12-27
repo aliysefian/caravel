@@ -1,6 +1,6 @@
 # ADR-0024: Templates and forms outside the admin
 
-**Status:** Proposed (2026-12-13). Gates tasks M5-01…M5-04 in [docs/tasks.md](../tasks.md). Also listed under M4 in the
+**Status:** Accepted (2026-12-27; proposed 2026-12-13). Gates tasks M5-01…M5-04 in [docs/tasks.md](../tasks.md). Also listed under M4 in the
 roadmap because it adds a crate and must be decided together with ADR-0021.
 
 ## Context

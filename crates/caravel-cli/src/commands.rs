@@ -30,6 +30,8 @@ pub enum CliError {
     Bind(#[from] caravel_http::BindError),
     #[error("{0}")]
     Input(String),
+    #[error("{0}")]
+    Settings(#[from] caravel_core::settings::SettingsError),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -39,6 +41,10 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
     if let Command::Openapi { command: OpenapiCommand::Export { output } } = &cli.command {
         return export_openapi::<P>(output.as_deref());
     }
+    let startup = match cli.command {
+        Command::Runserver { .. } | Command::Worker { .. } => Some(P::startup()?),
+        _ => None,
+    };
     let db = caravel_orm::connect_with_pool(&cli.database_url, cli.db_max_connections).await?;
     match cli.command {
         Command::Migrate { status } => migrate::<P>(&db, status).await,
@@ -81,7 +87,7 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
             config.trusted_origins = trusted_origins;
             config.redis_url = redis_url;
             config.queue_namespace = queue_namespace;
-            let app = P::router(db, config);
+            let app = startup.unwrap_or_else(crate::Startup::of::<P>).router(db, config);
             caravel_http::serve(addr, behind_tls_proxy, app).await?;
             Ok(())
         }
@@ -102,7 +108,8 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
                 shutdown: caravel_tasks::shutdown_on_signal(),
             };
             tracing::info!("worker started; press Ctrl-C to stop");
-            P::run_workers(rt).await.map_err(|e| CliError::Input(e.to_string()))?;
+            let startup = startup.unwrap_or_else(crate::Startup::of::<P>);
+            startup.run_workers(rt).await.map_err(|e| CliError::Input(e.to_string()))?;
             tracing::info!("worker stopped");
             Ok(())
         }

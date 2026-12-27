@@ -58,7 +58,7 @@ can be picked up at any time.
 | M4-04 | P0 | ✅ | REST bearer / API-key tokens behind `Authenticator` | token = random 256-bit secret, stored as SHA-256; prefix for lookup; expiry; revocation takes effect on the next request; issuance audited and rate-limited; CSRF not required for bearer requests; hostile cases (truncated, replayed after revoke, other user's token, token of a deactivated user) on both databases | M4-02 |
 | M4-05 | P1 | ✅ | Token management in the admin UI and CLI (`createtoken`, `revoketoken`, list) | secret shown once; audit entries; Playwright | M4-04 |
 | M4-06 | P1 | ⬜ | Optional TOTP second factor (RFC 6238) | enrolment confirmed with a valid code before activation; hashed recovery codes; login becomes a two-step flow with a short-lived pre-auth state; rate-limited; replay of a used code rejected; e2e | M4-02 |
-| M4-07 | P1 | ✅ | Account recovery: admin-issued single-use reset links | token hashed, expires, single use; audited; email delivery arrives with M5-03 | M4-02 |
+| M4-07 | P1 | ✅ | Account recovery: admin-issued single-use reset links | token hashed, expires, single use; audited; email delivery is M5-13 | M4-02 |
 | M4-08 | P2 | ✅ | Session management UI (list and revoke own sessions) | revoked session is a 401 on its next request | M4-02 |
 
 > **M4-06 (TOTP) is deferred** (maintainer decision, 2026-12-23): the framework ships one identity story — passwords,
@@ -101,21 +101,22 @@ can be picked up at any time.
 | M4-32 | P2 | ✅ | Nested relation writes (explicit allowlist per resource; never implicit) | hostile nested bodies rejected; audit per row; both databases | — |
 | M4-33 | P2 | ✅ | `HEAD`/`OPTIONS` and `Accept` negotiation for REST | documented in OpenAPI; 406 for unsupported `Accept` (`routing.rs`, `openapi.rs`, blog `rest.rs`, both databases). JSON stays the only built-in representation | — |
 
-## M5 — Application layer ⏸
+## M5 — Application layer 🔧
 
 | ID | P | Status | Task | Done when | Needs |
 |---|---|---|---|---|---|
-| M5-01 | P0 | ⏸ | Accept [ADR-0024](adr/0024-templates-and-forms.md) (engine, crate) | status Accepted | approval |
-| M5-02 | P0 | ⏸ | Templates: autoescaped, embedded in the binary, hot-reloaded in debug; `Template` responder with the base layers and CSP | XSS probes escaped; template errors never reach the client; blog gets a public HTML index and post page | M5-01 |
-| M5-03 | P0 | ⏸ | Forms: typed fields, CSRF, `ValidationErrors` rendering, re-display with errors | hostile input (oversized, wrong types, CSRF missing) tested through the real router | M5-02 |
+| M5-01 | P0 | ✅ | Accept [ADR-0024](adr/0024-templates-and-forms.md) (engine, crate) | status Accepted | approval |
+| M5-02 | P0 | 🔧 | Templates: autoescaped, embedded in the binary, hot-reloaded in debug; `Template` responder with the base layers and CSP | XSS probes escaped; template errors never reach the client; blog gets a public HTML index and post page | M5-01 |
+| M5-03 | P0 | 🔧 | Forms: typed fields, CSRF, `ValidationErrors` rendering, re-display with errors | hostile input (oversized, wrong types, CSRF missing) tested through the real router | M5-02 |
 | M5-04 | P1 | ⬜ | Static files: embedded, content-hashed names, cache headers | served without Node; CSP unchanged | M5-02 |
-| M5-05 | P1 | ⬜ | Email backend (SMTP with TLS + in-memory test backend); recovery by email (M4-07) | messages captured in tests; SMTP smoke optional with `SKIPPED` discipline | — |
-| M5-06 | P1 | ⬜ | Cache abstraction (in-memory + Redis) with explicit keys and TTLs | both backends tested; no caching of permissioned data by default | — |
-| M5-07 | P1 | ⬜ | Typed settings: environment + file, validated at startup | misconfiguration fails fast with a clear message, never a panic at request time | — |
+| M5-05 | P1 | ✅ | Email backend: `Mailer`, in-memory test backend, SMTP with TLS (`smtp` feature) | messages captured in tests; the SMTP dialogue, TLS and timeouts tested against an in-process server (no real-server smoke test) | — |
+| M5-06 | P1 | ✅ | Cache abstraction (in-memory + Redis) with explicit keys and TTLs | both backends tested; no caching of permissioned data by default | — |
+| M5-07 | P1 | ✅ | Typed settings: environment + file, validated at startup | misconfiguration fails fast with a clear message, never a panic at request time | — |
 | M5-08 | P1 | ⬜ | i18n: message catalogs for admin UI and validation messages | e2e in two locales; untranslated keys fail CI | ADR |
 | M5-09 | P2 | ⬜ | Signals/events (in-process, typed) | ADR; no global registries | ADR |
 | M5-10 | P2 | ⬜ | WebSocket live updates in the admin | ADR; auth and CSP covered | ADR |
 | M5-11 | P2 | ⬜ | Fixtures and factories for tests | `docs/development.md`; blog tests use them | — |
+| M5-13 | P1 | ⏸ | Account recovery by email (follow-up of M4-07) | single-use link mailed on request; no account enumeration; rate-limited | decision: accounts have no email address, and it adds a public endpoint |
 | M5-12 | P2 | ⬜ | Hot reload for `runserver`; richer scaffolding | documented | — |
 
 ## M6 — Stable 1.0 ⬜

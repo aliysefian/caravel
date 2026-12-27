@@ -531,18 +531,25 @@ async fn existing_public_endpoint_and_admin_still_work() {
     assert_eq!(app.get("/admin/api/models", Some(&s)).await.status, StatusCode::OK);
 }
 
-#[tokio::test]
-async fn docs_policy_from_configuration() {
+#[test]
+fn docs_policy_from_configuration() {
     use caravel_rest::DocsAccess;
-    assert!(!blog::docs_config_for(Some("off")).enabled);
-    assert_eq!(blog::docs_config_for(None).access, DocsAccess::Authenticated, "closed by default");
-    assert_eq!(blog::docs_config_for(Some("public")).access, DocsAccess::Public);
-    assert_eq!(blog::docs_config_for(Some("admin")).access, DocsAccess::Admin);
-    assert_eq!(
-        blog::docs_config_for(Some("bogus")).access,
-        DocsAccess::Authenticated,
-        "unknown values fall back to the safe default"
-    );
+    let docs = |vars: &[(&str, &str)]| {
+        let settings = blog::settings::BlogSettings::loader().environment(vars.iter().copied()).load();
+        settings.map(|s: blog::settings::BlogSettings| s.api_docs.config())
+    };
+    assert!(!docs(&[("BLOG_API_DOCS", "off")]).unwrap().enabled);
+    assert_eq!(docs(&[]).unwrap().access, DocsAccess::Authenticated, "closed by default");
+    for (text, access) in [
+        ("public", DocsAccess::Public),
+        ("authenticated", DocsAccess::Authenticated),
+        ("admin", DocsAccess::Admin),
+    ] {
+        assert_eq!(docs(&[("BLOG_API_DOCS", text), ("BLOG_BIN", "/x")]).unwrap().access, access);
+    }
+    for bad in ["bogus", "Public", ""] {
+        assert!(docs(&[("BLOG_API_DOCS", bad)]).is_err(), "{bad:?} is not taken for a default");
+    }
 }
 
 #[tokio::test]

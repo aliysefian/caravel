@@ -32,6 +32,9 @@ const files = [
   ['docs/api.md', 'reference/api'],
   ['docs/cli.md', 'reference/cli'],
   ['docs/configuration.md', 'reference/configuration'],
+  ['docs/settings.md', 'reference/settings'],
+  ['docs/email.md', 'reference/email'],
+  ['docs/cache.md', 'reference/cache'],
   ['docs/architecture.md', 'design/architecture'],
   ['docs/adr/README.md', 'design/adr'],
   ...readdirSync(join(repo, 'docs/adr'))

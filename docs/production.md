@@ -36,7 +36,8 @@ Give them all the same Redis:
 myapp runserver --redis-url redis://127.0.0.1:6379/0      # or REDIS_URL=...
 ```
 
-* Only the **login rate limiter** uses Redis. Sessions stay in the database; nothing sensitive is cached in Redis.
+* Only the **login rate limiter** uses Redis for the web server's own needs. Sessions stay in the database, and the framework caches
+  nothing in Redis; an application that opts into [`RedisCache`](cache.md) decides what it stores there.
 * Keys are prefixed (`caravel` by default; set `AdminConfig::redis_prefix`) and expire with the window.
 * If Redis becomes unreachable, logins keep working with a per-process limit and a warning is logged.
 * **Redis connections can be TLS.** `rediss://…` verifies the server certificate against the system trust store

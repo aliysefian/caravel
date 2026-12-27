@@ -12,16 +12,15 @@
 //!
 //! The exchange endpoint (public, rate-limited, CSRF-free because it carries
 //! no ambient credential) lives in `caravel-admin`, which owns the `/admin/`
-//! surface; this crate owns the table and the storage primitives. Email
-//! delivery of the token arrives with M5-03.
+//! surface; this crate owns the table and the storage primitives. The
+//! token is not emailed: accounts have no email address (M5-13).
 
 use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
 /// How long an issued reset token stays valid: 1 hour. Server-set, not
 /// client-controllable: a short window is the safe default for a credential
-/// handed out of band (the administrator tells the owner directly until the
-/// M5-03 email backend delivers it).
+/// handed out of band (the administrator tells the owner directly).
 pub const RESET_TTL_SECS: i64 = 3_600;
 
 #[derive(Debug, thiserror::Error)]
