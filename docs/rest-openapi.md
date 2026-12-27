@@ -42,14 +42,21 @@ status and schema (the page envelope is `<Response>Page`), `ETag`/`Location` hea
 wherever a success body is negotiated), and `security`. `HEAD` and `OPTIONS` are described in each path item's `description`, with the exact
 `Allow` value, instead of as separate operations, which would double the document and every generated client. `info.version` is `RestConfig::api_version`; the URL version (`/api/v1`) is part of every path.
 
-Security schemes: `sessionCookie` (apiKey in a cookie) and `csrfToken` (apiKey header `X-CSRF-Token`). State-changing operations
-require both; safe ones the cookie; operations the policy opens to anonymous callers also list the empty requirement.
+Security schemes: `sessionCookie` (apiKey in a cookie), `csrfToken` (apiKey header `X-CSRF-Token`) and `bearerToken` (HTTP bearer).
+State-changing operations require the cookie **and** the CSRF token, safe ones the cookie; a bearer token alone is an alternative on
+both; operations the policy opens to anonymous callers also list the empty requirement. `bearerToken` appears only if the
+authenticator reports `Authenticator::accepts_bearer()` (the admin's does; a custom one is `false` until it says otherwise), and it is
+added wherever `sessionCookie` is declared, so function-based views only declare `sessionCookie`.
 
 ## Using Swagger UI
 
 1. Sign in at `/admin/` (the browser then sends the `HttpOnly` session cookie with every "Try it out" request; Swagger UI cannot set it itself).
 2. Open `/docs/`, click **Authorize**, paste the CSRF token (`GET /admin/api/session` returns it) into `csrfToken`.
 3. Writes also need `If-Match`: copy the `ETag` header from a previous response. Without the token a write returns 403 (shown in the UI).
+
+To call the API with a **bearer token** instead, paste it into `bearerToken` in a browser that is *not* signed in to the admin: a request
+that carries both credentials is refused with 400. With the default `DocsAccess::Authenticated` the document itself needs a sign-in, so
+this fits `DocsAccess::Public`.
 
 This flow is exercised by the Playwright test `e2e/tests/x-rest-docs.spec.ts` (no external requests, no CSP violations).
 

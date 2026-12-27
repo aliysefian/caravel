@@ -8,6 +8,12 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — bearer tokens in the REST OpenAPI document (2026-12-27)
+
+* Bearer tokens worked on every REST operation but the document did not say so. It now declares a `bearerToken` scheme as an
+  alternative wherever the session is accepted, if the authenticator reports the new `Authenticator::accepts_bearer()`
+  (default `false`, so existing implementations are unaffected). The 400 for sending both credentials has a clearer message.
+
 ### Added — generated TypeScript client, exercised in CI (2026-12-27)
 
 * M4-15: `examples/blog-client` generates types from the exported OpenAPI document (`openapi-typescript`) and calls the

@@ -42,8 +42,10 @@ test('REST Swagger UI is self-contained and executes authorized requests', async
   // Authorize with the CSRF token (the session cookie scheme cannot be set from JS: HttpOnly), retry.
   await page.getByRole('button', { name: 'Authorize' }).first().click()
   const dialog = page.locator('.dialog-ux')
-  await dialog.locator('.auth-container', { hasText: 'csrfToken' }).locator('input[type=text]').fill(csrf)
-  await dialog.getByRole('button', { name: 'Apply credentials' }).first().click() // the csrfToken scheme is listed first
+  await expect(dialog).toContainText('bearerToken')
+  const csrfForm = dialog.locator('.auth-container', { hasText: 'csrfToken' }).last()
+  await csrfForm.locator('input[type=text]').fill(csrf)
+  await csrfForm.getByRole('button', { name: 'Apply credentials' }).click()
   await dialog.getByRole('button', { name: 'Close' }).first().click()
   await create.getByRole('button', { name: 'Execute' }).click()
   await expect(create.locator('.live-responses-table tbody .response-col_status').first()).toHaveText('201')

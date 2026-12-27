@@ -46,6 +46,12 @@ impl Principal {
 #[async_trait]
 pub trait Authenticator: Send + Sync {
     async fn authenticate(&self, parts: &Parts) -> Result<Option<Principal>, ApiError>;
+
+    /// Whether `Authorization: Bearer` credentials are accepted. Documentation only: the REST framework's
+    /// OpenAPI document offers the scheme exactly when this is `true`.
+    fn accepts_bearer(&self) -> bool {
+        false
+    }
 }
 
 /// One audit entry, as written by API crates.

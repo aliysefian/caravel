@@ -224,12 +224,16 @@ impl CompositeAuthenticator {
 
 #[async_trait::async_trait]
 impl Authenticator for CompositeAuthenticator {
+    fn accepts_bearer(&self) -> bool {
+        self.bearer.accepts_bearer()
+    }
+
     async fn authenticate(&self, parts: &Parts) -> Result<Option<Principal>, ApiError> {
         let has_auth = parts.headers.contains_key(header::AUTHORIZATION);
         let has_cookie = cookie_value(&parts.headers, COOKIE_NAME).is_some();
         match (has_auth, has_cookie) {
             (true, true) => Err(ApiError::BadRequest(
-                "Present both a session cookie and an Authorization header; use one.".into(),
+                "Both a session cookie and an Authorization header were sent; use one.".into(),
             )),
             (true, false) => self.bearer.authenticate(parts).await,
             (false, true) => self.session.authenticate(parts).await,

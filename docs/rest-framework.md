@@ -145,7 +145,7 @@ RestRouter::<DatabaseConnection>::new().routes(routes!(summary))
 ```
 The handler *must* check access itself (`caller.require_authenticated()` or `caller.require(&policy, "resource", Operation::…)`); nothing is
 enforced for you beyond authentication and CSRF. The operation id must be unique across the API (utoipa defaults to the function name).
-`#[utoipa::path]` security names are `sessionCookie` and `csrfToken`. Router state: `RestRouter<S>`; apply the state to the built
+`#[utoipa::path]` security names are `sessionCookie` and `csrfToken` (`bearerToken` is added for you). Router state: `RestRouter<S>`; apply the state to the built
 `api.router` with `.with_state(...)` before merging.
 
 ## Resources, ViewSets and generic views

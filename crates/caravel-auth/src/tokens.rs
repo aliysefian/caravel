@@ -227,6 +227,10 @@ impl BearerAuthenticator {
 
 #[async_trait::async_trait]
 impl Authenticator for BearerAuthenticator {
+    fn accepts_bearer(&self) -> bool {
+        true
+    }
+
     async fn authenticate(&self, parts: &Parts) -> Result<Option<Principal>, ApiError> {
         let Some(value) = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
             return Ok(None);

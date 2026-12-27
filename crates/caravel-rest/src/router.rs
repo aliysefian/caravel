@@ -414,7 +414,7 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
             async move { negotiation::options(&table, cors, req, next).await }
         }));
 
-        let doc = document(config, &base, &table, inner_doc);
+        let doc = document(config, &base, &table, services.authenticator.accepts_bearer(), inner_doc);
         let doc = Arc::new(doc);
 
         let mut router: Router<S> = Router::new().nest(&base, inner_router);
@@ -458,7 +458,7 @@ fn apply_slash(path: &str, mode: TrailingSlash) -> String {
 }
 
 /// Assemble the final document: prefix paths, add info, security schemes, the `Problem` schema.
-fn document(config: &RestConfig, base: &str, table: &RouteTable, inner: OpenApi) -> OpenApi {
+fn document(config: &RestConfig, base: &str, table: &RouteTable, bearer: bool, inner: OpenApi) -> OpenApi {
     let mut value = serde_json::to_value(&inner).expect("serializable");
     let paths: serde_json::Map<String, Value> = value["paths"]
         .as_object()
@@ -467,6 +467,9 @@ fn document(config: &RestConfig, base: &str, table: &RouteTable, inner: OpenApi)
         .into_iter()
         .map(|(p, mut item)| {
             describe_negotiation(&mut item, table.allow(&p));
+            if bearer {
+                offer_bearer(&mut item);
+            }
             (if p == "/" { base.to_owned() } else { format!("{base}{p}") }, item)
         })
         .collect();
@@ -495,7 +498,28 @@ fn document(config: &RestConfig, base: &str, table: &RouteTable, inner: OpenApi)
             "description": "CSRF token returned by the admin login. Required on every state-changing request made with the session cookie."
         }
     });
+    if bearer {
+        value["components"]["securitySchemes"]["bearerToken"] = json!({
+            "type": "http", "scheme": "bearer",
+            "description": "API token, sent as `Authorization: Bearer <token>`. It acts as its owner and needs no CSRF token. Do not combine it with the session cookie: a request carrying both is refused with 400."
+        });
+    }
     serde_json::from_value(value).expect("assembled document is a valid OpenAPI document")
+}
+
+/// Wherever the session is accepted a bearer token is too: one authenticator resolves the caller for generated
+/// and function-based views alike, so the alternative is added here rather than declared by each of them.
+fn offer_bearer(item: &mut Value) {
+    for method in METHODS {
+        let Some(security) = item.get_mut(method).and_then(|op| op.get_mut("security")?.as_array_mut())
+        else {
+            continue;
+        };
+        let has = |scheme: &str| security.iter().any(|req| req.get(scheme).is_some());
+        if has("sessionCookie") && !has("bearerToken") {
+            security.push(json!({ "bearerToken": [] }));
+        }
+    }
 }
 
 /// Document what the router does around every operation: 406 where a body is negotiated, and `HEAD`/`OPTIONS`

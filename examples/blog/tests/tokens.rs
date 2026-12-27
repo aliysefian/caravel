@@ -588,3 +588,36 @@ async fn the_secret_is_never_stored() {
     let single = app.get(&format!("{TOKENS}/{id}"), Some(&admin)).await;
     assert!(!single.body.to_string().contains(&token[12..]), "the secret leaked into the row view");
 }
+
+/// The REST document offers bearer tokens on every operation, and every one of them really takes one: with no
+/// CSRF token, and with no operation falling back to 401/403 for the token of a superuser.
+#[tokio::test]
+async fn every_documented_operation_accepts_the_documented_bearer_scheme() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let token = issue(&app, &admin, "admin", "doc", 600).await["token"].as_str().unwrap().to_owned();
+    let auth = bearer(&token);
+    let doc = app.send(Method::GET, "/openapi.json", None, None, &[("authorization", &auth)]).await.body;
+    assert_eq!(doc["components"]["securitySchemes"]["bearerToken"]["scheme"], "bearer");
+
+    let mut checked = 0;
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for method in ["get", "post", "put", "patch", "delete"] {
+            let Some(op) = item.get(method) else { continue };
+            let at = format!("{method} {path}");
+            assert!(op["security"].as_array().unwrap().contains(&json!({ "bearerToken": [] })), "{at}");
+            let m: Method = method.to_uppercase().parse().unwrap();
+            let uri = path.replace("{id}", "999999");
+            let r = app.send(m, &uri, Some(json!({})), None, &[("authorization", &auth)]).await;
+            assert!(
+                !matches!(r.status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
+                "{at}: {} {:?}",
+                r.status,
+                r.body
+            );
+            assert!(r.status.as_u16() < 500, "{at}: {}", r.status);
+            checked += 1;
+        }
+    }
+    assert!(checked >= 18, "{checked}");
+}

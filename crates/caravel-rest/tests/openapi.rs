@@ -406,3 +406,62 @@ async fn swagger_ui_is_embedded_and_needs_no_network() {
     let api_csp = api.headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(!api_csp.contains("unsafe-inline"), "{api_csp}");
 }
+
+/// Same callers as [`common::HeaderAuth`], from an authenticator that says it takes bearer tokens.
+struct BearerAuth;
+
+#[caravel_rest::async_trait]
+impl caravel_http::Authenticator for BearerAuth {
+    async fn authenticate(
+        &self,
+        parts: &axum::http::request::Parts,
+    ) -> Result<Option<caravel_http::Principal>, caravel_http::ApiError> {
+        common::HeaderAuth.authenticate(parts).await
+    }
+    fn accepts_bearer(&self) -> bool {
+        true
+    }
+}
+
+#[utoipa::path(get, path = "/open", operation_id = "open", responses((status = 200, body = String)))]
+async fn open() -> &'static str {
+    "open"
+}
+
+#[utoipa::path(get, path = "/mine", operation_id = "mine", responses((status = 200, body = String)),
+    security(("sessionCookie" = [])))]
+async fn mine() -> &'static str {
+    "mine"
+}
+
+#[tokio::test]
+async fn bearer_scheme_is_documented_only_when_the_authenticator_accepts_it() {
+    let t = common::database().await;
+    let document = |auth: std::sync::Arc<dyn caravel_http::Authenticator>| {
+        let api = caravel_rest::RestRouter::<()>::new()
+            .viewset(ViewSet::new(NoteResource, t.db.clone()))
+            .routes(utoipa_axum::routes!(open))
+            .routes(utoipa_axum::routes!(mine))
+            .build(&RestConfig::default(), auth, std::sync::Arc::new(common::AuditLog::default()))
+            .unwrap();
+        serde_json::from_str::<Value>(&api.openapi_json()).unwrap()
+    };
+
+    let without = document(std::sync::Arc::new(common::HeaderAuth));
+    assert!(!without.to_string().contains("bearerToken"), "never advertise a scheme that is refused");
+
+    let with = document(std::sync::Arc::new(BearerAuth));
+    let scheme = &with["components"]["securitySchemes"]["bearerToken"];
+    assert_eq!((scheme["type"].as_str(), scheme["scheme"].as_str()), (Some("http"), Some("bearer")));
+    for (method, path, op) in operations(&with) {
+        let at = format!("{method} {path}");
+        let Some(security) = op["security"].as_array() else {
+            assert_eq!(path, "/api/v1/open", "{at}: only the public view declares no security");
+            continue;
+        };
+        // An alternative of its own (no CSRF token next to it), offered once, beside the session.
+        assert_eq!(security.iter().filter(|r| **r == json!({ "bearerToken": [] })).count(), 1, "{at}");
+        assert!(security.iter().any(|r| r.get("sessionCookie").is_some()), "{at}");
+    }
+    oas3::from_json(with.to_string()).expect("oas3 accepts the document");
+}
