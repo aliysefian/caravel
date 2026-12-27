@@ -40,6 +40,8 @@ python3 scripts/check-workflows.py                              # before pushing
   on client input. Internal errors must never reach clients (`ApiError::Internal` carries no detail).
 * Every new admin endpoint must go through the `model()` permission guard (and the `Authed` extractor), and every write must
   require `If-Match` and write an audit entry. Test the 401/403/404 matrix.
+* Pages (`caravel-web`, which depends on `core` and `http` only): HTML forms go through `caravel_web::Form`, pages through
+  `Visitor::page`; `{{ csrf_input }}` in every POST form, never `|safe` on visitor input, and a `RateLimit` on public forms.
 * REST (`caravel-rest`): resources default to `ModelPermissions` (the admin's grants) and must stay closed by default; `AllowAny`
   is always written out. Writes to existing objects keep `If-Match` (428/412) and audit. Never widen a `QuerySpec` allowlist, a
   DTO's writable fields or a policy without a test that includes a hostile case. Function-based views must check access themselves

@@ -1,7 +1,9 @@
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, header};
-use caravel_http::{ApiError, AuditEvent, AuditSink, Authenticator, Principal, ct_eq, random_token};
+use caravel_http::{
+    ApiError, AuditEvent, AuditSink, Authenticator, Principal, ct_eq, origin_allowed, random_token,
+};
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter};
 
 use crate::AdminConfig;
@@ -60,21 +62,6 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .flat_map(|v| v.split(';'))
         .filter_map(|kv| kv.trim().split_once('='))
         .find_map(|(k, v)| (k == name).then_some(v))
-}
-
-/// Origin must be same-host (or explicitly trusted) when present. Absent
-/// `Origin` is accepted: non-browser clients still need the CSRF token.
-pub(crate) fn origin_allowed(headers: &HeaderMap, cfg: &AdminConfig) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN) else { return true };
-    let Ok(origin) = origin.to_str() else { return false };
-    if cfg.trusted_origins.iter().any(|t| t == origin) {
-        return true;
-    }
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
-    match (origin.split_once("://"), host) {
-        (Some((_, o_host)), Some(h)) => o_host.eq_ignore_ascii_case(h),
-        _ => false,
-    }
 }
 
 pub(crate) async fn create(
@@ -160,7 +147,7 @@ pub(crate) async fn authenticate(
     let perms = permissions::load(db, &user).await.map_err(internal)?;
 
     if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
-        if !origin_allowed(&parts.headers, config) {
+        if !origin_allowed(&parts.headers, &config.trusted_origins) {
             return Err(ApiError::Forbidden("Cross-origin request rejected."));
         }
         let supplied = parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok());
@@ -196,12 +183,13 @@ impl Authenticator for SessionAuthenticator {
             return Ok(None);
         }
         let a = authenticate(&self.db, &self.config, parts).await?;
-        Ok(Some(Principal::new(
+        let principal = Principal::new(
             i64::from(a.user.id),
             a.user.username,
             a.perms.is_superuser(),
             a.perms.grants().map(|(slug, action)| (slug.to_owned(), action.as_str().to_owned())),
-        )))
+        );
+        Ok(Some(principal.with_csrf_token(a.csrf_token)))
     }
 }
 
@@ -307,25 +295,5 @@ mod tests {
         // A cookie whose name merely ends with ours must not match.
         let h = headers(&[("cookie", "x_caravel_admin_session=evil")]);
         assert_eq!(cookie_value(&h, COOKIE_NAME), None);
-    }
-
-    #[test]
-    fn origin_rules() {
-        let cfg =
-            AdminConfig { trusted_origins: vec!["https://admin.example.com".into()], ..Default::default() };
-        assert!(origin_allowed(&headers(&[("host", "localhost:8000")]), &cfg), "no Origin is allowed");
-        assert!(origin_allowed(
-            &headers(&[("host", "localhost:8000"), ("origin", "http://localhost:8000")]),
-            &cfg
-        ));
-        assert!(!origin_allowed(
-            &headers(&[("host", "localhost:8000"), ("origin", "http://evil.test")]),
-            &cfg
-        ));
-        assert!(!origin_allowed(&headers(&[("host", "localhost:8000"), ("origin", "null")]), &cfg));
-        assert!(origin_allowed(
-            &headers(&[("host", "internal:80"), ("origin", "https://admin.example.com")]),
-            &cfg
-        ));
     }
 }

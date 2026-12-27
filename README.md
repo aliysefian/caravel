@@ -39,6 +39,8 @@ pub struct Model {
   a `ModelViewSet`-style `ViewSet`, custom actions, `RestRouter` (prefix, version, nesting, conflict detection) generating routes **and** OpenAPI 3.1 from
   one registration, pluggable pagination with allowlisted filter/order/search and related expansion, RFC 9457 Problem Details, the admin's sessions/grants/audit/ETags,
   embedded Swagger UI at `/docs` (no CDN, no Node)
+* **HTML pages and forms** (`caravel-web`, [guide](docs/web.md)): embedded, autoescaped MiniJinja templates, hand-written typed forms with the
+  session's CSRF token, field errors and re-display; the blog has a public index, post pages and a comment form
 * **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 17), explicit migrations (`migrate`) and
   reviewable migration-file generation (`makemigrations`), CLI: `new`, `startapp`, `makemigrations`, `migrate`,
   `runserver`, `createsuperuser`, `createuser`, `grant`, `revoke`, `permissions`, `worker`, `openapi export`
@@ -47,9 +49,8 @@ pub struct Model {
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
 **Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md) and the task list in
-[docs/tasks.md](docs/tasks.md)): REST bearer-token auth, non-staff accounts, MFA and account recovery, a jobs dashboard,
-MySQL, TLS to Redis, templates/forms outside the admin, a plugin system, and publication to crates.io. The decisions
-these need are drafted as ADR-0021…0024 (0021–0023 Accepted, 0024 Proposed).
+[docs/tasks.md](docs/tasks.md)): MFA, account recovery by email, MySQL,
+file uploads, translations, a plugin system, and publication to crates.io.
 DTO/ViewSet derive macros are rejected for now by ADR-0016. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
 
@@ -104,6 +105,7 @@ cd mysite && cargo run -- migrate && cargo run -- createsuperuser --username adm
 | `crates/caravel-admin` | Registry (`AdminSite`), JSON API, session/CSRF glue (`Authed`), embedded UI (`frontend/`). Consumes `caravel-auth`. |
 | `crates/caravel-tasks` | Background jobs: thin glue over apalis, `worker`, built-in maintenance jobs. |
 | `crates/caravel-rest` | REST framework: DTOs, views, ViewSets, `RestRouter`, pagination/filtering, Problem Details, OpenAPI + embedded Swagger UI. Never depends on `caravel-admin`. |
+| `crates/caravel-web` | HTML outside the admin (ADR-0024): embedded templates, pages, forms. Depends on `core` and `http` only. |
 | `crates/caravel-cli` | Project-side command runner and the `caravel` tool (`new`, `startapp`, `openapi export`, …). |
 | `examples/blog` | The vertical slice: `Post` model, migration, wiring, integration tests. |
 | `e2e/` | Playwright browser tests. `bench/` benchmark harness. `scripts/smoke.sh` binary smoke test. |

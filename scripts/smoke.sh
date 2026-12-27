@@ -26,6 +26,11 @@ printf 'a long smoke-test password\n' | run createsuperuser --username smoke
 if run runserver --addr 0.0.0.0:$PORT 2>"$WORK/refuse.log"; then fail "binds publicly without --behind-tls-proxy"; fi
 grep -q "non-loopback" "$WORK/refuse.log" || fail "missing non-loopback refusal message"
 
+# Template reloading is for debug builds: a release binary refuses the setting instead of ignoring it.
+if env -i PATH=/usr/bin:/bin HOME="$WORK" DATABASE_URL="$DB_URL" BLOG_RELOAD_TEMPLATES=true \
+  "$BIN" runserver --addr 127.0.0.1:$PORT 2>"$WORK/reload.log"; then fail "release build accepts BLOG_RELOAD_TEMPLATES"; fi
+grep -q "only available in debug builds" "$WORK/reload.log" || fail "missing reload refusal: $(cat "$WORK/reload.log")"
+
 # A stale server on this port would answer instead of ours and could mask failures.
 if curl -s -o /dev/null "$BASE/admin/"; then fail "port $PORT is already in use"; fi
 
@@ -62,6 +67,19 @@ bad="$(post -o /dev/null -w '%{http_code}' -d '{"title":"","content":"x","publis
 nocsrf="$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -H 'Content-Type: application/json' -d '{}' "$BASE/admin/api/models/posts/records")"
 [ "$nocsrf" = 403 ] || fail "CSRF not enforced: $nocsrf"
 curl -fs "$BASE/api/posts" | grep -q '"title":"smoke"' || fail "public endpoint"
+# The public pages: index, post, comment form (embedded templates, strict CSP).
+curl -fs "$BASE/" | grep -q '<a href="/posts/1">smoke</a>' || fail "public index"
+curl -fs "$BASE/posts/1" | grep -q 'it works' || fail "post page"
+curl -fsI "$BASE/posts/1" | grep -qi "^content-security-policy: default-src 'self'; img-src" || fail "page CSP"
+curl -fsI "$BASE/static/blog.css" | grep -qi '^content-type: text/css' || fail "stylesheet"
+comment() { curl -s -o /dev/null -w '%{http_code}' "$@" "$BASE/posts/1/comments"; }
+[ "$(comment -d 'author=smoke&body=first')" = 303 ] || fail "anonymous comment"
+[ "$(comment -H 'Origin: http://evil.test' -d 'author=smoke&body=x')" = 403 ] || fail "cross-site comment not refused"
+[ "$(comment -b "$JAR" -d 'body=x')" = 403 ] || fail "comment CSRF not enforced"
+[ "$(comment -b "$JAR" -d "csrf_token=$csrf&body=second")" = 303 ] || fail "signed-in comment"
+[ "$(comment -d 'author=&body=x')" = 422 ] || fail "invalid comment not rejected"
+curl -fs "$BASE/posts/1" | grep -q '>second<' || fail "comment not shown"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/posts/999999")" = 404 ] || fail "missing post"
 # Updates/deletes need If-Match: refused without it, refused when stale, accepted when current.
 item="$BASE/admin/api/models/posts/records/1"
 etag_of() { curl -fsI -b "$JAR" "$item" | tr -d '\r' | awk 'tolower($1)=="etag:"{print $2}'; }

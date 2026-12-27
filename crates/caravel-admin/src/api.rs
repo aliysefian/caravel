@@ -63,7 +63,7 @@ async fn login(
     ClientIp(ip): ClientIp,
     ApiJson(body): ApiJson<LoginBody>,
 ) -> Result<Response, ApiError> {
-    if !session::origin_allowed(&headers, &state.config) {
+    if !caravel_http::origin_allowed(&headers, &state.config.trusted_origins) {
         return Err(ApiError::Forbidden("Cross-origin request rejected."));
     }
     let ip_key = format!("ip:{}", ip.map_or_else(|| "unknown".into(), |ip| ip.to_string()));

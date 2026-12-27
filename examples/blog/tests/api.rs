@@ -21,10 +21,10 @@ async fn model_discovery_and_metadata() {
     let r = app.get("/admin/api/models", Some(&s)).await;
     assert_eq!(r.status, StatusCode::OK);
     let models = r.body["models"].as_array().unwrap();
-    assert_eq!(models.len(), 2, "only registered models are exposed");
+    assert_eq!(models.len(), 3, "only registered models are exposed");
     let mut slugs: Vec<_> = models.iter().map(|m| m["slug"].as_str().unwrap()).collect();
     slugs.sort();
-    assert_eq!(slugs, ["notes", "posts"]);
+    assert_eq!(slugs, ["comments", "notes", "posts"]);
 
     let r = app.get("/admin/api/models/posts", Some(&s)).await;
     assert_eq!(r.status, StatusCode::OK);
@@ -369,12 +369,19 @@ async fn errors_do_not_leak_internals() {
     let s = app.login().await;
     // Break the table to force a database error.
     use sea_orm::ConnectionTrait;
-    app.db.execute_unprepared("DROP TABLE blog_posts").await.unwrap();
+    // Comments reference posts; PostgreSQL refuses to drop them the other way round.
+    for table in ["blog_comments", "blog_posts"] {
+        app.db.execute_unprepared(&format!("DROP TABLE {table}")).await.unwrap();
+    }
     let r = app.get(POSTS, Some(&s)).await;
     assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR);
     let text = r.body.to_string();
     assert_eq!(r.body["error"]["code"], "internal_error");
     assert!(!text.contains("blog_posts") && !text.to_lowercase().contains("sql"), "{text}");
+    // The public page says no more than the API.
+    let r = app.get("/", None).await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!r.html().contains("blog_posts") && !r.html().to_lowercase().contains("sql"), "{}", r.html());
     let _ = header::CONTENT_TYPE;
 }
 

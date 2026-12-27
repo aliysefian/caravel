@@ -240,6 +240,57 @@ impl TestApp {
     }
 }
 
+/// The public HTML pages (`tests/pages.rs`, `tests/security.rs`).
+impl TestApp {
+    /// `POST` a urlencoded form as a browser on this site does. `extra` headers are added; a `content-type` or
+    /// `origin` among them replaces the default.
+    pub async fn post_form(
+        &self,
+        uri: &str,
+        body: impl Into<Body>,
+        cookie: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Resp {
+        let mut b = Request::builder().method(Method::POST).uri(uri).header(header::HOST, "localhost:8000");
+        for (k, v) in
+            [("content-type", "application/x-www-form-urlencoded"), ("origin", "http://localhost:8000")]
+        {
+            if !extra.iter().any(|(e, _)| *e == k) {
+                b = b.header(k, v);
+            }
+        }
+        for (k, v) in cookie.map(|c| ("cookie", c)).iter().chain(extra) {
+            b = b.header(*k, *v);
+        }
+        let mut req = b.body(body.into()).unwrap();
+        let ip = extra.iter().find(|(k, _)| *k == "x-test-ip").map_or("127.0.0.1:5555", |(_, v)| v);
+        req.extensions_mut().insert(ConnectInfo(ip.parse::<SocketAddr>().unwrap()));
+        let (parts, body) = self.router.clone().oneshot(req).await.unwrap().into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        let body = Value::String(String::from_utf8_lossy(&bytes).into());
+        Resp { status: parts.status, headers: parts.headers, body }
+    }
+
+    /// Insert a post directly; returns its id.
+    pub async fn add_post(&self, title: &str, content: &str, published: bool) -> i32 {
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+        let post = blog::post::ActiveModel {
+            title: Set(title.to_owned()),
+            content: Set(content.to_owned()),
+            published: Set(published),
+            ..Default::default()
+        };
+        post.insert(&self.db).await.unwrap().id
+    }
+}
+
+impl Resp {
+    /// The body of an HTML page.
+    pub fn html(&self) -> &str {
+        self.body.as_str().expect("not a JSON body")
+    }
+}
+
 pub mod related {
     use caravel_orm::AdminModel;
     use sea_orm::entity::prelude::*;

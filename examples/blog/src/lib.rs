@@ -1,26 +1,32 @@
-//! Example application: a blog whose `Post` model is managed through the admin.
+//! Example application: a blog whose posts are managed through the admin and read on public pages.
 //!
 //! Everything a Caravel project owns is visible here: the model, the explicit
 //! migrations, the admin registration, and the router.
 
+pub mod comment;
 pub mod jobs;
 pub mod migrator;
 pub mod note;
+pub mod pages;
 pub mod post;
 pub mod rest;
 pub mod settings;
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::extract::State;
-use axum::response::{Json, Redirect};
+use axum::response::Json;
 use axum::routing::get;
 use caravel_admin::{AdminConfig, AdminSite};
 use caravel_cli::{CliError, DeclaredSchedule, Startup, TaskError, WorkerRuntime};
+use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter};
 use caravel_orm::SeaAdapter;
 use caravel_rest::{DocsConfig, RestConfig};
 use caravel_tasks::apalis::layers::retry::RetryPolicy;
 use caravel_tasks::apalis::prelude::*;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use caravel_web::Web;
+use sea_orm::DatabaseConnection;
 
 use settings::{ApiDocs, BlogSettings};
 
@@ -32,7 +38,10 @@ pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
     AdminSite::new(db.clone(), config)
         .register(SeaAdapter::<post::Model>::new(db.clone()))
         .expect("slugs are unique")
-        .register(SeaAdapter::<note::Model>::new(db).with_row_policy(note::NoteOwnerPolicy))
+        .register(SeaAdapter::<note::Model>::new(db.clone()).with_row_policy(note::NoteOwnerPolicy))
+        .expect("slugs are unique")
+        // Written by visitors on the public pages; registered so that staff can moderate.
+        .register(SeaAdapter::<comment::Model>::new(db))
         .expect("slugs are unique")
 }
 
@@ -43,42 +52,52 @@ pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
 pub fn rest_api(site: &AdminSite, docs: DocsConfig) -> caravel_rest::RestApi<DatabaseConnection> {
     let config = RestConfig { title: "Blog API".into(), docs, ..RestConfig::default() };
     rest::urls::router(site.database())
-        .build(&config, std::sync::Arc::new(site.authenticator()), std::sync::Arc::new(site.audit_sink()))
+        .build(&config, Arc::new(site.authenticator()), Arc::new(site.audit_sink()))
         .unwrap_or_else(|errors| panic!("invalid REST configuration: {errors:?}"))
 }
 
 pub fn router(db: DatabaseConnection, mut config: AdminConfig, settings: &BlogSettings) -> Router {
     config.session_cookie_path = "/".into();
+    // The jobs dashboard (ADR-0023) lives under /admin/api/jobs, behind the admin's session auth.
+    let jobs = caravel_tasks::jobs::router(&config, <Blog as caravel_cli::Project>::schedules());
+    let site = admin_site(db.clone(), config.clone());
+    // The pages ask the admin's authenticator, as REST does: the same sessions, the same CSRF check.
+    let templates = pages::templates(settings.reload_templates);
+    let web = Web::new(templates, Arc::new(site.authenticator()), config.trusted_origins.clone());
     // The admin router carries the framework's base layers (tracing, limits,
     // security headers); the application's own routes must opt in explicitly.
     let public = caravel_http::apply_base_layers(
-        Router::new()
-            .route("/", get(|| async { Redirect::temporary("/admin/") }))
-            .route("/api/posts", get(published_posts))
-            .with_state(db.clone()),
+        Router::new().route("/api/posts", get(published_posts)).with_state(db.clone()).merge(pages::router(
+            db,
+            web,
+            comment_limiter(&config),
+        )),
     );
-    // The jobs dashboard (ADR-0023) lives under /admin/api/jobs, behind the admin's session auth.
-    let jobs = caravel_tasks::jobs::router(&config, <Blog as caravel_cli::Project>::schedules());
-    let site = admin_site(db, config);
     let rest = rest_api(&site, settings.api_docs.config()).router.with_state(site.database());
     site.merge_api(jobs).merge(public).merge(rest)
+}
+
+/// Shared through Redis when the admin's login limits are (`--redis-url`), otherwise per process.
+fn comment_limiter(config: &AdminConfig) -> Arc<dyn RateLimit> {
+    use pages::{COMMENT_WINDOW, COMMENTS_PER_WINDOW};
+    if let Some(url) = &config.redis_url {
+        let prefix = format!("{}:comments", config.redis_prefix);
+        match RedisRateLimiter::new(url, prefix, COMMENTS_PER_WINDOW, COMMENT_WINDOW) {
+            Ok(limiter) => return Arc::new(limiter),
+            Err(e) => eprintln!("invalid redis_url; comment limits stay per process: {e}"),
+        }
+    }
+    Arc::new(RateLimiter::new(COMMENTS_PER_WINDOW, COMMENT_WINDOW))
 }
 
 /// Public, unauthenticated read-only endpoint: the 25 newest published posts.
 async fn published_posts(
     State(db): State<DatabaseConnection>,
 ) -> Result<Json<Vec<post::Model>>, axum::http::StatusCode> {
-    post::Entity::find()
-        .filter(post::Column::Published.eq(true))
-        .order_by_desc(post::Column::Id)
-        .limit(25)
-        .all(&db)
-        .await
-        .map(Json)
-        .map_err(|e| {
-            eprintln!("published_posts: {e}");
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR
-        })
+    pages::newest_published(&db).await.map(Json).map_err(|e| {
+        eprintln!("published_posts: {e}");
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    })
 }
 
 pub struct Blog;

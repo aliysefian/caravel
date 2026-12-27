@@ -629,7 +629,7 @@ fn bad_settings_stop_the_serving_commands_with_a_readable_message() {
         assert_eq!(
             stderr,
             "error: invalid settings (2 problems)\n  \
-             - api_doc: unknown setting; expected `api_docs` (environment variable BLOG_API_DOC)\n  \
+             - api_doc: unknown setting; expected one of `api_docs`, `reload_templates` (environment variable BLOG_API_DOC)\n  \
              - api_docs: expected one of `off`, `public`, `authenticated`, `admin` \
              (environment variable BLOG_API_DOCS)\n"
         );

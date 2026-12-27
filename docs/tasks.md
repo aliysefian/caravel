@@ -79,7 +79,7 @@ can be picked up at any time.
 > **M4-11's "packaging fails if `dist/index.html` is missing"** is enforced by the workflow, not by cargo (verified
 > 2026-12-23): `cargo package` verifies with a *debug* build, so the release-only `build.rs` guard never fires during
 > packaging. `.github/workflows/release.yml` builds the UI, asserts `frontend/dist/index.html`, proves
-> `cargo package --list` carries it, and publishes the nine crates in dependency order (ADR-0022 amended).
+> `cargo package --list` carries it, and publishes the ten crates in dependency order (ADR-0022 amended).
 
 ### Operations (ADR-0023 and ADR-0012 follow-up)
 
@@ -106,8 +106,8 @@ can be picked up at any time.
 | ID | P | Status | Task | Done when | Needs |
 |---|---|---|---|---|---|
 | M5-01 | P0 | ✅ | Accept [ADR-0024](adr/0024-templates-and-forms.md) (engine, crate) | status Accepted | approval |
-| M5-02 | P0 | 🔧 | Templates: autoescaped, embedded in the binary, hot-reloaded in debug; `Template` responder with the base layers and CSP | XSS probes escaped; template errors never reach the client; blog gets a public HTML index and post page | M5-01 |
-| M5-03 | P0 | 🔧 | Forms: typed fields, CSRF, `ValidationErrors` rendering, re-display with errors | hostile input (oversized, wrong types, CSRF missing) tested through the real router | M5-02 |
+| M5-02 | P0 | ✅ | Templates: autoescaped, embedded in the binary, hot-reloaded in debug; `Template` responder with the base layers and CSP | XSS probes escaped; template errors never reach the client; blog gets a public HTML index and post page | M5-01 |
+| M5-03 | P0 | ✅ | Forms: typed fields, CSRF, `ValidationErrors` rendering, re-display with errors | hostile input (oversized, wrong types, CSRF missing) tested through the real router | M5-02 |
 | M5-04 | P1 | ⬜ | Static files: embedded, content-hashed names, cache headers | served without Node; CSP unchanged | M5-02 |
 | M5-05 | P1 | ✅ | Email backend: `Mailer`, in-memory test backend, SMTP with TLS (`smtp` feature) | messages captured in tests; the SMTP dialogue, TLS and timeouts tested against an in-process server (no real-server smoke test) | — |
 | M5-06 | P1 | ✅ | Cache abstraction (in-memory + Redis) with explicit keys and TTLs | both backends tested; no caching of permissioned data by default | — |
@@ -117,6 +117,7 @@ can be picked up at any time.
 | M5-10 | P2 | ⬜ | WebSocket live updates in the admin | ADR; auth and CSP covered | ADR |
 | M5-11 | P2 | ✅ | Fixtures and factories for tests | `docs/development.md`; blog tests use them | — |
 | M5-13 | P1 | ⏸ | Account recovery by email (follow-up of M4-07) | single-use link mailed on request; no account enumeration; rate-limited | decision: accounts have no email address, and it adds a public endpoint |
+| M5-14 | P1 | ⬜ | Accounts on public pages: sign-in and sign-out that non-staff accounts can use, and a session that survives arriving from another site | non-staff can end their session; an external link does not lead to a 403 on the first form | decision: `SameSite=Lax` or a second cookie |
 | M5-12 | P2 | ⬜ | Hot reload for `runserver`; richer scaffolding | documented | — |
 
 ## M6 — Stable 1.0 ⬜

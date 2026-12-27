@@ -69,6 +69,7 @@ export default defineConfig({
             { slug: 'guides/migrations' },
             { slug: 'guides/rest-tutorial' },
             { slug: 'guides/rest-framework' },
+            { slug: 'guides/web' },
             { slug: 'guides/blog-example' },
             { slug: 'guides/benchmarks' },
           ],

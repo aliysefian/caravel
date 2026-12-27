@@ -63,3 +63,11 @@ bodies, a missing CSRF field, an oversized body, a template that fails to render
 * A new kind of client input (form bodies, multipart later) → hostile-case tests in `examples/blog/tests/security.rs`.
 * Static files (M5-04), email (M5-05) and i18n (M5-08) build on this crate; each still needs its own task and, for i18n,
   its own ADR.
+
+## Amendments (implementation, 2026-12-27)
+
+* Reloading templates from disk is `Templates::reload_from`, which the application calls (the blog has a setting for it), instead of
+  a `--reload-templates` flag: the `runserver` arguments are a frozen public type. Release builds do not contain that code.
+* Forms are urlencoded only; multipart is a 415.
+* The body's token is handed to the `Authenticator` as `X-CSRF-Token`, so there is one CSRF authority. Anonymous forms have no
+  token and are refused by `Origin`/`Sec-Fetch-Site`. On pages an expired session is an anonymous visitor, not a 401.

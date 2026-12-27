@@ -143,7 +143,7 @@ async fn exchange(
     ClientIp(ip): ClientIp,
     ApiJson(body): ApiJson<ResetBody>,
 ) -> Result<StatusCode, ApiError> {
-    if !crate::session::origin_allowed(&headers, &state.config) {
+    if !caravel_http::origin_allowed(&headers, &state.config.trusted_origins) {
         return Err(ApiError::Forbidden("Cross-origin request rejected."));
     }
     let ip_key = format!("reset:exchange:{}", ip.map_or_else(|| "unknown".to_owned(), |ip| ip.to_string()));

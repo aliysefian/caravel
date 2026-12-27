@@ -36,6 +36,20 @@ implemented and covered by the tests named; the limitations are real.
 | No path traversal in embedded asset serving | `admin/tests/assets.rs` |
 | Public bind refusal | `caravel-http` unit test, `cli.rs`, `scripts/smoke.sh` |
 
+### HTML pages and forms (ADR-0024)
+
+| Control | Test |
+|---|---|
+| Escaping on by default in text and attributes; titles, contents, comments, re-displayed input and messages of the blog shown as text | `web.rs::values_are_escaped_in_text_and_attributes`, `pages.rs::hostile_text_is_shown_as_text_everywhere`, `security.rs::hostile_comment_forms_are_refused_and_nothing_is_stored` |
+| Failed renders: generic 500; the log has template, line and kind, no value and no token | `logging.rs`, `pages.rs::a_template_that_fails_to_render_is_a_generic_500` |
+| Form CSRF through the same `Authenticator` as the admin and REST; the token is taken from the body, never the URL | `pages.rs::the_csrf_token_of_the_own_session_is_required`, `web.rs::csrf_token_missing_wrong_foreign_or_in_the_query_is_403` |
+| Anonymous forms: refused when `Origin` or `Sec-Fetch-Site` names another site | `caravel-http` unit tests, `pages.rs::anonymous_forms_are_accepted_from_this_or_a_trusted_site_only`, Playwright `public.spec.ts` |
+| A page belongs to one caller (`no-store`); no token for anonymous or bearer callers; `Principal`'s `Debug` omits it | `web.rs::each_caller_gets_their_own_token_and_anonymous_callers_none`, `pages.rs::bearer_callers_need_no_csrf_token_and_are_never_shown_one` |
+| Field allowlist, duplicates, NUL, invalid UTF-8, field count, body size, content type; secret fields are not sent back | `web.rs::other_methods_types_and_malformed_or_oversized_bodies_are_refused`, `mistakes_come_back_with_messages_and_escaped_values_but_never_a_secret` |
+| Redirects after a form stay on the site | `page.rs::redirects_stay_on_this_site` |
+| Security headers on every page and error, 408 and 413 of the base layers included | `pages.rs::malformed_requests_get_an_error_page_with_all_headers` (408: by layer order, not tested) |
+| Templates come from the binary; reading them from disk is opt-in, by known name, and absent from release builds | `web.rs::reloading_reads_known_templates_only`, `a_release_build_cannot_read_templates_from_disk` (needs `--release`) |
+
 ### REST API controls (ADR-0015)
 
 | Control | Test |

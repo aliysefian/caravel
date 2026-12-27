@@ -699,7 +699,8 @@ async fn sessions_expire_server_side() {
 async fn security_headers_on_every_response() {
     let app = TestApp::new().await;
     let s = app.login().await;
-    for uri in ["/admin/api/models", "/admin/api/nonexistent", "/admin/", "/api/posts"] {
+    for uri in ["/admin/api/models", "/admin/api/nonexistent", "/admin/", "/api/posts", "/", "/posts/999999"]
+    {
         let r = app.get(uri, Some(&s)).await;
         for h in ["content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy"] {
             assert!(r.headers.contains_key(h), "{uri} lacks {h}");
@@ -852,4 +853,73 @@ async fn groups_are_private_conditional_audited_and_effective_immediately() {
         .map(|e| e["detail"].to_string())
         .unwrap();
     assert!(detail.contains("\"reader\"") && !detail.contains("password"), "{detail}");
+}
+
+/// The public comment form is the one write open to everybody. The full matrix is in `tests/pages.rs`.
+#[tokio::test]
+async fn hostile_comment_forms_are_refused_and_nothing_is_stored() {
+    let app = TestApp::new().await;
+    let id = app.add_post("Hello", "World", true).await;
+    let draft = app.add_post("Secret plans", "Not yet", false).await;
+    let admin = app.login().await;
+    let other = app.nonstaff_session("other").await;
+    let url = format!("/posts/{id}/comments");
+    let cookie = Some(admin.cookie.as_str());
+    let with = |token: &str, rest: &str| format!("csrf_token={token}&{rest}");
+    let stored = async || blog::comment::Entity::find().count(&app.db).await.unwrap();
+
+    // The session's CSRF token: missing, wrong, another session's, or in the URL.
+    let in_query = format!("{url}?csrf_token={}", admin.csrf);
+    for (uri, body) in [
+        (&url, "body=x".to_owned()),
+        (&url, with("0", "body=x")),
+        (&url, with(&other.csrf, "body=x")),
+        (&in_query, "body=x".to_owned()),
+    ] {
+        let r = app.post_form(uri, body, cookie, &[]).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}");
+        assert!(!r.html().contains(&admin.csrf));
+    }
+    // Another site, with and without a session.
+    let evil = [("origin", "http://evil.test")];
+    let r = app.post_form(&url, with(&admin.csrf, "body=x"), cookie, &evil).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = app.post_form(&url, "author=a&body=x", None, &evil).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // Bodies that are no form.
+    let long = format!("author=a&body={}", "x".repeat(2 * 1024 * 1024));
+    for (body, content_type, status) in [
+        (r#"{"author":"a","body":"x"}"#, "application/json", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        ("author=a&body=%FF", "application/x-www-form-urlencoded", StatusCode::BAD_REQUEST),
+        (&long, "application/x-www-form-urlencoded", StatusCode::PAYLOAD_TOO_LARGE),
+        // Mass assignment, duplicates and NUL.
+        ("author=a&body=x&post_id=1", "application/x-www-form-urlencoded", StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            "author=a&body=x&signed_in=1",
+            "application/x-www-form-urlencoded",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("author=a&author=b&body=x", "application/x-www-form-urlencoded", StatusCode::UNPROCESSABLE_ENTITY),
+        ("author=a&body=x%00", "application/x-www-form-urlencoded", StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let r = app.post_form(&url, body.to_owned(), None, &[("content-type", content_type)]).await;
+        assert_eq!(r.status, status, "{}", &body[..body.len().min(40)]);
+    }
+    // A signed-in visitor cannot sign with another name, and a draft cannot be commented on (or detected).
+    let r = app.post_form(&url, with(&admin.csrf, "author=other&body=x"), cookie, &[]).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = app.post_form(&format!("/posts/{draft}/comments"), "author=a&body=x", None, &[]).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(stored().await, 0);
+
+    // Script in every field is stored as text and shown as text.
+    let script = "%3Cscript%3Ealert(1)%3C%2Fscript%3E";
+    let r = app
+        .post_form(&url, format!("author={script}&body={script}"), None, &[("x-test-ip", "10.4.0.1:1")])
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(stored().await, 1);
+    let page = app.get(&format!("/posts/{id}"), None).await;
+    assert!(!page.html().contains("<script"), "{}", page.html());
+    assert_eq!(page.html().matches("&lt;script&gt;alert(1)").count(), 2);
 }

@@ -1,6 +1,6 @@
 //! This application's own settings (`docs/settings.md`): `blog.toml` and `BLOG_*` variables.
 
-use caravel_cli::settings::{SettingsError, SettingsLoader};
+use caravel_cli::settings::{Problems, SettingsError, SettingsLoader};
 use caravel_rest::{DocsAccess, DocsConfig};
 use serde::Deserialize;
 
@@ -9,6 +9,9 @@ pub struct BlogSettings {
     /// Who may read the API documentation (`BLOG_API_DOCS`).
     #[serde(default)]
     pub api_docs: ApiDocs,
+    /// Read the page templates from the source tree for every page (`BLOG_RELOAD_TEMPLATES`). Debug builds only.
+    #[serde(default)]
+    pub reload_templates: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -23,7 +26,13 @@ pub enum ApiDocs {
 
 impl BlogSettings {
     pub fn load() -> Result<Self, SettingsError> {
-        Self::loader().load()
+        Self::loader().load_with(Self::check)
+    }
+
+    fn check(&self, problems: &mut Problems) {
+        if self.reload_templates && !cfg!(debug_assertions) {
+            problems.add("reload_templates", "only available in debug builds");
+        }
     }
 
     /// The rules without the loading, so that tests can supply their own environment and file.

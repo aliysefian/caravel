@@ -5,6 +5,7 @@
 //! `AdminSite::audit_sink`); an API crate only sees these traits and the plain-data [`Principal`].
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use async_trait::async_trait;
 use axum::http::request::Parts;
@@ -13,12 +14,15 @@ use crate::ApiError;
 
 /// An authenticated, active user and what they may do. Resources and actions are plain strings
 /// (`"posts"`, `"view" | "add" | "change" | "delete"`) so this type does not depend on the admin.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Equality compares who the caller is and what they may do, not the session's CSRF token; `Debug` never prints it.
+#[derive(Clone)]
 pub struct Principal {
     pub id: i64,
     pub username: String,
     pub is_superuser: bool,
     grants: BTreeSet<(String, String)>,
+    csrf_token: Option<String>,
 }
 
 impl Principal {
@@ -28,7 +32,26 @@ impl Principal {
         is_superuser: bool,
         grants: impl IntoIterator<Item = (String, String)>,
     ) -> Self {
-        Self { id, username: username.into(), is_superuser, grants: grants.into_iter().collect() }
+        Self {
+            id,
+            username: username.into(),
+            is_superuser,
+            grants: grants.into_iter().collect(),
+            csrf_token: None,
+        }
+    }
+
+    /// Attach the CSRF token of the caller's session. For [`Authenticator`]s that authenticate a cookie;
+    /// callers who present a credential explicitly (bearer tokens) have none.
+    pub fn with_csrf_token(mut self, token: impl Into<String>) -> Self {
+        self.csrf_token = Some(token.into());
+        self
+    }
+
+    /// The CSRF token of the caller's own session, for the hidden field of an HTML form. A secret: render it
+    /// only into an uncacheable response to this caller, never into a URL or a log.
+    pub fn csrf_token(&self) -> Option<&str> {
+        self.csrf_token.as_deref()
     }
 
     /// Superusers may do everything; anyone else only what was explicitly granted.
@@ -36,6 +59,26 @@ impl Principal {
         self.is_superuser || self.grants.iter().any(|(r, a)| r == resource && a == action)
     }
 }
+
+impl fmt::Debug for Principal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Principal")
+            .field("id", &self.id)
+            .field("username", &self.username)
+            .field("is_superuser", &self.is_superuser)
+            .field("grants", &self.grants)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for Principal {
+    fn eq(&self, other: &Self) -> bool {
+        (self.id, &self.username, self.is_superuser, &self.grants)
+            == (other.id, &other.username, other.is_superuser, &other.grants)
+    }
+}
+
+impl Eq for Principal {}
 
 /// Resolves the caller of a request.
 ///
@@ -90,5 +133,17 @@ mod tests {
         assert!(!p.can("posts", "change"));
         assert!(!p.can("users", "view"));
         assert!(Principal::new(2, "root", true, []).can("anything", "delete"));
+    }
+
+    #[test]
+    fn the_csrf_token_is_not_part_of_debug_output_or_equality() {
+        let plain = Principal::new(1, "u", false, [("posts".into(), "view".into())]);
+        assert_eq!(plain.csrf_token(), None);
+        let with = plain.clone().with_csrf_token("s3cret-token");
+        assert_eq!(with.csrf_token(), Some("s3cret-token"));
+        assert_eq!(with, plain);
+        for shown in [format!("{with:?}"), format!("{with:#?}"), format!("{:?}", Some(&with))] {
+            assert!(shown.contains("\"u\"") && !shown.contains("s3cret-token"), "{shown}");
+        }
     }
 }

@@ -1,0 +1,28 @@
+[package]
+rust-version.workspace = true
+name = "caravel-web"
+description = "Server-rendered HTML for Caravel: embedded MiniJinja templates, pages and forms with CSRF protection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+caravel-core = { workspace = true }
+caravel-http = { workspace = true }
+axum = { workspace = true }
+# No `debug`: it attaches template sources and context values to errors. No `json`, no `unicode`.
+minijinja = { version = "3.1", default-features = false, features = ["builtins", "macros", "multi_template", "std_collections", "serde"] }
+percent-encoding = "2"
+# `debug-embed`: a debug build embeds too, so disk access is only ever the explicit `Templates::reload_from`.
+rust-embed = { workspace = true, features = ["debug-embed"] }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+http-body-util = "0.1"
+tempfile = "3"
+tokio = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+tracing-subscriber = { workspace = true }

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ post.title }}{% endblock %}
+{% macro errors(id, messages) %}
+{% if messages %}<p class="error" id="{{ id }}">{{ messages|join(" ") }}</p>{% endif %}
+{% endmacro %}
+{% macro described(id, messages) %}{% if messages %} aria-invalid="true" aria-describedby="{{ id }}"{% endif %}{% endmacro %}
+{% block main %}
+<article>
+<h1>{{ post.title }}</h1>
+<div class="text">{{ post.content }}</div>
+</article>
+
+<section id="comments" aria-labelledby="comments-heading">
+<h2 id="comments-heading">Comments</h2>
+{% if comments %}
+<ol class="comments">
+{% for comment in comments %}
+<li>
+<p class="author">{{ comment.author }}{% if comment.signed_in %} <small>(signed in)</small>{% endif %}</p>
+<div class="text">{{ comment.body }}</div>
+</li>
+{% endfor %}
+</ol>
+{% else %}
+<p>No comments yet.</p>
+{% endif %}
+</section>
+
+{% set author = form.fields.author %}
+{% set body = form.fields.body %}
+<section aria-labelledby="comment-heading">
+<h2 id="comment-heading">Add a comment</h2>
+<form method="post" action="/posts/{{ post.id }}/comments">
+{{ csrf_input }}
+{% if author.errors or body.errors or form.errors %}
+<p class="error" role="alert">Your comment was not saved. {{ form.errors|join(" ") }}</p>
+{% endif %}
+{% if caller %}
+<p>You comment as {{ caller.username }}.</p>
+{% else %}
+<label for="author">Name</label>
+<input id="author" name="author" maxlength="150" required autocomplete="name" value="{{ author.value }}"{{ described("author-error", author.errors) }}>
+{{ errors("author-error", author.errors) }}
+{% endif %}
+<label for="body">Comment</label>
+<textarea id="body" name="body" rows="5" maxlength="2000" required{{ described("body-error", body.errors) }}>
+{{ body.value }}</textarea>
+{{ errors("body-error", body.errors) }}
+<button>Send comment</button>
+</form>
+</section>
+{% endblock %}

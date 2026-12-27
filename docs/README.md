@@ -17,6 +17,7 @@
 | [cli.md](cli.md) | Command-line reference for `caravel` and project binaries |
 | [configuration.md](configuration.md) | `AdminConfig`, flags, environment variables, build-time switches |
 | [production.md](production.md) | PostgreSQL, Redis (shared login limits) and background workers |
+| [web.md](web.md) | HTML pages and forms outside the admin: templates, CSRF, field errors |
 | [settings.md](settings.md) | Your application's own settings: file, environment, validation, secrets |
 | [email.md](email.md) | Sending email: messages, SMTP with TLS, limits, errors, testing |
 | [cache.md](cache.md) | Application cache: keys, lifetimes, in-memory and Redis backends, behaviour in an outage |

@@ -17,6 +17,15 @@ Nothing has been released. Everything below is on `main`.
   with a single-flight `get_or_compute`. Keys are unambiguous whatever their parts contain and every entry needs a lifetime. An
   unreachable cache is a miss, never a failed request. Nothing in the framework uses it by default. Guide: `docs/cache.md`.
 
+### Added — HTML pages and forms (2026-12-27)
+
+* M5-02, M5-03: `caravel-web`, the tenth crate (ADR-0024): embedded MiniJinja templates that escape by default, pages that know their
+  caller, and forms with the session's CSRF token, field errors and re-display. Guide: `docs/web.md`.
+* The blog has a public index, post pages and comments (new migration `m20261227_000000_create_comment`).
+* `caravel_http`: `origin_allowed`, `is_cross_site`, and `Principal::csrf_token` (never in `Debug` output).
+* **Behaviour changes:** the blog's `/` is the index instead of a redirect to `/admin/`; 408 and 413 responses now carry the
+  security headers.
+
 ### Added — factories and fixtures for tests (2026-12-27)
 
 * M5-11: `caravel_orm::testing` gains `Factory` (valid rows from explicit defaults with per-test changes) and `Fixtures` (rows

@@ -9,10 +9,13 @@
 |---|---|
 | `src/post.rs` | `Post` model: `id` (auto-increment), `title` (≤ 200), `content` (text), `published` (bool) |
 | `src/note.rs` | `Note` model: the row-level permissions demo (ADR-0020) — `owner_id` + owner-only `NoteOwnerPolicy` |
+| `src/comment.rs` | `Comment` model: visitors' comments on a post, plain text; in the admin for moderation, not in REST |
+| `src/pages.rs`, `templates/`, `static/blog.css` | the public front end ([web.md](web.md)): index, post page, comment form |
 | `src/migrator/m20260101_000001_create_post.rs` | explicit migration creating `blog_posts` |
 | `src/migrator/m20260104_000000_create_note.rs` | explicit migration creating `blog_notes` |
+| `src/migrator/m20261227_000000_create_comment.rs` | explicit migration creating `blog_comments` (deleted with their post) |
 | `src/migrator.rs` | admin migrations first, then the app's |
-| `src/lib.rs` | `admin_site()` registers `Post`; `router()` adds `/` → `/admin/` and a public read endpoint |
+| `src/lib.rs` | `admin_site()` registers the models; `router()` merges the admin, REST, the public pages and a public read endpoint |
 | `src/main.rs` | `caravel_cli::run::<Blog>()` |
 
 `blog/tests/migrations.rs::model_metadata_matches_the_migrated_schema` runs `check_schema::<Post>` against the real migration.
@@ -23,6 +26,21 @@ by id/title/published, 25 per page, create, edit, delete with confirmation.
 `src/jobs.rs` and `Blog::run_workers` are a small background-job example (a `PostDigest` job that records the number of
 published posts in the audit log), run by `blog worker` and covered by `tests/jobs.rs`; see
 [Production setup](production.md).
+
+## The public pages (`src/pages.rs`)
+
+| Route | Answer |
+|---|---|
+| `GET /` | the 25 newest published posts |
+| `GET /posts/{id}` | a published post, its 100 newest comments and the comment form; anything else is one and the same 404 |
+| `POST /posts/{id}/comments` | stores the comment and redirects (303) to the post; mistakes are a 422 with the form filled in |
+| `GET /static/blog.css` | the stylesheet |
+
+Anonymous visitors give a name; signed-in ones comment under their username, which the page marks "(signed in)". An address
+may send 10 comments a minute (shared through Redis with `--redis-url`). `BLOG_RELOAD_TEMPLATES=true` re-reads the templates from
+disk in debug builds. Tested by `examples/blog/tests/pages.rs`, `tests/security.rs` and `e2e/tests/public.spec.ts`.
+
+## The JSON endpoint and the admin API
 
 Public (unauthenticated) endpoint, used by the benchmarks: `GET /api/posts` → newest 25 published posts as
 `[{"id","title","content","published"}]`.
@@ -56,7 +74,7 @@ Laid out like a Django app. Guide: [rest-framework.md](rest-framework.md).
 | `src/rest/views.rs` | `PostResource` (`ModelResource`: explicit mappings, `scope` = published-only unless the caller holds `view`), `NoteResource` (default `ModelPermissions`, owner-only `scope`), the `publish` action, and the function-based `summary` view |
 | `src/rest/urls.rs` | `RestRouter` registration: the ViewSet with its action, and `summary` in a nested router at `/blog` |
 | `src/lib.rs` | `rest_api(site, docs)` builds the API from `site.authenticator()`/`site.audit_sink()`; `router()` merges it next to the admin and sets `session_cookie_path = "/"`; `Project::startup` loads the settings and gives them to `router()` |
-| `src/settings.rs` | `BlogSettings`: `api_docs` from `BLOG_API_DOCS` or `blog.toml` ([settings.md](settings.md)) |
+| `src/settings.rs` | `BlogSettings`: `api_docs` and `reload_templates`, from `BLOG_*` variables or `blog.toml` ([settings.md](settings.md)) |
 
 Endpoints (all JSON; errors are Problem Details; writes need the admin session cookie, `X-CSRF-Token` and, for existing objects, `If-Match`):
 

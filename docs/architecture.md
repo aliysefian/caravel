@@ -23,7 +23,8 @@ sits between `admin` and `cli`. An eighth, **`caravel-rest`** ([ADR-0015](adr/00
 `caravel-http`, which `admin` implements (`AdminSite::authenticator()`, `::audit_sink()`). A ninth, **`caravel-auth`**
 ([ADR-0021](adr/0021-auth-crate.md)), owns identity — accounts, sessions, grants, groups and bearer tokens (M4-04; TOTP
 joins in M4-06) — and depends only downward
-(`core`, `http`, `orm`); `admin` consumes it, `rest` depends on neither. The application (e.g. `examples/blog`) wires the two together.)
+(`core`, `http`, `orm`); `admin` consumes it, `rest` depends on neither. A tenth, **`caravel-web`** ([ADR-0024](adr/0024-templates-and-forms.md)),
+renders HTML pages and forms outside the admin; it depends on `core` and `http` and learns the caller through `Authenticator`. The application (e.g. `examples/blog`) wires the two together.)
 Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md), [ADR-0021](adr/0021-auth-crate.md).
 
 ## One model, end to end
@@ -95,6 +96,6 @@ SQLite or PostgreSQL, chosen from the URL. Tables: `blog_posts` (example), `admi
 
 ## Not yet designed *(proposed)*
 
-Richer field types, other database backends, permission/user management UI, and broader application-level forms and templates.
+Richer field types, other database backends, and permission/user management UI.
 Integer foreign-key selectors, Redis-shared login limits, background jobs, and the native REST layer are implemented;
 see the [feature matrix](features.md) and [roadmap](roadmap.md) for their current limits.

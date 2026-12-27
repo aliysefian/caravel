@@ -134,6 +134,19 @@
 * **Benchmark scope:** authenticated list/retrieve/create have short Caravel-only SQLite samples;
   PostgreSQL and sustained write workloads have not been benchmarked (see `bench/README.md`).
 
+## HTML pages and forms (`caravel-web`)
+
+* **Arriving from another site while signed in.** The session cookie is `SameSite=Strict`, so the first page after an external link
+  is shown as anonymous, and a form sent from it is refused (403) because the cookie is sent then. Moving within the site
+  solves it; reloading does not (task M5-14).
+* **Non-staff accounts cannot sign out:** `/admin/api/logout` answers them 403. It matters more now that they can use public pages
+  (task M5-14). Their session ends when it expires.
+* The CSRF token is constant for a session. A proxy that compresses pages with forms could leak it (BREACH): do not compress them.
+* Behind a reverse proxy all visitors share one comment budget in the blog, because the limit uses the peer's address.
+* The blog's page writes comments directly, so a cached comment total in the admin can lag until it expires.
+* Without Redis, REST and pages count failed bearer attempts separately.
+* The 408 (timeout) response carries the security headers by layer order; this is not tested.
+
 ## Test data (`caravel_orm::testing`)
 
 * Fixtures and factories write directly to the database: no audit entry is recorded, row policies do not run, and a running

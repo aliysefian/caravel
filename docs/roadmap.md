@@ -20,7 +20,7 @@ the map, that page is the backlog. Status: ✅ done · 🔧 in progress · ⬜ p
 
 Caravel today is a model-driven **admin** plus a **REST framework** on Axum and SeaORM, with SQLite and PostgreSQL,
 Redis-shared rate limits, apalis background jobs, OpenAPI and an embedded UI. It is not yet a full-stack web
-framework (no templates, forms or i18n yet), and it is not published.
+framework (no i18n or static-file pipeline yet), and it is not published.
 The comparison with Django, Rails and Loco that motivates the order below is in [../feats.md](../feats.md).
 
 ## M1 — Vertical slice ✅
@@ -98,7 +98,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   ✅ REST `HEAD`/`OPTIONS`/406 negotiation (M4-33)
 * 🔧 **Distribution** (ADR-0022, accepted): ✅ `caravel-admin` ships `frontend/dist` (packaging proven with
   `cargo package --list`) and the release workflow builds the UI before publishing (M4-11; ADR-0022 amended —
-  packaging verifies in debug, so the workflow enforces "no UI, no publish"); ⏸ publish the nine crates in lockstep
+  packaging verifies in debug, so the workflow enforces "no UI, no publish"); ⏸ publish the ten crates in lockstep
   (M4-12, blocked on crates.io credentials); `caravel new` works without `--framework-path`; `v0.1.0` tagged with
   changelog, provenance attestations and a security-advisory process
 * 🔧 **Operations** (ADR-0023, accepted): ✅ declared cron-style schedules with single-enqueuer locking (M4-20/M4-21);
@@ -115,7 +115,7 @@ token, runs a scheduled job, and shows the job in the admin — all covered on S
 Goal: Caravel becomes a full-stack framework in the Django sense: server-rendered pages and forms outside the admin,
 plus the supporting services applications always end up needing.
 
-* 🔧 Templates and forms ([ADR-0024](adr/0024-templates-and-forms.md)): engine, autoescaping, CSRF, forms that reuse
+* ✅ Templates and forms ([ADR-0024](adr/0024-templates-and-forms.md)): engine, autoescaping, CSRF, forms that reuse
   `ValidationErrors`; the blog gets a public HTML front end
 * ✅ Email backend (SMTP + in-memory test backend, M5-05); ✅ application cache (in-memory + Redis, M5-06)
 * ⬜ Static files (embedded, hashed names, cache headers); ✅ typed settings from environment/files (M5-07); ⏸ password recovery by email
@@ -147,7 +147,7 @@ Goal: an API someone else can depend on.
 
 ## Now / next / later
 
-* **Now:** M5 templates and forms (ADR-0024, accepted 2026-12-27), and review of the proposed
+* **Now:** the rest of M5 (static files, M5-04), and review of the proposed
   ADR-0025/0026/0027 (they gate M6-03/04/05 and authorize nothing until accepted).
 * **Next:** M4-25 (benchmarks) is the next gated M4 item; M4-24 (MySQL) needs an
   ADR. ADR-0021's remaining tasks (M4-02…08) proceed on the accepted skeleton.

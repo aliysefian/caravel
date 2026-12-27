@@ -11,6 +11,7 @@ members = [
     "crates/caravel-cli",
     "crates/caravel-tasks",
     "crates/caravel-rest",
+    "crates/caravel-web",
     "examples/blog",
 ]
 
@@ -34,6 +35,7 @@ caravel-auth = { path = "crates/caravel-auth", version = "0.0.1" }
 caravel-cli = { path = "crates/caravel-cli", version = "0.0.1" }
 caravel-tasks = { path = "crates/caravel-tasks", version = "0.0.1" }
 caravel-rest = { path = "crates/caravel-rest", version = "0.0.1" }
+caravel-web = { path = "crates/caravel-web", version = "0.0.1" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing", "matched-path"] }

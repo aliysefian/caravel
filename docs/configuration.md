@@ -94,4 +94,4 @@ Passed to `RestRouter::build`. Full guide: [rest-framework.md](rest-framework.md
 
 Per resource (`ModelResource`): `permission`, `scope`, `object_permission`, `query_spec`, `pagination` (default 25, max 100 per page).
 Per ViewSet: `operations(...)`, `if_match(IfMatch::Required | Optional)`. The blog example additionally reads `BLOG_API_DOCS=off|public|authenticated|admin`
-(or `api_docs` in `blog.toml`); any other value stops the server at startup.
+(or `api_docs` in `blog.toml`) and, in debug builds, `BLOG_RELOAD_TEMPLATES=true` ([web.md](web.md)); any other value stops the server at startup.
