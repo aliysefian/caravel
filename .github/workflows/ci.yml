@@ -316,7 +316,10 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --workspace --locked -- --nocapture 2>&1 | tee test.log
+          if ! cargo test --workspace --locked --no-fail-fast -- --nocapture 2>&1 | tee test.log; then
+            scripts/annotate-test-failures.sh test.log
+            exit 1
+          fi
           if grep -q 'SKIPPED' test.log; then
             echo 'Service-backed test was skipped on macOS' >&2
             exit 1
