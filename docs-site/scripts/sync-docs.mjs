@@ -79,6 +79,8 @@ for (const [src, slug] of files) {
   const h1 = text.match(/^#\s+(.+)$/m)
   const title = (h1 ? h1[1] : slug).replace(/`/g, '').replace(/"/g, '\\"')
   if (h1) text = text.replace(h1[0], '').replace(/^\n+/, '')
+  // `rust,ignore` speaks to rustdoc; the highlighter only knows `rust`.
+  text = text.replace(/^```rust,[a-z_,]+$/gm, '```rust')
   // MDX-unsafe characters are not an issue: these stay plain .md.
   const front = [
     '---',

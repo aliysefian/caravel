@@ -43,6 +43,12 @@ Nothing has been released. Everything below is on `main`.
 * B-05: after a conflict the form compares your version with the saved one, field by field, and merges them.
 * B-01: `caravel_orm::check_table_rules` reports `CHECK` constraints and triggers that the application did not declare.
 
+### Documentation (2026-12-30)
+
+* The tutorial has a new Part 7 (cover images and a public page) and covers `--reload`, merging after a conflict, audit filters and
+  two-factor login. Fixed: Part 5 created accounts without `--staff`, which the admin refuses. Screenshots are taken from the
+  application the tutorial builds (`e2e/tools/tutorial-screenshots.mjs`).
+
 ### Added — measurements and platforms (2026-12-29)
 
 * M4-25: `bench/admin.sh` compares the signed-in admin with an equivalent Django admin on SQLite and PostgreSQL. Results, including where

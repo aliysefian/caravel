@@ -24,7 +24,7 @@ try {
     await new Promise((r) => setTimeout(r, 200))
   }
   const browser = await chromium.launch()
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 760 }, deviceScaleFactor: 2 })
+  const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: 2 })
   const page = await ctx.newPage()
   await page.goto(`${base}/admin/`)
   await page.getByLabel('Username').fill('ada')
@@ -55,6 +55,7 @@ try {
   await dialog.getByText('may not be blank').waitFor()
   await page.screenshot({ path: join(out, 'admin-validation.png') })
   await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: /discard/i }).click() // the form asks before it drops what was typed
 
   // A genuine conflict: a second session edits the same record first.
   const other = await (await browser.newContext()).newPage()

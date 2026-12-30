@@ -13,7 +13,10 @@ export default defineConfig({
   markdown: { processor: unified({ remarkPlugins: [remarkBase] }) },
   trailingSlash: 'always',
   // Old addresses from the first (mdBook) site keep working.
-  redirects: { '/tutorial/': withBase('tutorial/introduction/') },
+  redirects: {
+    '/tutorial/': withBase('tutorial/introduction/'),
+    '/tutorial/07-next/': withBase('tutorial/08-next/'),
+  },
   integrations: [
     starlight({
       title: 'Caravel',
@@ -55,7 +58,8 @@ export default defineConfig({
             { slug: 'tutorial/04-admin' },
             { slug: 'tutorial/05-roles' },
             { slug: 'tutorial/06-api' },
-            { slug: 'tutorial/07-next' },
+            { slug: 'tutorial/07-files' },
+            { slug: 'tutorial/08-next' },
           ],
         },
         {

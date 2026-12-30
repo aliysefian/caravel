@@ -3,7 +3,7 @@ import { Code } from '@astrojs/starlight/components'
 import { ArrowUpRight } from '@lucide/astro'
 import { href } from '../../lib/links'
 const install = `git clone https://github.com/aliysefian/caravel.git\ncd caravel\n(cd crates/caravel-admin/frontend && npm ci && npm run build)\ncargo install --path crates/caravel-cli --locked`
-const run = `cd ..\ncaravel new mysite --framework-path ./caravel\ncd mysite\ncaravel migrate\ncaravel createsuperuser --username admin\ncaravel runserver`
+const run = `cd ..\ncaravel new mysite --framework-path ./caravel\ncd mysite\ncaravel migrate\ncaravel createsuperuser --username admin\ncaravel runserver --reload`
 ---
 
 <section class="marketing-section developer-experience" aria-labelledby="dx-title">
@@ -40,6 +40,7 @@ const run = `cd ..\ncaravel new mysite --framework-path ./caravel\ncd mysite\nca
             <h3>Make it your own</h3>
             <p>
               Scaffold a project, declare your models, and register the views you want to expose.
+              The server restarts when you save.
             </p>
           </div>
         </li>

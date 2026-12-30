@@ -19,7 +19,7 @@ const step = entry.id.match(/tutorial\/0(\d)-/)?.[1]
     <div class="article-label">
       <BookOpen size={14} />
       {step
-        ? `Newsroom / Step ${step} of 7`
+        ? `Newsroom / Step ${step} of 8`
         : category === 'tutorial'
           ? 'The Newsroom tutorial'
           : 'Caravel documentation'}
@@ -30,7 +30,7 @@ const step = entry.id.match(/tutorial\/0(\d)-/)?.[1]
         class="tutorial-progress"
         value={Number(step)}
         max="7"
-        aria-label={`Tutorial step ${step} of 7`}
+        aria-label={`Tutorial step ${step} of 8`}
       />
     )}
   </>

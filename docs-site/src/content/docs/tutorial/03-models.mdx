@@ -341,7 +341,8 @@ test models_match_their_migrations ... ok
 <Why title="What does check_schema compare?">
 It inspects the real, migrated SQLite or PostgreSQL database and compares the result with the model's constant description:
 missing or extra columns, incompatible types, length or precision, nullability, primary keys, declared foreign keys and
-unique indexes. It cannot see `CHECK` constraints, triggers, delete/update actions, or partial/expression indexes.
+unique indexes. It cannot see delete/update actions or partial/expression indexes. For `CHECK` constraints and triggers there is
+a second function, `check_table_rules`: you list the ones you know about, and it reports every other.
 </Why>
 
 Now break it on purpose. In the migration that creates `topics` (`m0002_create_topic.rs` in Option A) change `string_len(60)` to `string_len(50)` and run `cargo test` again:

@@ -1,6 +1,6 @@
 ---
 title: "Tutorial: build Newsroom"
-description: "A seven-part tutorial that builds a small editorial app with Caravel: models, an admin, roles, an audit trail and your own API route."
+description: "An eight-part tutorial that builds a small editorial app with Caravel: models, an admin, roles, an audit trail, an API route, and a public page with images."
 ---
 
 import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
@@ -13,9 +13,10 @@ Throughout this tutorial we will build **Newsroom**, a small editorial applicati
 * a project with **topics** and **articles**, where every article belongs to a topic and the database enforces it;
 * a browser admin to create, search, filter and edit them, with rules enforced on the server;
 * two staff roles, an **editor** who may write and a **reader** who may only look, plus an audit trail of who did what;
-* your own public JSON route, `/api/articles`, served next to the admin.
+* your own public JSON route, `/api/articles`, served next to the admin;
+* a public front page with cover images that editors upload.
 
-Follow the seven parts in order. Each part ends with a checkpoint, and the navigation shows where you are in the tutorial.
+Follow the eight parts in order. Each part ends with a checkpoint, and the navigation shows where you are in the tutorial.
 The commands and captured output come from running the example; exact tool versions and build timings may differ.
 
 <Aside type="caution" title="Caravel is pre-alpha">
@@ -74,6 +75,7 @@ time they matter.
 | [4. Using the admin](/caravel/tutorial/04-admin/) | work with data, and watch the server defend it |
 | [5. Roles and the audit log](/caravel/tutorial/05-roles/) | give an editor and a reader exactly the access they need |
 | [6. The API and your own routes](/caravel/tutorial/06-api/) | script the admin, and add a public endpoint |
-| [7. Where to go next](/caravel/tutorial/07-next/) | test, ship, and see what is still missing |
+| [7. Pictures and a public page](/caravel/tutorial/07-files/) | upload cover images and show them on an HTML page |
+| [8. Where to go next](/caravel/tutorial/08-next/) | test, ship, and see what is still missing |
 
 Ready? Start with [Part 1: Install](/caravel/tutorial/01-install/).

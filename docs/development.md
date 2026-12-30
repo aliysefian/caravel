@@ -40,7 +40,8 @@ npm run build                     # sync + type-check content + build to dist/
 node scripts/check-links.mjs      # every internal link and image must resolve
 # regenerate screenshots from a running server (needs the release binaries built):
 cd ../e2e && BLOG_BIN=../target/release/blog node tools/screenshots.mjs ../docs-site/src/assets
-BIN=/path/to/compiled/mysite node tools/tutorial-screenshots.mjs ../docs-site/src/assets/tutorial
+# the tutorial's own, from the two states of the application it builds:
+BEFORE=path/to/part6/mysite AFTER=path/to/part7/mysite node tools/tutorial-screenshots.mjs ../docs-site/src/assets/tutorial
 ```
 
 Every command and output quoted in the tutorial was run against a generated project. When you change CLI output, error

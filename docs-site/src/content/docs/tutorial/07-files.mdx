@@ -1,0 +1,234 @@
+---
+title: "Part 7: Pictures and a public page"
+description: "Give articles a cover image, upload it in the admin and with curl, and show it on a public HTML page with its own stylesheet."
+---
+
+import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
+import Philosophy from '../../../components/Philosophy.astro'
+import Why from '../../../components/Why.astro'
+import Checkpoint from '../../../components/Checkpoint.astro'
+
+Newsroom has data, an admin and a JSON route, but nothing for readers to look at. In this part each article gets a **cover
+image**, and the page at `/` becomes a real front page. You will change Rust, HTML and CSS, so let Caravel restart the
+server for you.
+
+## Leave the server running
+
+Stop the server and start it like this:
+
+```bash title="Terminal" frame="terminal"
+caravel runserver --reload
+```
+
+It rebuilds and restarts whenever you save a file. While the code does not compile, the old version keeps running and the
+compiler's message appears in this terminal. If the new version refuses to start, because a migration is waiting for example,
+the next change tries again. `--reload` works on Linux and macOS and is meant for development only.
+
+## Add the field
+
+```rust title="mysite/src/article.rs (excerpt)" ins={3-4}
+    #[admin(filterable)]
+    pub published: bool,
+    #[admin(image)]
+    pub cover: Option<String>,
+}
+```
+
+The database does not hold the picture, only the *key* under which it is stored. The type is always `Option<String>`, because an
+article exists before its cover does.
+
+An image field needs a place for its files. Add these lines to `lib.rs`:
+
+```rust title="mysite/src/lib.rs (excerpt)" ins={1,3-6,10} del={9}
+use caravel_http::media::{self, LocalStorage, Storage};
+
+/// Uploaded files, in the folder `media` of the working directory.
+pub fn uploads() -> Arc<dyn Storage> {
+    Arc::new(LocalStorage::new("media"))
+}
+
+pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
+    let site = AdminSite::new(db.clone(), config);
+    let site = AdminSite::new(db.clone(), config).with_media(uploads());
+    // ... unchanged
+```
+
+Without `with_media` the server would stop at the start with an error, not at the first upload.
+
+## Add the column
+
+The table needs a new column. This time let Caravel write the migration. In a second terminal:
+
+```bash title="Terminal" frame="terminal"
+caravel makemigrations --name add_article_cover
+```
+
+```text
+Wrote src/migrator/m20261230_031627_add_article_cover.rs
+Added it to src/migrator.rs. Review the file, then run `migrate`.
+```
+
+Open the file. The part that matters adds one column that may be empty, so existing articles are not affected:
+
+```rust title="mysite/src/migrator/m…_add_article_cover.rs (excerpt)"
+.table(Alias::new("articles"))
+.add_column(ColumnDef::new(Alias::new("cover")).string_len(200))
+```
+
+Apply it:
+
+```bash title="Terminal" frame="terminal"
+caravel migrate
+```
+
+```text
+Applied 1 migration(s).
+```
+
+The server refused to start while this migration was waiting. Save `lib.rs` once more, and it comes back.
+
+## Upload a cover
+
+Open an article in the admin. The form has a **Cover** field. Choose a picture:
+
+![The edit form of an article with a preview of its cover, and buttons to replace and remove it](../../../assets/tutorial/article-cover.png)
+
+The upload is saved at once; other edits in the form wait for **Save**. A new article has no cover field to fill until you
+have saved it for the first time.
+
+The file is now in your project, in a folder that the generated `.gitignore` keeps out of version control:
+
+```text
+media/articles/cover/2026/12/ccf61a8b15b3d33de3386006b520dcfd-sunset.png
+```
+
+<Why title="What does the server check?">
+The **content**, not the name. Rename a text file to `fake.png` and the answer is *Not a supported image*. PNG, JPEG, GIF and
+WebP are accepted, up to 5 MiB unless you set `max_bytes`. SVG is not, because it can contain scripts. The name on disk starts with
+128 random bits, so nobody can guess it, and two pictures called `photo.png` never collide.
+</Why>
+
+A script does the same with a form upload. As for every change, it needs the CSRF token and the current `ETag`:
+
+```bash title="Terminal" frame="terminal"
+ARTICLE=http://127.0.0.1:8000/admin/api/models/articles/records/1
+ETAG=$(curl -sI -b jar $ARTICLE | tr -d '\r' | sed -n 's/^etag: //p')
+curl -s -b jar -X PUT -H "X-CSRF-Token: $CSRF" -H "If-Match: $ETAG" -F file=@sunset.png $ARTICLE/files/cover
+```
+
+```text
+{"body":"Because.","cover":"articles/cover/2026/12/ccf61a8b15b3d33de3386006b520dcfd-sunset.png","id":1,"published":true,"title":"Why Rust","topic_id":1}
+```
+
+## Publish the covers
+
+So far only people who may view articles can see the pictures. Readers need them too. Add one route next to
+`/api/articles`:
+
+```rust title="mysite/src/lib.rs (excerpt)" ins={5}
+    let public = caravel_http::apply_base_layers(
+        Router::new()
+            .route("/api/articles", get(published_articles))
+            .with_state(db.clone())
+            .merge(media::public_router("/media", uploads(), &[("articles", "cover")])),
+    );
+```
+
+<Aside type="caution" title="This route asks nobody who they are">
+Whoever has the address of a cover can open it, also while the article is still a draft. Only the fields you list are
+published: a file field you leave out stays behind the admin's permissions.
+</Aside>
+
+## Show them on a page
+
+`caravel new` created a page at `/`. Its handler is in `src/pages.rs`. Let it load the published articles:
+
+```rust title="mysite/src/pages.rs (excerpt)" del={1,4,10-11} ins={2,5,12-23}
+use sea_orm::{DatabaseConnection, EntityTrait, PaginatorTrait};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
+
+use crate::note;
+use crate::{article, note};
+
+// ...
+
+async fn index(State(app): State<Pages>, visitor: Visitor) -> Result<Page, PageError> {
+    // Only the number: this page is public, and nobody said the notes are.
+    Ok(visitor.page("index.html").with("title", &*app.title).with("notes", notes))
+    // Drafts stay out: this page is public.
+    let articles = article::Entity::find()
+        .filter(article::Column::Published.eq(true))
+        .order_by_desc(article::Column::Id)
+        .limit(20)
+        .all(&app.db)
+        .await
+        .map_err(|e| {
+            eprintln!("page query failed: {e}");
+            ApiError::Internal
+        })?;
+    Ok(visitor.page("index.html").with("title", &*app.title).with("notes", notes).with("articles", articles))
+}
+```
+
+The line that counts the notes stays as it is, above the new code. Now the template:
+
+```html title="mysite/templates/index.html (excerpt)" ins={2-8}
+<p>{% if notes == 1 %}There is 1 note.{% else %}There are {{ notes }} notes.{% endif %}</p>
+{% for article in articles %}
+<article>
+  {% if article.cover %}<img src="/media/{{ article.cover }}" alt="">{% endif %}
+  <h2>{{ article.title }}</h2>
+  <p>{{ article.body }}</p>
+</article>
+{% endfor %}
+```
+
+And a few lines at the end of the stylesheet:
+
+```css title="mysite/static/site.css (excerpt)"
+article {
+  border-top: 1px solid #ddd;
+  padding: 1rem 0;
+}
+
+article img {
+  border-radius: 0.5rem;
+  max-width: 100%;
+}
+```
+
+Reload `http://127.0.0.1:8000/`:
+
+![The public page with a published article under its cover image](../../../assets/tutorial/public-page.png)
+
+<Why title="Can an editor break the page with HTML in a title?">
+No. Everything between `{{` and `}}` is escaped, so `<script>` in a title is shown as text. A misspelt name such as
+`{{ article.titel }}` is an error in the log and a generic error page, not an empty space.
+</Why>
+
+<Why title="Where did the stylesheet's strange address come from?">
+The template says `{{ static("site.css") }}`, and the page links to something like `/static/site.9b2a50f3c00c.css`. The middle part is
+computed from the content, so browsers may keep the file for a year: when you edit it, its address changes. Template and
+stylesheet are both part of the binary. Only the uploads live next to it.
+</Why>
+
+<Checkpoint>
+* A text file renamed to `.png` is refused with a readable message.
+* The front page shows published articles with their covers, and no drafts.
+* `cargo test` still passes, including the schema check from Part 3 for the new column.
+
+```bash title="Terminal" frame="terminal"
+curl -s http://127.0.0.1:8000/ | grep -o '/static/site[^"]*'
+```
+
+```text
+/static/site.9b2a50f3c00c.css
+```
+
+Yours has another middle part, because your stylesheet is different.
+</Checkpoint>
+
+More about [files and images](/caravel/guides/media/), including uploads through your own REST resources and Swagger UI, and about
+[pages, forms and static files](/caravel/guides/web/).
+
+Next: [Part 8: Where to go next](/caravel/tutorial/08-next/).

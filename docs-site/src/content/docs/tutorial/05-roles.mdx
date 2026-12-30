@@ -1,6 +1,6 @@
 ---
 title: "Part 5: Roles and the audit log"
-description: "Create an editor and a reader, grant each only the access they need, and read the audit trail."
+description: "Create an editor and a reader, grant each only the access they need, read the audit trail, and turn on two-factor login."
 ---
 
 import { Steps, FileTree, Aside } from '@astrojs/starlight/components'
@@ -21,12 +21,15 @@ We will make:
 Create the editor. The command prompts for a password (12 or more characters):
 
 ```bash title="Terminal" frame="terminal"
-caravel createuser --username editor
+caravel createuser --username editor --staff
 ```
 
 ```text
 User 'editor' created.
 ```
+
+`--staff` lets the account into the admin. Without it, signing in to `/admin/` answers *This account cannot access the admin*: that is for
+accounts that only use your API or your own pages.
 
 Sign in to a private window as `editor`. The page says you have no access to any models. That is the whole point: a new
 account can do **nothing** until you grant it something.
@@ -67,7 +70,7 @@ with `caravel revoke`.
 ## The reader
 
 ```bash title="Terminal" frame="terminal"
-caravel createuser --username reader
+caravel createuser --username reader --staff
 caravel grant --username reader --model articles --actions view
 ```
 
@@ -86,13 +89,15 @@ caravel permissions --username reader
 ```text
 admin: superuser (all models, all actions, audit log)
 editor:
-  articles: view
-  articles: add
-  articles: change
-  topics: view
+  articles: view (direct)
+  articles: add (direct)
+  articles: change (direct)
+  topics: view (direct)
 reader:
-  articles: view
+  articles: view (direct)
 ```
+
+`(direct)` means the grant belongs to the account itself and not to a group it is in.
 
 Sign in as `reader`:
 
@@ -135,11 +140,13 @@ The editor's pencil icons disappear on the next page load.
 
 Sign in as `admin` and click **Audit log** in the sidebar. Only superusers see it.
 
-![The audit log listing logins, creates, updates and permission changes with who did them](../../../assets/tutorial/audit-log.png)
+![The audit log, filtered by model: creates, an update and a permission change on articles, with who did them](../../../assets/tutorial/audit-log.png)
 
 Every sign-in (and failed sign-in), create, edit and delete is recorded with who did it. For edits, the *Show* link expands to
 each field's old and new value. The `grant` and `revoke` commands appear too, recorded as the actor `cli`. Passwords and
 session tokens are never written to it.
+
+The fields above the table narrow the list by person, model, event and time. A name must match exactly, `editor` and not `edit`.
 
 The log grows until you tell Caravel to trim it. Running `caravel worker --audit-retention-days 365` (see
 [Production setup](/caravel/guides/production/)) deletes entries older than a year, and records in the log itself how many it removed.
@@ -151,6 +158,27 @@ either both commit or neither does. Login, logout and CLI audit entries remain b
 directly to the database can alter the log. It is useful for routine accountability, **not** tamper-proof evidence. The
 exact limits are spelled out in [Security](/caravel/project/security/).
 </Why>
+
+## A second factor
+
+A password can be guessed or stolen. Any staff account can ask for a second proof at sign-in: a six-digit code from an
+authenticator app on a phone. Click the shield in the top bar, enter your password and choose **Set up**:
+
+![The two-factor dialog with a QR code, the key as text, and a field for the first code](../../../assets/tutorial/two-factor.png)
+
+Scan the picture, type the code the app shows, and click **Enable**. You then get ten **recovery codes**, each good for one
+sign-in without the phone. They are shown once, so store them somewhere safe. Your other sessions are signed out.
+
+If somebody loses both phone and codes, a superuser can reset it in **Users and permissions**, or on the server:
+
+```bash title="Terminal" frame="terminal"
+caravel resettotp --username editor
+```
+
+<Aside type="note">
+Two-factor login is each person's choice; you cannot make it mandatory yet. The keys are stored unencrypted in the database, so
+protect its backups. See [Security](/caravel/project/security/).
+</Aside>
 
 <Checkpoint>
 * A brand-new account sees no models; after `grant … view` the model appears **without** signing in again.

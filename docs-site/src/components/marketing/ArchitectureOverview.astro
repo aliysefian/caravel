@@ -26,7 +26,7 @@ import { href } from '../../lib/links'
   </div>
   <figure
     class="architecture-diagram"
-    aria-label="Application composition: CLI and application wire admin, REST, HTTP, ORM and tasks; core and macros provide shared types and compile-time derivation."
+    aria-label="Application composition: CLI and application wire admin, REST, web pages, accounts, tasks, HTTP and ORM; core and macros provide shared types and compile-time derivation."
   >
     <div class="architecture-layer">
       <span class="diagram-label">APPLICATION</span>
@@ -42,6 +42,14 @@ import { href } from '../../lib/links'
       <div>
         <strong>REST</strong>
         <span>Typed resources</span>
+      </div>
+      <div>
+        <strong>Web</strong>
+        <span>Pages and forms</span>
+      </div>
+      <div>
+        <strong>Auth</strong>
+        <span>Accounts and tokens</span>
       </div>
       <div>
         <strong>Tasks</strong>
@@ -68,8 +76,8 @@ import { href } from '../../lib/links'
       </span>
     </div>
     <figcaption>
-      Eight focused crates. The application wires them together; REST accesses authentication
-      through HTTP traits, independently of admin.
+      Ten focused crates. The application wires them together; REST accesses authentication through
+      HTTP traits, independently of admin.
     </figcaption>
   </figure>
 </section>

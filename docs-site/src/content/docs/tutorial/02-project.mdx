@@ -206,6 +206,14 @@ caravel runserver
 Open [http://127.0.0.1:8000/admin/](http://127.0.0.1:8000/admin/), sign in as `admin`, and click **Notes**. You are looking at an administration
 interface that was generated from a Rust struct. Create a note, edit it, delete it.
 
+The project also has a public page at [http://127.0.0.1:8000/](http://127.0.0.1:8000/). It needs no sign-in and shows only how many
+notes there are. Part 7 turns it into a front page.
+
+<Aside type="tip" title="Restart by itself">
+On Linux and macOS, `caravel runserver --reload` rebuilds and restarts the server whenever you save a file. Without it,
+stop the server with `Ctrl-C` and start it again after each change.
+</Aside>
+
 <Aside type="note" title="Port 8000 already taken?">
 Choose another with `caravel runserver --addr 127.0.0.1:8001`. Use the same port in the URLs that follow.
 </Aside>

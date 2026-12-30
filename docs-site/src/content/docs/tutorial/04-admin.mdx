@@ -95,10 +95,14 @@ This is the part that surprises people, so try it for real.
 
 Window A refuses the save:
 
-![An edit form with a notice that someone else changed the article, and a Load latest version button](../../../assets/tutorial/article-conflict.png)
+![An edit form that says someone else changed the article, and compares the starting, own and current value of each changed field](../../../assets/tutorial/article-conflict.png)
 
-Nothing was overwritten. Click **Load latest version**: the form now shows window B's title, and your edit can be applied
-on top of it.
+Nothing was overwritten, and nothing you typed is lost. The form compares three versions of each changed field: what you started
+from, yours, and the current one. Here you changed the body and window B changed the title, so both changes can stay. Click
+**Continue with these values**, check the form, and save again.
+
+If both of you had changed the *same* field, the form would ask you which value to keep. **Load latest version** is the other way
+out: it drops your changes and shows the article as it is now.
 
 <Why title="How does the server know?">
 Every record has a fingerprint, an `ETag`, which is a hash of its current field values. When an edit form opens, the browser
@@ -117,7 +121,10 @@ changed record, and rolls the entire transaction back if any target changed or f
 
 Try it with the two draft articles: select both rows, choose **Update selected**, set **Published** to **Yes**, and confirm.
 Select them again and choose **Delete selected** to see the destructive confirmation; cancel it so the tutorial data remains
-available. Selection is page-scoped, and the controls only appear for actions your account may perform.
+available. The controls only appear for actions your account may perform.
+
+When a list has more than one page, select the whole page and choose **Select all N matching** to include the other pages, up to
+100 records. The server counts them, and refuses the change if the set is different by the time you confirm.
 
 ## Delete
 
@@ -133,12 +140,12 @@ You should now have seen, in your own browser:
 
 * an empty title refused with a message under the field
 * a duplicate topic name, and an article with a missing topic, each refused with a readable message
-* a stale edit refused, with the latest version one click away
+* a stale edit refused, and both changes combined
 * two selected records updated together, followed by a cancelled bulk-delete confirmation
 * a topic that is still in use refused deletion
 
 If any of those did not happen, re-check Part 3: most often the migrations were not applied (`caravel migrate --status`
-should list five `[applied]` lines).
+should list ten `[applied]` lines).
 </Checkpoint>
 
 Next: [Part 5: Roles and the audit log](/caravel/tutorial/05-roles/).

@@ -73,8 +73,8 @@ target/release/blog migrate
 target/release/blog createsuperuser --username admin     # prompts for a password (>= 12 chars)
 target/release/blog runserver                            # http://127.0.0.1:8000/admin/
 
-# Optional: a restricted account that may only view posts
-target/release/blog createuser --username reader
+# Optional: a restricted account that may only view posts (--staff: it may sign in to the admin)
+target/release/blog createuser --username reader --staff
 target/release/blog grant --username reader --model posts --actions view
 ```
 

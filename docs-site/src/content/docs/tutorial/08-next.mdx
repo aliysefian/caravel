@@ -1,5 +1,5 @@
 ---
-title: "Part 7: Where to go next"
+title: "Part 8: Where to go next"
 description: "Test, build and ship the single-file program, and see what Caravel does not do yet."
 ---
 
@@ -8,22 +8,24 @@ import Philosophy from '../../../components/Philosophy.astro'
 import Why from '../../../components/Why.astro'
 import Checkpoint from '../../../components/Checkpoint.astro'
 
-You have built Newsroom: two related models, an admin that defends its data, two roles, an audit trail and a public route.
+You have built Newsroom: two related models, an admin that defends its data, two roles, an audit trail, a public route and a front page
+with images.
 This last part covers testing, shipping, and an honest list of what Caravel does **not** do yet.
 
 ## Test it
 
-You already have one test, the schema check from Part 3. Run the lot:
+You already have two tests: the schema check from Part 3, and one for the public page that `caravel new` wrote. Run them:
 
 ```bash title="Terminal" frame="terminal"
 cargo test
 ```
 
 ```text
+test the_page_counts_the_notes_and_shows_none ... ok
 test models_match_their_migrations ... ok
 ```
 
-Make that test a habit: it is a cheap CI guard when a model and its applied schema disagree. `makemigrations` also reports
+Make the schema check a habit: it is a cheap CI guard when a model and its applied schema disagree. `makemigrations` also reports
 differences during development, but neither tool changes the database automatically.
 
 ## Build the single file
@@ -32,8 +34,8 @@ differences during development, but neither tool changes the database automatica
 cargo build --release
 ```
 
-The result is `target/release/mysite`. Copy that one file to a server. It contains the admin interface, SQLite, and your
-code; it needs no Node.js, no Python and no static-files directory. A release build stops with a clear message if the admin
+The result is `target/release/mysite`. Copy that one file to a server. It contains the admin interface, SQLite, your
+templates and stylesheets, and your code; it needs no Node.js, no Python and no static-files directory. A release build stops with a clear message if the admin
 interface was never compiled (Part 1), so you cannot ship an empty admin by accident.
 
 On the server the first run is the same sequence you used locally:
@@ -44,6 +46,9 @@ mysite migrate
 mysite createsuperuser --username admin
 mysite runserver
 ```
+
+Uploaded covers are the exception: they go to `media/` in the directory where you start the program. Include it in your backups,
+together with the database.
 
 The server listens on `127.0.0.1` only. To serve other people, put an HTTPS proxy in front and add `--behind-tls-proxy`.
 The [deployment guide](/caravel/guides/deployment/) has proxy examples, a systemd unit, backups and upgrades.
@@ -69,7 +74,10 @@ We built something real, but it is worth being clear about the edges:
 | PostgreSQL, several server instances | available: set `DATABASE_URL` to a `postgres://` URL, and use Redis to share login limits. See [Production setup](/caravel/guides/production/) | done |
 | Background jobs, audit-log retention | available: `worker` command and [apalis](https://docs.rs/apalis) jobs, see [Production setup](/caravel/guides/production/) | done |
 | Jobs that run on a schedule (nightly digests) | available: declare five-field cron schedules in UTC; one enqueue per tick across all workers. See [Production setup](/caravel/guides/production/) | done |
-| A jobs dashboard in the admin | available read-only for superusers (queues, runs, schedules); retrying and cancelling jobs from it is not available yet. See [Production setup](/caravel/guides/production/) | partial |
+| A jobs dashboard in the admin | available for superusers: queues, runs, schedules, and a button to retry failed runs; cancelling is only possible through the API. See [Production setup](/caravel/guides/production/) | partial |
+| Files and images | available: `image` and `file` fields, uploads in the admin and through REST, local or own storage. See [Files and images](/caravel/guides/media/) | done |
+| HTML pages, forms and static files | available: templates, forms with CSRF protection, content-hashed files. See [HTML pages and forms](/caravel/guides/web/) | done |
+| Pages in several languages | not available | planned |
 | An API description and Swagger UI | available at `/admin/api/openapi.json` and `/admin/api/docs/` after you sign in | done |
 
 The [roadmap](/caravel/project/roadmap/) and the [feature matrix](/caravel/project/features/) say which of these are
@@ -98,8 +106,9 @@ Superusers now get a **Jobs** page: one row per queue (pending, running, retryin
 schedules with their next run, and the recent runs of each queue filtered by status, with attempts, duration and a truncated
 error. Job payloads are never shown. Without `--redis-url` the page says the dashboard is not enabled.
 
-<Aside type="note" title="Read-only for now">
-You cannot retry or cancel a job from the page yet. A queue also appears only after a worker has started on it.
+<Aside type="note">
+Failed runs have a **Retry** button. You cannot cancel a job from the page yet. A queue appears only after a worker has started
+on it.
 </Aside>
 
 ## Where to read next

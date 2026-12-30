@@ -6,6 +6,9 @@ import {
   PanelsTopLeft,
   Braces,
   FileCode,
+  FileImage,
+  LayoutTemplate,
+  Timer,
   ArrowUpRight,
 } from '@lucide/astro'
 import { href } from '../../lib/links'
@@ -27,14 +30,14 @@ const features = [
   {
     icon: PanelsTopLeft,
     title: 'An admin, already built',
-    text: 'Search, typed filters, forms, column controls, and confirmed atomic bulk actions. The interface ships inside your Rust binary.',
+    text: 'Search, typed filters, forms, uploads, bulk actions, and a side-by-side merge when two people edit one record. It ships inside your Rust binary.',
     path: 'tutorial/04-admin/',
     label: 'Meet the admin',
   },
   {
     icon: ShieldCheck,
     title: 'Permissions from the start',
-    text: 'Session authentication, CSRF protection, per-model grants, and an audit log. New accounts start without access.',
+    text: 'Sessions, bearer tokens, optional two-factor login, CSRF protection, per-model grants, groups, and an audit log. New accounts start without access.',
     path: 'reference/rest-security/',
     label: 'Understand access',
   },
@@ -51,6 +54,27 @@ const features = [
     text: 'Compare registered models with SQLite or PostgreSQL and generate explicit Rust files. Nothing applies automatically.',
     path: 'guides/migrations/',
     label: 'See the workflow',
+  },
+  {
+    icon: LayoutTemplate,
+    title: 'Pages, not only APIs',
+    text: 'Escaped templates, forms with CSRF protection and field errors, and static files under content-hashed names. All embedded in the binary.',
+    path: 'guides/web/',
+    label: 'Render a page',
+  },
+  {
+    icon: FileImage,
+    title: 'Files and images',
+    text: 'Declare an image field and upload from the admin, REST, or Swagger UI. Content and size are checked on the server.',
+    path: 'guides/media/',
+    label: 'Handle uploads',
+  },
+  {
+    icon: Timer,
+    title: 'Work behind the scenes',
+    text: 'Background jobs and cron schedules on Redis with a dashboard, email over SMTP, and a cache in memory or Redis.',
+    path: 'guides/production/',
+    label: 'Run a worker',
   },
 ]
 ---
