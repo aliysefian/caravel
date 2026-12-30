@@ -6,14 +6,15 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{ConnectInfo, FromRef, Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use caravel_http::{ApiError, RateLimit};
 use caravel_orm::{AdminModel, JsonMap, ValidationErrors, is_foreign_key_violation, validate_record};
 use caravel_web::rust_embed::RustEmbed;
 use caravel_web::{
-    Form, FormData, FormField, FormView, FromForm, Page, PageError, Templates, Visitor, Web, see_other,
+    Form, FormData, FormField, FormView, FromForm, Page, PageError, StaticFiles, Templates, Visitor, Web,
+    see_other,
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter,
@@ -33,6 +34,22 @@ const COMMENTS_SHOWN: u64 = 100;
 #[crate_path = "caravel_web::rust_embed"]
 #[folder = "templates/"]
 struct Html;
+
+#[derive(RustEmbed)]
+#[crate_path = "caravel_web::rust_embed"]
+#[folder = "static/"]
+struct Assets;
+
+/// The embedded stylesheet and icon, served by `StaticFiles::router`. `reload` as for [`templates`].
+pub fn static_files(reload: bool) -> StaticFiles {
+    let files = StaticFiles::embedded::<Assets>().unwrap_or_else(|e| panic!("invalid static file: {e}"));
+    if !reload {
+        return files;
+    }
+    files
+        .reload_from(concat!(env!("CARGO_MANIFEST_DIR"), "/static"))
+        .unwrap_or_else(|e| panic!("cannot reload static files: {e}"))
+}
 
 /// The embedded templates. With `reload` (the `reload_templates` setting, debug builds only) they are read from the
 /// source tree for every page instead.
@@ -65,7 +82,6 @@ pub fn router(db: DatabaseConnection, web: Web, limiter: Arc<dyn RateLimit>) -> 
         .route("/", get(index))
         .route("/posts/{id}", get(show_post))
         .route("/posts/{id}/comments", axum::routing::post(add_comment))
-        .route("/static/blog.css", get(stylesheet))
         .with_state(Pages { db, web, limiter })
 }
 
@@ -206,12 +222,6 @@ impl CommentForm {
         }
         Err(errors)
     }
-}
-
-async fn stylesheet() -> impl IntoResponse {
-    let headers =
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=3600")];
-    (headers, include_str!("../static/blog.css"))
 }
 
 fn internal(e: DbErr) -> PageError {

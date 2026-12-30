@@ -27,8 +27,8 @@ document and referenced by every 4xx/5xx response of every operation.
 | 406 | `not-acceptable` | the `Accept` header excludes every media type the operation produces; checked before the handler runs |
 | 409 | `conflict` | unique/foreign-key violation caused by the request, or a business conflict you return (`RestError::Conflict`) |
 | 412 | `precondition-failed` | `If-Match` does not match the current object |
-| 413 | `payload-too-large` | body over the limit |
-| 415 | `unsupported-media-type` | body is not `application/json` |
+| 413 | `payload-too-large` | body over the limit, or an uploaded file over the field's `max_bytes` |
+| 415 | `unsupported-media-type` | body is not `application/json`, or an upload is not `multipart/form-data` |
 | 422 | `validation-error` | the JSON is well-formed but invalid: unknown/read-only/NUL fields, wrong types, missing required fields, `Validate` failures |
 | 428 | `precondition-required` | a write to an existing object without `If-Match` |
 | 429 | `rate-limited` | **only if your handler returns `RestError::RateLimited`** (sets `Retry-After`); no built-in limiter |

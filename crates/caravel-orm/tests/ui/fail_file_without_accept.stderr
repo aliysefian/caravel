@@ -1,0 +1,5 @@
+error: file fields require `accept = "pdf, txt, ..."`: the extensions that may be uploaded
+ --> tests/ui/fail_file_without_accept.rs:8:34
+  |
+8 |     #[admin(file)] pub document: Option<String>,
+  |                                  ^^^^^^^^^^^^^^

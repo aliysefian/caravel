@@ -14,7 +14,7 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use caravel_http::apply_base_layers;
-use caravel_web::{Templates, Visitor};
+use caravel_web::{StaticFiles, Templates, Visitor};
 use common::{ALICE, SECRET, app, post, render, request, send, web};
 
 thread_local!(static LOG: RefCell<Vec<u8>> = const { RefCell::new(vec![]) });
@@ -78,6 +78,20 @@ async fn a_failed_render_is_a_generic_500_and_neither_page_nor_log_quotes_a_valu
             assert!(!log.contains(leak), "{source} logs {leak}: {log}");
         }
     }
+}
+
+#[tokio::test]
+async fn an_unknown_static_file_is_named_as_the_reason_without_quoting_it() {
+    async fn page(visitor: Visitor) -> impl IntoResponse {
+        visitor.page("p.html").with("value", SECRET)
+    }
+    let templates = Templates::from_sources([("p.html", "\n{{ static(value) }}")]).unwrap();
+    let templates = templates.with_static(&StaticFiles::from_files([]).unwrap());
+    let app = Router::new().route("/", get(page)).with_state(web(templates));
+    let (r, log) = logs_of(send(&app, request("GET", "/", &[], ""))).await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(log.contains("line=2") && log.contains("no such static file"), "{log}");
+    assert!(!r.body.contains(SECRET) && !log.contains(SECRET), "{log}");
 }
 
 #[tokio::test]

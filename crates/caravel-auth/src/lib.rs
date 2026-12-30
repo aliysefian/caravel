@@ -1,7 +1,7 @@
 //! # caravel-auth
 //!
-//! Identity for Caravel: accounts, sessions, grants, groups, API tokens and
-//! password reset tokens ([ADR-0021](https://github.com/aliysefian/caravel/blob/main/docs/adr/0021-auth-crate.md)).
+//! Identity for Caravel: accounts, sessions, grants, groups, API tokens,
+//! password reset tokens and an optional second factor ([ADR-0021](https://github.com/aliysefian/caravel/blob/main/docs/adr/0021-auth-crate.md)).
 //!
 //! The dependency rule: `caravel-auth` depends downward only (`core`, `http`,
 //! `orm`); `caravel-admin` and `caravel-cli` consume it; `caravel-rest` depends
@@ -21,6 +21,8 @@
 //!   request, and tokens never widen authority.
 //! * [`resets`] — single-use password reset tokens (`auth_password_resets`,
 //!   M4-07): issued by an administrator, redeemed exactly once.
+//! * [`totp`] — the optional second factor (`auth_totp`, M4-06): secrets,
+//!   recovery codes, and the state between the two steps of a login.
 //! * [`migration`] — the identity tables' migrations. Applied names
 //!   (`m2026…_caravel_admin_*`) are persisted in user databases and are final;
 //!   they move with this crate unchanged.
@@ -30,8 +32,7 @@
 //! The session-or-bearer composite is there too, beside
 //! `SessionAuthenticator`: the cookie half is admin's, and a request carrying
 //! both a bearer token and a session cookie is rejected (400) rather than
-//! guessed (ADR-0021). An optional TOTP authenticator (M4-06) is deferred;
-//! reset tokens ([`resets`]) join this crate in M4-07.
+//! guessed (ADR-0021).
 
 pub mod auth;
 pub mod groups;
@@ -39,5 +40,6 @@ pub mod migration;
 pub mod permissions;
 pub mod resets;
 pub mod tokens;
+pub mod totp;
 
 pub use migration::migrations;

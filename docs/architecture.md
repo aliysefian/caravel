@@ -21,8 +21,8 @@ Status legend: everything here is **implemented** unless marked *(proposed)*.
 sits between `admin` and `cli`. An eighth, **`caravel-rest`** ([ADR-0015](adr/0015-native-rest-framework.md)), depends on `core`, `http` and `orm` —
 **never on `admin`**: it reaches accounts, sessions, grants and the audit log through the `Authenticator` / `AuditSink` traits in
 `caravel-http`, which `admin` implements (`AdminSite::authenticator()`, `::audit_sink()`). A ninth, **`caravel-auth`**
-([ADR-0021](adr/0021-auth-crate.md)), owns identity — accounts, sessions, grants, groups and bearer tokens (M4-04; TOTP
-joins in M4-06) — and depends only downward
+([ADR-0021](adr/0021-auth-crate.md)), owns identity — accounts, sessions, grants, groups, bearer tokens (M4-04) and
+the optional second factor (M4-06) — and depends only downward
 (`core`, `http`, `orm`); `admin` consumes it, `rest` depends on neither. A tenth, **`caravel-web`** ([ADR-0024](adr/0024-templates-and-forms.md)),
 renders HTML pages and forms outside the admin; it depends on `core` and `http` and learns the caller through `Authenticator`. The application (e.g. `examples/blog`) wires the two together.)
 Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md), [ADR-0021](adr/0021-auth-crate.md).
@@ -54,6 +54,7 @@ Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md), [ADR-0021](ad
 | `GET/POST /admin/api/models/{slug}/records` | list (`page`, `per_page`≤100, `sort=[-]field`, `q`, `filter.<field>`), create |
 | `GET/PUT/PATCH/DELETE /admin/api/models/{slug}/records/{id}` | retrieve (with `ETag`), replace, partial update, delete — the last three require `If-Match` |
 | `PATCH/DELETE /admin/api/models/{slug}/records/bulk` | atomic update/delete of 1–100 targets, each with its own ETag and audit row |
+| `GET/PATCH/DELETE /admin/api/models/{slug}/records/bulk/matching` | count, or atomically update/delete, all (at most 100) records matching the list's filters; one ETag for the set |
 | `GET /admin`, `/admin/`, `/admin/{*path}` | embedded UI (SPA fallback) |
 
 Errors: `{"error":{"code","message","fields?"}}` — 400 bad request, 401, 403 (CSRF/Origin), 404, 413, 415,

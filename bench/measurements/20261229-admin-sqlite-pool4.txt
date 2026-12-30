@@ -1,0 +1,34 @@
+date_utc: 2026-12-29T23:26:49Z
+git: f28a7ffd6b45d698dd857903ab5add8298b61cf4 177 dirty files
+kernel: Linux 6.17.0-1031-nvidia aarch64
+cpu: CPU(s): 20;Model name: Cortex-X925;CPU(s) scaling MHz: 56%;Model name: Cortex-A725;CPU(s) scaling MHz: 33%;
+server_cpu_max_mhz: 3900.0000 3900.0000 3900.0000 3900.0000
+loadavg_before: 3.97 6.15 5.78 3/4564 2428783
+rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+python: Python 3.12.3
+django: 5.2.20 gunicorn sync workers: 4
+database: SQLite, WAL
+params: duration=8 connections=16 reps=3 rows=10000 server_cpus=5-8 load_cpus=15-16 caravel_db_connections=4
+loadavg_after: 4.15 5.71 5.67 2/4579 2443116
+
+
+### list
+
+| target | req/s (median) | req/s (min–max) | p50 ms | p95 ms | p99 ms | unexpected status/error % | peak RSS MB | mean CPU % | aborted at deadline |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| caravel | 6,682 | 6,460–6,704 | 2.37 | 2.76 | 3.08 | 0.00 | 35 | 230 | 48 |
+| django | 431 | 430–432 | 34.41 | 46.08 | 47.91 | 0.00 | 214 | 284 | 48 |
+
+See environment.txt in the run directory. Numbers are only comparable within one run on one machine.
+
+### create
+
+| target | req/s (median) | req/s (min–max) | p50 ms | p95 ms | p99 ms | unexpected status/error % | peak RSS MB | mean CPU % | aborted at deadline |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| caravel | 239 | 228–242 | 54.32 | 80.04 | 387.52 | 0.00 | 36 | 15 | 48 |
+| django | 414 | 412–415 | 31.51 | 54.71 | 161.88 | 0.00 | 214 | 52 | 48 |
+
+See environment.txt in the run directory. Numbers are only comparable within one run on one machine.
+
+caravel: 6068 successful answers, 6072 posts and 6072 audit rows written
+django: 10618 successful answers, 10682 posts and 10682 audit rows written

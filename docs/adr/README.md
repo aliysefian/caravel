@@ -32,6 +32,7 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 | [0025](0025-field-permissions-and-time-limited-grants.md) | Field-level permissions and time-limited grants | Proposed |
 | [0026](0026-composite-and-app-assigned-primary-keys.md) | Composite and application-assigned primary keys | Proposed |
 | [0027](0027-plugin-points.md) | Plugin points with explicit registration | Proposed |
+| [0028](0028-media-files-and-uploads.md) | Media files, image and file fields, and uploads | Accepted |
 
 Proposed records are preparation for the milestones in [../roadmap.md](../roadmap.md); the tasks they gate are listed in
 [../tasks.md](../tasks.md). A Proposed ADR authorizes nothing: it becomes Accepted only after review and approval.

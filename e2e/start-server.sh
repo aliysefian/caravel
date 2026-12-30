@@ -15,6 +15,7 @@ cleanup() {
 trap cleanup EXIT TERM INT
 # SQLite by default; E2E_DATABASE_URL points the run at an empty PostgreSQL database instead.
 export DATABASE_URL="${E2E_DATABASE_URL:-sqlite://$WORK/e2e.sqlite3?mode=rwc}"
+export BLOG_MEDIA_DIR="$WORK/media"
 "$BIN" migrate
 printf '%s\n' "${E2E_PASSWORD:-e2e correct horse battery}" | "$BIN" createsuperuser --username e2e-admin
 # A restricted account that may only view posts. Staff (so it can reach /admin/ at all,

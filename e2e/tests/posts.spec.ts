@@ -184,9 +184,9 @@ test.describe('Post management', () => {
     expect(download.suggestedFilename()).toBe('posts-export.csv')
     const csv = await readFile((await download.path())!, 'utf8')
     const lines = csv.split('\r\n')
-    expect(lines[0]).toBe('id,title,content,published')
+    expect(lines[0]).toBe('id,title,content,published,cover,attachment')
     expect(lines).toHaveLength(3) // header, the one record, empty after the final CRLF
-    expect(lines[1]).toMatch(/,Export target,body text,true$/)
+    expect(lines[1]).toMatch(/,Export target,body text,true,,$/)
   })
 })
 

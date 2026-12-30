@@ -65,7 +65,7 @@ We built something real, but it is worth being clear about the edges:
 | `makemigrations` | available as a reviewable file generator; it adds the file to your migrator but never applies it | done |
 | Creating users and permissions in the browser | available to superusers, with audit and optimistic concurrency | done |
 | Password changes and administrator resets | available; other sessions are revoked | done |
-| Account recovery and two-factor sign-in | not available | milestone 4 |
+| Two-factor sign-in, account recovery | available: every staff account can turn on two-factor login in the admin; superusers issue one-hour password reset tokens through the API or the command line, not yet by email | done |
 | PostgreSQL, several server instances | available: set `DATABASE_URL` to a `postgres://` URL, and use Redis to share login limits. See [Production setup](/caravel/guides/production/) | done |
 | Background jobs, audit-log retention | available: `worker` command and [apalis](https://docs.rs/apalis) jobs, see [Production setup](/caravel/guides/production/) | done |
 | Jobs that run on a schedule (nightly digests) | available: declare five-field cron schedules in UTC; one enqueue per tick across all workers. See [Production setup](/caravel/guides/production/) | done |
@@ -79,11 +79,12 @@ done, partial or planned, and name the test behind each *done* line.
 
 If you run background jobs (see [Production setup](/caravel/guides/production/)), the admin can show them. Newsroom does not
 need this, so treat it as a preview of what a larger project does. Add `caravel-tasks` to `Cargo.toml` and mount the jobs
-router next to the admin, in the `router` function from Part 6:
+router next to the admin, in the `router` function from Part 6 (before `config` is given to `admin_site`):
 
 ```rust title="src/lib.rs"
 let jobs = caravel_tasks::jobs::router(&config, <App as caravel_cli::Project>::schedules());
-Self::admin_site(db, config).merge_api(jobs).merge(public)
+// ... and at the end:
+site.merge_api(jobs).merge(rest).merge(pages).merge(public)
 ```
 
 Start the server with Redis and the same queue namespace as your workers:

@@ -14,6 +14,16 @@ export function blogClient(baseUrl: string, token?: string): Client<paths> {
   return createClient<paths>({ baseUrl, headers: token ? { Authorization: `Bearer ${token}` } : {} })
 }
 
+/**
+ * The body of an upload. The generated type of the `file` part is `string` (OpenAPI has no type for bytes), so the form is cast;
+ * `openapi-fetch` sends a `FormData` as it is.
+ */
+export function fileBody(file: File): { file: string } {
+  const form = new FormData()
+  form.set('file', file)
+  return form as unknown as { file: string }
+}
+
 /** The validator every write to an existing object must send back as `If-Match`. */
 export function etagOf(response: Response): string {
   const etag = response.headers.get('etag')

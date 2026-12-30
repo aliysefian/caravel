@@ -99,6 +99,16 @@ async fn schemas_are_derived_from_the_model_metadata() {
     assert_eq!(schemas["PostBulkUpdate"]["properties"]["changes"]["$ref"], "#/components/schemas/PostPatch");
     assert_eq!(doc["paths"]["/models/posts/records/bulk"]["patch"]["operationId"], "posts_bulk_update");
     assert_eq!(doc["paths"]["/models/posts/records/bulk"]["delete"]["operationId"], "posts_bulk_delete");
+    // The set of a bulk operation on every match is named by the list's filters and search only.
+    let names = |operation: &Value| -> Vec<String> {
+        let params = operation["parameters"].as_array().unwrap();
+        params.iter().map(|p| p["name"].as_str().or(p["$ref"].as_str()).unwrap().to_owned()).collect()
+    };
+    let matching = &doc["paths"]["/models/posts/records/bulk/matching"];
+    assert_eq!(names(&matching["get"]), ["q", "filter.published"]);
+    assert!(names(&matching["delete"]).contains(&"#/components/parameters/IfMatchSet".to_owned()));
+    let audit = names(&doc["paths"]["/audit"]["get"]);
+    assert_eq!(audit[2..], ["username", "model", "event", "from", "to"]);
 
     // List parameters reflect the allowlists.
     let list = &doc["paths"]["/models/posts/records"]["get"];
@@ -243,6 +253,8 @@ async fn each_user_sees_only_what_they_may_do() {
         "DELETE /models/posts/records/{id}",
         "PATCH /models/posts/records/bulk",
         "DELETE /models/posts/records/bulk",
+        "PATCH /models/posts/records/bulk/matching",
+        "DELETE /models/posts/records/bulk/matching",
         "GET /audit",
     ] {
         assert!(!ops.contains(hidden), "{hidden} must not be documented for a view-only user");

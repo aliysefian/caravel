@@ -40,21 +40,23 @@ jobs:
           if-no-files-found: error
 
   rust:
-    name: Rust (${{ matrix.database }}, ${{ matrix.toolchain }})
+    name: Rust (${{ matrix.database }}${{ matrix.database == 'postgres' && format(' {0}', matrix.postgres) || '' }}, ${{ matrix.toolchain }})
     needs: frontend
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { database: sqlite, toolchain: stable }
-          - { database: postgres, toolchain: stable }
-          - { database: sqlite, toolchain: '1.98' }
+          - { database: sqlite, postgres: '17', toolchain: stable }
+          - { database: postgres, postgres: '16', toolchain: stable }
+          - { database: postgres, postgres: '17', toolchain: stable }
+          - { database: postgres, postgres: '18', toolchain: stable }
+          - { database: sqlite, postgres: '17', toolchain: '1.98' }
     # PostgreSQL and Redis run as service containers for every leg; the `sqlite` leg simply does not point the
     # tests at PostgreSQL. Redis-backed tests run on both legs.
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:${{ matrix.postgres }}-alpine
         env:
           POSTGRES_USER: caravel
           POSTGRES_PASSWORD: caravel
@@ -78,7 +80,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.database }}-${{ matrix.toolchain }}
+          key: ${{ matrix.database }}-${{ matrix.toolchain }}  # the PostgreSQL legs compile the same code
       - uses: actions/download-artifact@v4
         with:
           name: admin-ui-dist
@@ -130,14 +132,10 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --workspace --locked -- --nocapture 2>&1 | tee test.log
-      - name: Summarise failing tests as an annotation (job logs need a login to read)
-        if: failure()
-        shell: bash
-        run: |
-          msg=$( (grep -E "^TIMING" test.log; grep -E "^test .* FAILED|panicked at|^---- |left:|right:|has been running" -A3 test.log) | head -80 \
-                | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
-          echo "::error title=Failing tests::${msg:-no failure lines found in test.log}"
+          if ! cargo test --workspace --locked --no-fail-fast -- --nocapture 2>&1 | tee test.log; then
+            scripts/annotate-test-failures.sh test.log
+            exit 1
+          fi
       - name: Fail if any service-backed test was skipped
         run: |
           if grep -q "SKIPPED" test.log; then
@@ -324,6 +322,52 @@ jobs:
             echo 'Service-backed test was skipped on macOS' >&2
             exit 1
           fi
+
+  windows:
+    name: Rust (Windows, SQLite)
+    needs: frontend
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Templates and fixtures are compared byte for byte, so the checkout must keep their line endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-sqlite
+      - uses: actions/download-artifact@v4
+        with:
+          name: admin-ui-dist
+          path: crates/caravel-admin/frontend/dist
+      # No Redis or PostgreSQL here: the tests that need them say SKIPPED, and that is allowed in this job only.
+      - name: Test SQLite on Windows
+        run: |
+          set -o pipefail
+          if ! cargo test --workspace --locked --no-fail-fast -- --nocapture 2>&1 | tee test.log; then
+            scripts/annotate-test-failures.sh test.log
+            exit 1
+          fi
+      - run: cargo build --release --locked -p blog
+      - name: The release binary migrates, serves the admin UI and accepts a login
+        run: |
+          set -euo pipefail
+          bin="$PWD/target/release/blog.exe"
+          cd "$(mktemp -d)"
+          export DATABASE_URL='sqlite://smoke.sqlite3?mode=rwc'
+          "$bin" migrate
+          printf 'a long smoke-test password\n' | "$bin" createsuperuser --username smoke
+          "$bin" runserver --addr 127.0.0.1:18765 > server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          base=http://127.0.0.1:18765
+          for _ in $(seq 1 50); do curl -fs "$base/admin/" -o index.html && break; sleep 0.2; done
+          grep -q '<div id="root">' index.html || { cat server.log; exit 1; }
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/admin/api/models")" = 401 ]
+          curl -fs -H 'Content-Type: application/json' \
+            -d '{"username":"smoke","password":"a long smoke-test password"}' "$base/admin/api/login" | grep -q csrf_token
 
   e2e:
     name: Browser end-to-end (Playwright)

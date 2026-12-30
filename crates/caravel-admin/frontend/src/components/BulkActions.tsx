@@ -4,8 +4,8 @@ import {
   api,
   ApiRequestError,
   isConflict,
-  type BulkTarget,
   type FieldMeta,
+  type MatchQuery,
   type ModelMeta,
   type RecordData,
 } from '@/api'
@@ -26,11 +26,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RelatedField } from '@/components/RelatedField'
 import { Textarea } from '@/components/ui/textarea'
-
-function targets(model: ModelMeta, rows: RecordData[], loaded: ({ etag: string } | undefined)[]): BulkTarget[] {
-  const pk = model.fields.find((field) => field.primary_key)!.name
-  return rows.map((row, index) => ({ id: row[pk], etag: loaded[index]!.etag }))
-}
 
 function message(error: Error): string {
   if (error instanceof ApiRequestError) {
@@ -58,9 +53,19 @@ function payload(field: FieldMeta, value: string, setNull: boolean): RecordData 
   return { [field.name]: value }
 }
 
-function useCurrent(model: ModelMeta, rows: RecordData[]) {
+/** What a bulk operation covers: rows picked on the page, or every record matching the list's search and filters. */
+export type BulkSelection =
+  | { kind: 'rows'; rows: RecordData[] }
+  | { kind: 'matching'; query: MatchQuery }
+
+/**
+ * The selection as it is on the server *now*: its size, and the ETags that make the write conditional on exactly
+ * that. What the dialog counts is what gets written, or nothing is.
+ */
+function useSelection(model: ModelMeta, selection: BulkSelection) {
   const pk = model.fields.find((field) => field.primary_key)!.name
-  return useQueries({
+  const rows = selection.kind === 'rows' ? selection.rows : []
+  const records = useQueries({
     queries: rows.map((row) => ({
       queryKey: ['record', model.slug, row[pk], 'bulk'],
       queryFn: () => api.get(model.slug, row[pk]),
@@ -68,34 +73,96 @@ function useCurrent(model: ModelMeta, rows: RecordData[]) {
       gcTime: 0,
     })),
   })
+  const query = selection.kind === 'matching' ? selection.query : null
+  const set = useQuery({
+    queryKey: ['record', model.slug, 'matching', query],
+    queryFn: () => api.matching(model.slug, query!),
+    enabled: query !== null,
+    staleTime: 0,
+    gcTime: 0,
+    // The number the user is confirming never changes on its own.
+    refetchOnReconnect: false,
+  })
+  const items = () => rows.map((row, index) => ({ id: row[pk], etag: records[index].data!.etag }))
+  const queries = query ? [set] : records
+  const count = query ? set.data?.count : rows.length
+  return {
+    /** Unknown until the server has counted the matches. */
+    count,
+    label: `${query ? 'matching' : 'selected'} ${(count === 1 ? model.verbose_name : model.verbose_name_plural).toLowerCase()}`,
+    loading: queries.some((q) => q.isPending || q.isFetching),
+    error: queries.find((q) => q.isError)?.error,
+    /** Only a set can be counted again in place; picked rows have to be picked again. */
+    recount: query ? () => void set.refetch() : undefined,
+    update: (changes: RecordData): Promise<unknown> => query
+      ? api.updateMatching(model.slug, query, changes, set.data!.etag)
+      : api.bulkUpdate(model.slug, items(), changes),
+    remove: (): Promise<unknown> => query
+      ? api.deleteMatching(model.slug, query, set.data!.etag)
+      : api.bulkDelete(model.slug, items()),
+  }
+}
+
+function SelectionAlerts({ selection, error, done, onRecount }: {
+  selection: ReturnType<typeof useSelection>
+  error: Error | null
+  /** Past participle for "nothing was …". */
+  done: string
+  onRecount: () => void
+}) {
+  const conflict = isConflict(error)
+  return (
+    <>
+      {selection.error && (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>
+            {selection.recount ? selection.error.message : `Could not load every selected record. ${selection.error.message}`}
+          </AlertDescription>
+        </Alert>
+      )}
+      {error && (
+        <Alert variant="destructive" role="alert" data-testid={conflict ? 'conflict-alert' : undefined}>
+          <AlertDescription className="grid gap-2">
+            <span>
+              {!conflict
+                ? message(error)
+                : selection.recount
+                  ? `The matching records changed after they were counted. Nothing was ${done}.`
+                  : `At least one selected record changed. Nothing was ${done}; close and select the records again.`}
+            </span>
+            {conflict && selection.recount && (
+              <Button type="button" variant="outline" size="sm" className="w-fit" onClick={onRecount}>Count again</Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+    </>
+  )
 }
 
 export function BulkUpdateDialog({
   model,
-  rows,
+  selection: covers,
   onClose,
 }: {
   model: ModelMeta
-  rows: RecordData[]
+  selection: BulkSelection
   onClose: (updated: boolean) => void
 }) {
   const editable = model.fields.filter((field) => field.editable)
   const [fieldName, setFieldName] = useState(editable[0]?.name ?? '')
   const [value, setValue] = useState('')
   const [setNull, setSetNull] = useState(false)
-  const current = useCurrent(model, rows)
+  const selection = useSelection(model, covers)
   const qc = useQueryClient()
   const models = useQuery({ queryKey: ['models'], queryFn: api.models })
   const field = editable.find((candidate) => candidate.name === fieldName)
-  const loaded = current.map((query) => query.data)
-  const loading = current.some((query) => query.isPending || query.isFetching)
-  const loadError = current.find((query) => query.isError)?.error
   const related = field?.foreign_key
     ? models.data?.models.find((candidate) => candidate.slug === field.foreign_key?.model)
     : undefined
 
   const update = useMutation({
-    mutationFn: () => api.bulkUpdate(model.slug, targets(model, rows, loaded), payload(field!, value, setNull)),
+    mutationFn: () => selection.update(payload(field!, value, setNull)),
     onSuccess: async () => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['records', model.slug] }),
@@ -104,30 +171,19 @@ export function BulkUpdateDialog({
       onClose(true)
     },
   })
+  const ready = !!selection.count && !selection.loading && !selection.error && !isConflict(update.error)
 
   return (
     <Dialog open onOpenChange={(open) => !open && !update.isPending && onClose(false)}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Update {rows.length} selected {rows.length === 1 ? model.verbose_name.toLowerCase() : model.verbose_name_plural.toLowerCase()}?</DialogTitle>
+          <DialogTitle>Update {selection.count ?? '…'} {selection.label}?</DialogTitle>
           <DialogDescription>
-            Choose one field and value. The update is atomic: if any selected record changed or is invalid, none are updated.
+            Choose one field and value. The update is atomic: if any of these records changed or is invalid, none are updated.
           </DialogDescription>
         </DialogHeader>
-        {loadError && (
-          <Alert variant="destructive" role="alert">
-            <AlertDescription>Could not load every selected record. {loadError.message}</AlertDescription>
-          </Alert>
-        )}
-        {update.isError && (
-          <Alert variant="destructive" role="alert" data-testid={isConflict(update.error) ? 'conflict-alert' : undefined}>
-            <AlertDescription>
-              {isConflict(update.error)
-                ? 'At least one selected record changed. Nothing was updated; close and select the records again.'
-                : message(update.error)}
-            </AlertDescription>
-          </Alert>
-        )}
+        <SelectionAlerts selection={selection} error={update.error} done="updated"
+          onRecount={() => { update.reset(); selection.recount?.() }} />
         {editable.length === 0 ? (
           <Alert role="alert"><AlertDescription>This model has no editable fields.</AlertDescription></Alert>
         ) : field && (
@@ -209,9 +265,9 @@ export function BulkUpdateDialog({
           <Button
             type="button"
             onClick={() => update.mutate()}
-            disabled={!field || loading || !!loadError || update.isPending || (!setNull && value === '')}
+            disabled={!field || !ready || update.isPending || (!setNull && value === '')}
           >
-            {update.isPending ? 'Updating…' : `Update ${rows.length}`}
+            {update.isPending ? 'Updating…' : `Update ${selection.count ?? ''}`}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -221,20 +277,17 @@ export function BulkUpdateDialog({
 
 export function BulkDeleteDialog({
   model,
-  rows,
+  selection: covers,
   onClose,
 }: {
   model: ModelMeta
-  rows: RecordData[]
+  selection: BulkSelection
   onClose: (deleted: boolean) => void
 }) {
-  const current = useCurrent(model, rows)
+  const selection = useSelection(model, covers)
   const qc = useQueryClient()
-  const loaded = current.map((query) => query.data)
-  const loading = current.some((query) => query.isPending || query.isFetching)
-  const loadError = current.find((query) => query.isError)?.error
   const remove = useMutation({
-    mutationFn: () => api.bulkDelete(model.slug, targets(model, rows, loaded)),
+    mutationFn: () => selection.remove(),
     onSuccess: async () => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['records', model.slug] }),
@@ -243,38 +296,27 @@ export function BulkDeleteDialog({
       onClose(true)
     },
   })
+  const ready = !!selection.count && !selection.loading && !selection.error && !isConflict(remove.error)
 
   return (
     <AlertDialog open onOpenChange={(open) => !open && !remove.isPending && onClose(false)}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete {rows.length} selected {rows.length === 1 ? model.verbose_name.toLowerCase() : model.verbose_name_plural.toLowerCase()}?</AlertDialogTitle>
+          <AlertDialogTitle>Delete {selection.count ?? '…'} {selection.label}?</AlertDialogTitle>
           <AlertDialogDescription>
-            These records will be permanently deleted. If any selected record changed or cannot be deleted, nothing is deleted.
+            These records will be permanently deleted. If any of them changed or cannot be deleted, nothing is deleted.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {loadError && (
-          <Alert variant="destructive" role="alert">
-            <AlertDescription>Could not load every selected record. {loadError.message}</AlertDescription>
-          </Alert>
-        )}
-        {remove.isError && (
-          <Alert variant="destructive" role="alert" data-testid={isConflict(remove.error) ? 'conflict-alert' : undefined}>
-            <AlertDescription>
-              {isConflict(remove.error)
-                ? 'At least one selected record changed. Nothing was deleted; close and select the records again.'
-                : message(remove.error)}
-            </AlertDescription>
-          </Alert>
-        )}
+        <SelectionAlerts selection={selection} error={remove.error} done="deleted"
+          onRecount={() => { remove.reset(); selection.recount?.() }} />
         <AlertDialogFooter>
           <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
           <Button
             variant="destructive"
             onClick={() => remove.mutate()}
-            disabled={loading || !!loadError || remove.isPending}
+            disabled={!ready || remove.isPending}
           >
-            {remove.isPending ? 'Deleting…' : `Delete ${rows.length}`}
+            {remove.isPending ? 'Deleting…' : `Delete ${selection.count ?? ''}`}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

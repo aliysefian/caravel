@@ -7,8 +7,12 @@
 //! Admin and REST model CRUD and account changes write the row in the same transaction.
 //! Login/logout and CLI changes are still best-effort; see `docs/security.md`.
 
+use std::collections::BTreeSet;
+
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue::Set, ConnectionTrait, DatabaseConnection, PaginatorTrait, QueryOrder};
+use sea_orm::{
+    ActiveValue::Set, Condition, ConnectionTrait, DatabaseConnection, PaginatorTrait, QueryOrder, QuerySelect,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -45,7 +49,10 @@ pub struct Actor<'a> {
 /// Longest string value kept in audit detail; longer ones are cut and marked.
 const MAX_VALUE_CHARS: usize = 1000;
 /// Usernames come from unauthenticated input on failed logins.
-const MAX_USERNAME_CHARS: usize = 150;
+pub(crate) const MAX_USERNAME_CHARS: usize = 150;
+/// The other two filterable columns' widths; nothing longer can be stored.
+pub(crate) const MAX_MODEL_CHARS: usize = 100;
+pub(crate) const MAX_EVENT_CHARS: usize = 40;
 
 pub(crate) fn clip(v: &Value) -> Value {
     match v {
@@ -113,13 +120,131 @@ pub async fn record(
     }
 }
 
-/// Newest first.
+/// The filters of `GET /audit`. Every field is optional; the ones given are combined with AND.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Query {
+    pub page: u64,
+    pub per_page: u64,
+    username: Option<String>,
+    model: Option<String>,
+    event: Option<String>,
+    /// Unix seconds, both inclusive.
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+impl Query {
+    /// Parse the query string. The parameters below are the whole allowlist: an unknown, repeated, empty,
+    /// overlong or malformed one is an error, never ignored.
+    pub(crate) fn parse(pairs: Vec<(String, String)>) -> Result<Self, String> {
+        let mut q = Self {
+            page: 1,
+            per_page: caravel_core::DEFAULT_PER_PAGE,
+            username: None,
+            model: None,
+            event: None,
+            from: None,
+            to: None,
+        };
+        let mut seen = BTreeSet::new();
+        for (name, value) in pairs {
+            match name.as_str() {
+                "page" => q.page = positive(&name, &value, u64::MAX)?,
+                "per_page" => q.per_page = positive(&name, &value, caravel_core::MAX_PER_PAGE)?,
+                "username" => q.username = Some(text(&name, value.clone(), MAX_USERNAME_CHARS)?),
+                "model" => q.model = Some(text(&name, value.clone(), MAX_MODEL_CHARS)?),
+                "event" => q.event = Some(text(&name, value.clone(), MAX_EVENT_CHARS)?),
+                "from" | "to" => {
+                    let at = DateTimeWithTimeZone::parse_from_rfc3339(&value).map_err(|_| {
+                        format!(
+                            "{name} must be an RFC 3339 time with an offset, such as 2026-01-31T09:00:00Z"
+                        )
+                    })?;
+                    // Entries carry whole seconds: the first one at or after `from`, the last one at or before `to`.
+                    if name == "from" {
+                        q.from = Some(at.timestamp() + i64::from(at.timestamp_subsec_nanos() > 0));
+                    } else {
+                        q.to = Some(at.timestamp());
+                    }
+                }
+                _ => {
+                    return Err("unknown query parameter; the audit log supports page, per_page, username, \
+                                model, event, from and to"
+                        .into());
+                }
+            }
+            if !seen.insert(name.clone()) {
+                return Err(format!("{name} may be supplied only once"));
+            }
+        }
+        if q.from.zip(q.to).is_some_and(|(from, to)| from > to) {
+            return Err("from must not be later than to".into());
+        }
+        Ok(q)
+    }
+
+    fn condition(&self) -> Condition {
+        use entity::Column;
+        Condition::all()
+            .add_option(self.username.as_deref().map(|v| Column::Username.eq(v)))
+            .add_option(self.model.as_deref().map(|v| Column::ModelSlug.eq(v)))
+            .add_option(self.event.as_deref().map(|v| Column::Event.eq(v)))
+            .add_option(self.from.map(|v| Column::At.gte(v)))
+            .add_option(self.to.map(|v| Column::At.lte(v)))
+    }
+}
+
+fn positive(name: &str, value: &str, max: u64) -> Result<u64, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|n| (1..=max).contains(n))
+        .ok_or_else(|| format!("{name} must be a positive integer within range"))
+}
+
+/// Control characters are refused rather than searched for: PostgreSQL cannot even be asked about a NUL.
+fn text(name: &str, value: String, max: usize) -> Result<String, String> {
+    if value.is_empty() || value.chars().count() > max || value.chars().any(char::is_control) {
+        return Err(format!("{name} must be 1 to {max} characters without control characters"));
+    }
+    Ok(value)
+}
+
+/// One page, newest first, and the number of entries matching the filters. `None`: the page number is beyond
+/// what the database can address.
 pub(crate) async fn list(
     db: &DatabaseConnection,
-    page: u64,
-    per_page: u64,
-) -> Result<(Vec<entity::Model>, u64), DbErr> {
-    let paginator = entity::Entity::find().order_by_desc(entity::Column::Id).paginate(db, per_page);
-    let total = paginator.num_items().await?;
-    Ok((paginator.fetch_page(page.saturating_sub(1)).await?, total))
+    query: &Query,
+) -> Result<Option<(Vec<entity::Model>, u64)>, DbErr> {
+    let Some(offset) = (query.page - 1).checked_mul(query.per_page).filter(|o| *o <= i64::MAX as u64) else {
+        return Ok(None);
+    };
+    let select = entity::Entity::find().filter(query.condition());
+    let total = select.clone().count(db).await?;
+    let rows = select.order_by_desc(entity::Column::Id).limit(query.per_page).offset(offset).all(db).await?;
+    Ok(Some((rows, total)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(items: &[(&str, &str)]) -> Result<Query, String> {
+        Query::parse(items.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect())
+    }
+
+    #[test]
+    fn time_bounds_are_inclusive_whole_seconds_in_any_offset() {
+        let q = parse(&[("from", "1970-01-01T00:00:10Z"), ("to", "1970-01-01T01:00:20+01:00")]).unwrap();
+        assert_eq!((q.from, q.to), (Some(10), Some(20)));
+        // An entry stamped 10 is not at or after 10.5, and one stamped 20 is at or before 20.5.
+        let q = parse(&[("from", "1970-01-01T00:00:10.5Z"), ("to", "1970-01-01T00:00:20.5Z")]).unwrap();
+        assert_eq!((q.from, q.to), (Some(11), Some(20)));
+    }
+
+    #[test]
+    fn lengths_are_counted_in_characters() {
+        assert!(parse(&[("username", &"é".repeat(MAX_USERNAME_CHARS))]).is_ok());
+        assert!(parse(&[("username", &"é".repeat(MAX_USERNAME_CHARS + 1))]).is_err());
+    }
 }

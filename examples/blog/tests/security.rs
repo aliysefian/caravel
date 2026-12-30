@@ -923,3 +923,217 @@ async fn hostile_comment_forms_are_refused_and_nothing_is_stored() {
     assert!(!page.html().contains("<script"), "{}", page.html());
     assert_eq!(page.html().matches("&lt;script&gt;alert(1)").count(), 2);
 }
+
+const MATCHING: &str = "/admin/api/models/posts/records/bulk/matching";
+
+#[tokio::test]
+async fn bulk_operations_on_every_match_refuse_hostile_queries_and_missing_preconditions() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    for title in ["100% sure", "a_b", "plain"] {
+        app.post(POSTS, json!({"title": title, "content": "c", "published": false}), Some(&s)).await;
+    }
+    let tag = app.etag(MATCHING, &s).await;
+    let changes = || Some(json!({"changes": {"published": true}}));
+
+    // Outside the list's allowlist, malformed, or meaningless for a whole set: refused, not ignored, because
+    // an ignored filter would widen the set.
+    let long = format!("q={}", "x".repeat(501));
+    let many = (0..51).map(|_| "filter.published=true").collect::<Vec<_>>().join("&");
+    for bad in [
+        "filter.title=plain",
+        "filter.content=c",
+        "filter.nope=1",
+        "filter.=1",
+        "filter.published=maybe",
+        "filter.published=",
+        "filter.published__gte=true",
+        "filter.published%27%20OR%201=1",
+        "Q=plain",
+        "search=plain",
+        "q=plain&q=sure",
+        "q=%00",
+        "page=1",
+        "per_page=1",
+        "sort=id",
+        "ids=1",
+        &long,
+        &many,
+    ] {
+        let uri = format!("{MATCHING}?{bad}");
+        for (m, body) in [(Method::GET, None), (Method::PATCH, changes()), (Method::DELETE, None)] {
+            let r = app.send(m.clone(), &uri, body, Some(&s), &[("if-match", &tag)]).await;
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{m} {bad}: {:?}", r.body);
+        }
+    }
+    // SQL and LIKE metacharacters are text to search for.
+    for (q, count) in [("%25", 0), ("_", 0), ("%27%20OR%201=1%20--", 0), ("%22%20OR%20%22", 0), ("plain", 1)]
+    {
+        let r = app.get(&format!("{MATCHING}?q={q}"), Some(&s)).await;
+        assert_eq!((r.status, &r.body), (StatusCode::OK, &json!({"count": count})), "{q}");
+    }
+
+    // The precondition is mandatory and strict.
+    for (m, body) in [(Method::PATCH, changes()), (Method::DELETE, None)] {
+        let r = app.send(m.clone(), MATCHING, body.clone(), Some(&s), &[]).await;
+        assert_eq!(r.status, StatusCode::PRECONDITION_REQUIRED, "{m}");
+        for bad in ["*", "abc", "\"\"", &format!("{tag}, {tag}")] {
+            let r = app.send(m.clone(), MATCHING, body.clone(), Some(&s), &[("if-match", bad)]).await;
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{m} {bad}");
+        }
+        // The ETag of another set, or of a record.
+        let other = app.etag(&format!("{MATCHING}?q=plain"), &s).await;
+        let record = app.etag(&format!("{POSTS}/1"), &s).await;
+        for wrong in [other, record] {
+            let r = app.send(m.clone(), MATCHING, body.clone(), Some(&s), &[("if-match", &wrong)]).await;
+            assert_eq!(r.status, StatusCode::PRECONDITION_FAILED, "{m}");
+        }
+    }
+    // The body is the allowlisted partial update and nothing else.
+    for (body, status) in [
+        (json!({"changes": {}}), StatusCode::BAD_REQUEST),
+        (json!({}), StatusCode::BAD_REQUEST),
+        (json!({"changes": {"published": true}, "items": []}), StatusCode::BAD_REQUEST),
+        (json!({"changes": {"id": 7}}), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({"changes": {"title": "x".repeat(201)}}), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let r = app.send(Method::PATCH, MATCHING, Some(body.clone()), Some(&s), &[("if-match", &tag)]).await;
+        assert_eq!(r.status, status, "{body}: {:?}", r.body);
+    }
+    assert_eq!(app.etag(MATCHING, &s).await, tag, "nothing was written");
+}
+
+#[tokio::test]
+async fn bulk_operations_on_every_match_need_a_session_csrf_and_both_grants() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    app.post(POSTS, json!({"title": "secret plan", "content": "c", "published": false}), Some(&s)).await;
+    let tag = app.etag(MATCHING, &s).await;
+    let writes = || [(Method::PATCH, Some(json!({"changes": {"published": true}}))), (Method::DELETE, None)];
+
+    assert_eq!(app.get(MATCHING, None).await.status, StatusCode::UNAUTHORIZED);
+    let wrong = common::Session { cookie: s.cookie.clone(), csrf: "0".repeat(64) };
+    for (m, body) in writes() {
+        let with = [("if-match", &*tag)];
+        let r = app.send(m.clone(), MATCHING, body.clone(), None, &with).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{m}");
+        let r = app.send(m.clone(), MATCHING, body.clone(), Some(&wrong), &with).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "wrong token: {m}");
+        let r = app.send_cookie_only(m.clone(), MATCHING, body.clone(), &s.cookie, &with).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "missing token: {m}");
+        let r = app
+            .send(m.clone(), MATCHING, body, Some(&s), &[("if-match", &tag), ("origin", "http://evil.test")])
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "foreign origin: {m}");
+    }
+
+    // Grants: (held, GET, PATCH, DELETE). Without `view` the set must not even be countable: the search would
+    // answer questions about records the caller cannot read.
+    let (ok, no, hidden) = (StatusCode::OK, StatusCode::FORBIDDEN, StatusCode::NOT_FOUND);
+    for (name, held, expected) in [
+        ("nobody", vec![], [hidden, hidden, hidden]),
+        ("viewer", vec![Action::View], [ok, no, no]),
+        ("changer", vec![Action::Change, Action::Delete], [hidden, hidden, hidden]),
+        ("editor", vec![Action::View, Action::Change], [ok, ok, no]),
+    ] {
+        let u = app.restricted_session(name).await;
+        permissions::grant(&app.db, name, "posts", &held).await.unwrap();
+        let uri = format!("{MATCHING}?q=secret");
+        assert_eq!(app.get(&uri, Some(&u)).await.status, expected[0], "{name}: GET");
+        for ((m, body), expected) in writes().into_iter().zip(&expected[1..]) {
+            let r = app.send(m.clone(), &uri, body, Some(&u), &[("if-match", &tag)]).await;
+            assert_eq!(r.status, *expected, "{name}: {m}: {:?}", r.body);
+        }
+    }
+    assert_eq!(app.get(&format!("{MATCHING}?q=secret"), Some(&s)).await.body["count"], 1);
+}
+
+#[tokio::test]
+async fn failed_audit_insert_rolls_back_bulk_operations_on_every_match() {
+    use sea_orm::ConnectionTrait;
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    for title in ["one", "two"] {
+        app.post(POSTS, json!({"title": title, "content": "c", "published": false}), Some(&s)).await;
+    }
+    let tag = app.etag(MATCHING, &s).await;
+    app.db.execute_unprepared("DROP TABLE admin_audit_log").await.unwrap();
+    for (m, body) in [(Method::PATCH, Some(json!({"changes": {"published": true}}))), (Method::DELETE, None)]
+    {
+        let r = app.send(m.clone(), MATCHING, body, Some(&s), &[("if-match", &tag)]).await;
+        assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR, "{m}");
+    }
+    assert_eq!(app.etag(MATCHING, &s).await, tag, "both records are as they were");
+}
+
+#[tokio::test]
+async fn audit_filters_refuse_unknown_repeated_and_malformed_parameters() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    // A failed login records whatever username was tried.
+    for name in ["100%", "a_b", "' OR 1=1 --"] {
+        app.login_as(name, "wrong password", "127.0.0.9:1").await;
+    }
+    let long = |name: &str, n: usize| format!("{name}={}", "x".repeat(n));
+    for bad in [
+        "actor=admin",
+        "user=admin",
+        "Username=admin",
+        "filter.username=admin",
+        "username__gte=a",
+        "detail=x",
+        "sort=at",
+        "q=x",
+        "username=admin&username=bob",
+        "event=login&event=login",
+        "page=1&page=2",
+        "from=2026-01-01T00:00:00Z&from=2026-01-01T00:00:00Z",
+        "username=",
+        "model=",
+        "event=",
+        "from=",
+        "username=%00",
+        "event=a%0Ab",
+        &long("username", 151),
+        &long("model", 101),
+        &long("event", 41),
+        "from=yesterday",
+        "from=1700000000",
+        "from=2026-01-01",
+        "from=2026-01-01T00:00:00",
+        "from=2026-01-01T00:00:00+03:30", // the plus sign must be percent-encoded
+        "from=2026-02-30T00:00:00Z",
+        "to=2026-01-01T00:00:00Z%27%20OR%201=1",
+        "from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z",
+        "page=0",
+        "page=-1",
+        "page=18446744073709551615",
+        "page=99999999999999999999",
+        "per_page=101",
+    ] {
+        let r = app.get(&format!("/admin/api/audit?{bad}"), Some(&s)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {:?}", r.body);
+        assert_eq!(r.body["error"]["code"], "bad_request");
+    }
+    // Metacharacters are compared as text: each finds its own entry and no other.
+    for (value, total) in [
+        ("100%25", 1),
+        ("a_b", 1),
+        ("%27%20OR%201=1%20--", 1),
+        ("%25", 0),
+        ("_", 0),
+        ("%27;DROP%20TABLE%20x", 0),
+    ] {
+        let r = app.get(&format!("/admin/api/audit?username={value}"), Some(&s)).await;
+        assert_eq!((r.status, &r.body["total"]), (StatusCode::OK, &json!(total)), "{value}");
+    }
+
+    // The rule for the page itself: superusers only, whatever the filters, and before they are looked at.
+    let u = app.restricted_session("viewer").await;
+    permissions::grant(&app.db, "viewer", "posts", &[Action::View]).await.unwrap();
+    for query in ["username=viewer", "bogus=1"] {
+        let uri = format!("/admin/api/audit?{query}");
+        assert_eq!(app.get(&uri, Some(&u)).await.status, StatusCode::FORBIDDEN, "{query}");
+        assert_eq!(app.get(&uri, None).await.status, StatusCode::UNAUTHORIZED, "{query}");
+    }
+}

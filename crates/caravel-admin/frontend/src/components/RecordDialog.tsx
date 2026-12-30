@@ -5,10 +5,12 @@ import {
   ApiRequestError,
   isConflict,
   NON_FIELD,
-  type FieldMeta,
   type ModelMeta,
   type RecordData,
+  type Versioned,
 } from '@/api'
+import { FileFields, FileLink } from '@/components/FileFields'
+import { MergePanel } from '@/components/MergePanel'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -20,65 +22,16 @@ import { Label } from '@/components/ui/label'
 import { RelatedField } from '@/components/RelatedField'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { compare, initial, isFile, mergedValues, toPayload, type Choices, type FormValues } from '@/lib/recordForm'
 
-type FormValues = Record<string, string | boolean>
-
-function localDateTime(raw: unknown): string {
-  const parsed = new Date(String(raw))
-  if (Number.isNaN(parsed.getTime())) return String(raw)
-  const shifted = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000)
-  return shifted.toISOString().slice(0, 16)
-}
-
-function initial(fields: FieldMeta[], record: RecordData | null): FormValues {
-  const v: FormValues = {}
-  for (const f of fields) {
-    const raw = record?.[f.name]
-    v[f.name] = f.kind === 'boolean'
-      ? raw === true
-      : raw === null || raw === undefined
-        ? ''
-        : f.kind === 'json'
-          ? JSON.stringify(raw, null, 2)
-          : f.kind === 'datetime'
-            ? localDateTime(raw)
-            : String(raw)
-  }
-  return v
-}
-
-/** Convert form state to a JSON payload; the server remains the authority on validity. */
-function toPayload(fields: FieldMeta[], values: FormValues): RecordData {
-  const out: RecordData = {}
-  for (const f of fields) {
-    const v = values[f.name]
-    if (f.kind === 'boolean') {
-      out[f.name] = v === true
-    } else if (v === '') {
-      if (f.nullable) out[f.name] = null
-      else if (f.kind !== 'integer') out[f.name] = '' // let the server say "blank"
-      // empty non-nullable integer: omit so the server reports "required"
-    } else if (f.kind === 'integer') {
-      out[f.name] = Number(v)
-    } else if (f.kind === 'json') {
-      try {
-        out[f.name] = JSON.parse(String(v))
-      } catch {
-        out[f.name] = v
-      }
-    } else if (f.kind === 'datetime') {
-      out[f.name] = new Date(String(v)).toISOString()
-    } else {
-      out[f.name] = v
-    }
-  }
-  return out
-}
+const isGone = (e: unknown) => e instanceof ApiRequestError && e.status === 404
+const focusOnMount = (element: HTMLElement | null) => element?.focus()
 
 /**
  * Create (record === null) or edit a record. Editing always loads the *current*
  * version first and sends its ETag back, so a save can never silently overwrite
- * a change someone else made in the meantime.
+ * a change someone else made in the meantime. When someone did, the form shows
+ * how the versions differ and continues from the current one.
  */
 export function RecordDialog({
   model,
@@ -109,6 +62,8 @@ export function RecordDialog({
     enabled: !isNew,
     staleTime: 0,
     gcTime: 0,
+    // The form takes over from here; a version loaded behind its back would help nobody.
+    refetchOnReconnect: false,
   })
 
   return (
@@ -129,31 +84,34 @@ export function RecordDialog({
             <Skeleton className="h-9" />
             <Skeleton className="h-24" />
           </div>
-        ) : current.isError ? (
+        ) : current.data === undefined ? (
           <Alert variant="destructive" role="alert">
             <AlertDescription>
-              {current.error instanceof ApiRequestError && current.error.status === 404
+              {isGone(current.error)
                 ? 'This record no longer exists. It may have been deleted.'
-                : `Could not load the record. ${current.error.message}`}
+                : `Could not load the record. ${current.error?.message}`}
             </AlertDescription>
           </Alert>
         ) : (
-          // key: when "Load latest version" refetches, the form is rebuilt from the new data.
           readOnly ? (
             <div className="grid gap-3">
               <dl className="grid gap-3">
                 {model.fields.map((field) => (
                   <div key={field.name} className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-3 text-sm">
                     <dt className="text-muted-foreground">{field.label}</dt>
-                    <dd className="min-w-0 break-words">{String(current.data.record[field.name] ?? '—')}</dd>
+                    <dd className="min-w-0 break-words">
+                      {isFile(field) && current.data.record[field.name] != null
+                        ? <FileLink slug={model.slug} id={id} field={field} value={current.data.record[field.name]} />
+                        : String(current.data.record[field.name] ?? '—')}
+                    </dd>
                   </div>
                 ))}
               </dl>
               <Button type="button" variant="outline" onClick={onClose}>Close</Button>
             </div>
           ) : (
-            <RecordForm key={current.data.etag} model={model} loaded={current.data} onClose={onClose}
-              onRequestClose={requestClose} onDirtyChange={setDirty} onReload={() => current.refetch()} />
+            <RecordForm model={model} loaded={current.data} onClose={onClose}
+              onRequestClose={requestClose} onDirtyChange={setDirty} />
           )
         )}
       </DialogContent>
@@ -179,29 +137,37 @@ function RecordForm({
   onClose,
   onRequestClose,
   onDirtyChange,
-  onReload,
 }: {
   model: ModelMeta
-  loaded: { record: RecordData; etag: string } | null
+  loaded: Versioned | null
   onClose: () => void
   onRequestClose: () => void
   onDirtyChange: (dirty: boolean) => void
-  onReload?: () => void
 }) {
   const qc = useQueryClient()
   const models = useQuery({ queryKey: ['models'], queryFn: api.models })
   const editable = model.fields.filter((f) => f.editable)
   const pk = model.fields.find((f) => f.primary_key)!.name
+  /** The version the form edits, and whose ETag a save sends. A merge replaces it with the current one. */
+  const [base, setBase] = useState(loaded)
   const [values, setValues] = useState<FormValues>(() => initial(editable, loaded?.record ?? null))
-  const baseline = initial(editable, loaded?.record ?? null)
+  const [merge, setMerge] = useState<{ latest: Versioned; choices: Choices } | null>(null)
+  const [merged, setMerged] = useState(false)
+  const baseline = initial(editable, base?.record ?? null)
   const dirty = Object.keys(baseline).some((key) => values[key] !== baseline[key])
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
 
+  const files = model.fields.filter(isFile)
+  /** A file was refused because of someone else's change: the same situation as a refused save. */
+  const [fileConflict, setFileConflict] = useState(false)
+
+  const latest = useMutation({ mutationFn: () => api.get(model.slug, base!.record[pk]) })
+  const startMerge = () => latest.mutate(undefined, { onSuccess: (current) => setMerge({ latest: current, choices: {} }) })
   const save = useMutation({
     mutationFn: () => {
-      const payload = toPayload(editable, values)
-      return loaded
-        ? api.update(model.slug, loaded.record[pk], payload, loaded.etag).then(() => undefined)
+      const payload = toPayload(editable, values, base?.record ?? null)
+      return base
+        ? api.update(model.slug, base.record[pk], payload, base.etag).then(() => undefined)
         : api.create(model.slug, payload).then(() => undefined)
     },
     onSuccess: async () => {
@@ -211,11 +177,40 @@ function RecordForm({
       ])
       onClose()
     },
+    onError: (error) => {
+      if (isConflict(error)) startMerge()
+    },
   })
+  /** Continue from the current version with `next` in the form. */
+  const rebase = (current: Versioned, next: FormValues) => {
+    setBase(current)
+    setValues(next)
+    setMerge(null)
+    setFileConflict(false)
+    save.reset()
+    latest.reset()
+  }
+  /** Discards what the user entered, so only on request. */
+  const loadLatest = () => latest.mutate(undefined, {
+    onSuccess: (current) => {
+      rebase(current, initial(editable, current.record))
+      setMerged(false)
+    },
+    // Deleted meanwhile: back to the form, which still holds what the user entered.
+    onError: (error) => { if (isGone(error)) setMerge(null) },
+  })
+  const diffs = merge ? compare(model.fields, base!.record, values, merge.latest.record) : []
+  const unsettled = diffs.some((d) => d.outcome === 'conflict' && !merge?.choices[d.field.name])
+  const finishMerge = () => {
+    if (!merge || unsettled) return
+    rebase(merge.latest, mergedValues(editable, values, merge.latest.record, diffs, merge.choices))
+    setMerged(true)
+  }
 
-  const conflict = isConflict(save.error)
+  const gone = base !== null && (isGone(save.error) || isGone(latest.error))
+  const conflict = (isConflict(save.error) || fileConflict) && !gone
   const errors = save.error instanceof ApiRequestError ? save.error.fields : {}
-  const generalMessages = conflict
+  const generalMessages = conflict || gone
     ? []
     : [
         ...(errors[NON_FIELD] ?? []),
@@ -227,7 +222,8 @@ function RecordForm({
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    if (merge) finishMerge()
+    else save.mutate()
   }
   const set = (name: string, v: string | boolean) => setValues((s) => ({ ...s, [name]: v }))
 
@@ -235,21 +231,37 @@ function RecordForm({
     <form onSubmit={submit} onKeyDown={(e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
-        if (!save.isPending) save.mutate()
+        if (!save.isPending && !latest.isPending && !merge && !gone) save.mutate()
       }
     }} className="grid gap-4" noValidate>
+      {gone && (
+        <Alert variant="destructive" role="alert" data-testid="gone-alert">
+          <AlertDescription>
+            This {model.verbose_name.toLowerCase()} no longer exists, or you can no longer open it. Your changes cannot
+            be saved. They are still below, so that you can copy them.
+          </AlertDescription>
+        </Alert>
+      )}
       {conflict && (
         <Alert variant="destructive" role="alert" data-testid="conflict-alert">
           <AlertDescription className="grid gap-2">
             <span>
               Someone else changed this {model.verbose_name.toLowerCase()} after you opened it. Your changes were
-              not saved.
+              not saved; they are still here.{' '}
+              {latest.isError
+                ? `The current version could not be loaded. ${latest.error.message}`
+                : merge
+                  ? 'Combine them below, or load the latest version and discard them.'
+                  : 'Loading the current version…'}
             </span>
-            {onReload && (
-              <Button type="button" variant="outline" size="sm" className="w-fit" onClick={onReload}>
+            <div className="flex flex-wrap gap-2">
+              {latest.isError && !merge && (
+                <Button type="button" variant="outline" size="sm" onClick={startMerge}>Try again</Button>
+              )}
+              <Button type="button" variant="outline" size="sm" onClick={loadLatest}>
                 Load latest version
               </Button>
-            )}
+            </div>
           </AlertDescription>
         </Alert>
       )}
@@ -263,7 +275,15 @@ function RecordForm({
         </Alert>
       )}
 
-      {editable.map((f) => {
+      {merged && !merge && (
+        <p ref={focusOnMount} tabIndex={-1} className="rounded-md border p-3 text-sm outline-none" data-testid="merged-note">
+          Your changes are combined with the current version. Nothing is saved yet: check the fields, then save.
+        </p>
+      )}
+      {merge ? (
+        <MergePanel diffs={diffs} choices={merge.choices} models={models.data?.models ?? []}
+          onChoose={(field, side) => setMerge({ ...merge, choices: { ...merge.choices, [field]: side } })} />
+      ) : editable.map((f) => {
         const id = `field-${f.name}`
         const errId = `${id}-error`
         const fieldErrors = errors[f.name]
@@ -344,13 +364,33 @@ function RecordForm({
         )
       })}
 
+      {files.length > 0 && !merge && (base === null ? (
+        <p className="text-sm text-muted-foreground">
+          {files.map((f) => f.label).join(' and ')}: save the {model.verbose_name.toLowerCase()} first, then open it
+          again to add files.
+        </p>
+      ) : (
+        <FileFields slug={model.slug} id={base.record[pk]} fields={files} version={base}
+          disabled={save.isPending || latest.isPending || gone || conflict}
+          onSaved={(next) => {
+            // Only the file differs from the version the form edits, so what the user entered stays as it is.
+            setBase(next)
+            void qc.invalidateQueries({ queryKey: ['records', model.slug] })
+          }}
+          onConflict={() => { setFileConflict(true); startMerge() }} />
+      ))}
+
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onRequestClose} disabled={save.isPending}>
           Cancel
         </Button>
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save'}
-        </Button>
+        {merge ? (
+          <Button type="submit" disabled={unsettled}>Continue with these values</Button>
+        ) : (
+          <Button type="submit" disabled={save.isPending || latest.isPending || gone}>
+            {save.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        )}
       </DialogFooter>
     </form>
   )

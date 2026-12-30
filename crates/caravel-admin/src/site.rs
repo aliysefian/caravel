@@ -7,7 +7,8 @@ use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::get;
 use caravel_core::{ModelAdapter, ModelMeta};
-use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter, apply_base_layers};
+use caravel_http::media::Storage;
+use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter, apply_base_layers_with_uploads};
 use sea_orm::DatabaseConnection;
 use utoipa_swagger_ui::{Config, SwaggerUi};
 
@@ -20,21 +21,37 @@ use crate::{AdminConfig, api, assets};
 pub enum RegisterError {
     #[error("a model with slug '{0}' is already registered")]
     DuplicateSlug(&'static str),
+    #[error("model '{0}' has file fields: call `AdminSite::with_media` before registering it")]
+    NoMediaStorage(&'static str),
 }
 
 /// The explicit, application-owned model registry.
 ///
 /// There is no global state: build a site, register models, mount the router.
 ///
-/// ```ignore
+/// ```
+/// # mod post {
+/// #     use caravel_orm::sea_orm::entity::prelude::*;
+/// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel, caravel_orm::AdminModel)]
+/// #     #[sea_orm(table_name = "posts")]
+/// #     #[admin(name = "Post", slug = "posts")]
+/// #     pub struct Model { #[sea_orm(primary_key)] pub id: i32, #[admin(max_length = 200)] pub title: String }
+/// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
+/// #     impl ActiveModelBehavior for ActiveModel {}
+/// # }
+/// # use caravel_admin::{AdminConfig, AdminSite, RegisterError};
+/// # use caravel_orm::SeaAdapter;
+/// # fn router(db: caravel_orm::sea_orm::DatabaseConnection) -> Result<axum::Router, RegisterError> {
 /// let site = AdminSite::new(db.clone(), AdminConfig::default())
 ///     .register(SeaAdapter::<post::Model>::new(db.clone()))?;
 /// let app = site.router();
+/// # Ok(app) }
 /// ```
 pub struct AdminSite {
     db: DatabaseConnection,
     models: Vec<Arc<dyn ModelAdapter>>,
     config: AdminConfig,
+    media: Option<Arc<dyn Storage>>,
 }
 
 /// Read-only model information used by project tooling such as `makemigrations`.
@@ -59,6 +76,8 @@ pub struct Inner {
     /// Budget for the password-reset endpoints (`POST /admin/api/password-resets`
     /// issuance and `POST /admin/api/reset-password` exchange), per client address.
     pub reset_limiter: Arc<dyn RateLimit>,
+    /// Where the files of file and image fields are kept ([`AdminSite::with_media`]).
+    pub media: Option<Arc<dyn Storage>>,
 }
 
 /// The admin's shared state: [`Inner`] behind an `Arc`.
@@ -66,7 +85,14 @@ pub type AdminState = Arc<Inner>;
 
 impl AdminSite {
     pub fn new(db: DatabaseConnection, config: AdminConfig) -> Self {
-        Self { db, models: vec![], config }
+        Self { db, models: vec![], config, media: None }
+    }
+
+    /// Where uploaded files are kept, for models with `#[admin(file)]` or `#[admin(image)]` fields. Give the REST
+    /// API the same storage.
+    pub fn with_media(mut self, storage: Arc<dyn Storage>) -> Self {
+        self.media = Some(storage);
+        self
     }
 
     /// Expose a model in the admin. Registration order is navigation order.
@@ -74,6 +100,9 @@ impl AdminSite {
         let slug = adapter.meta().slug;
         if self.models.iter().any(|m| m.meta().slug == slug) {
             return Err(RegisterError::DuplicateSlug(slug));
+        }
+        if self.media.is_none() && adapter.meta().fields.iter().any(|f| f.kind.is_file()) {
+            return Err(RegisterError::NoMediaStorage(slug));
         }
         self.models.push(Arc::new(adapter));
         Ok(self)
@@ -139,6 +168,7 @@ impl AdminSite {
             user_limiter: limiter(c, "login:user", c.login_attempts_per_user),
             token_limiter: limiter(c, "token", c.login_attempts_per_ip),
             reset_limiter: limiter(c, "reset", c.login_attempts_per_ip),
+            media: self.media,
             db: self.db,
             models: self.models,
             config: self.config,
@@ -159,7 +189,7 @@ impl AdminSite {
             .into();
         let docs = docs.layer(axum::middleware::from_fn(docs_csp));
 
-        apply_base_layers(router.merge(docs))
+        apply_base_layers_with_uploads(router.merge(docs), crate::files::upload_routes())
     }
 }
 

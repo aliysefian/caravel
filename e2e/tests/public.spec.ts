@@ -75,6 +75,31 @@ test('a visitor reads a post and comments, with mistakes explained', async ({ pa
   expect(blocked).toEqual([])
 })
 
+test('static files are kept by their hash, and an SVG is an image but not a page', async ({ page }) => {
+  const blocked = problems(page)
+  await page.goto('/')
+  const css = await page.locator('link[rel=stylesheet]').getAttribute('href')
+  expect(css).toMatch(/^\/static\/blog\.[0-9a-f]{12}\.css$/)
+  const response = await page.request.get(css!)
+  expect(response.headers()['cache-control']).toBe('public, max-age=31536000, immutable')
+
+  const icon = await page.locator('link[rel=icon]').getAttribute('href')
+  const width = await page.evaluate(async (src) => {
+    const image = new Image()
+    image.src = src
+    await image.decode()
+    return image.naturalWidth
+  }, icon!)
+  expect(width).toBeGreaterThan(0)
+  expect(blocked).toEqual([])
+  // Opened by itself it is downloaded, so a script in it would have nowhere to run.
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.goto(icon!).catch((e: Error) => expect(e.message).toContain('Download is starting')),
+  ])
+  expect(download.suggestedFilename()).toMatch(/^icon\.[0-9a-f]{12}\.svg$/)
+})
+
 test('a signed-in visitor comments under the username with the CSRF token of the page', async ({ page }) => {
   await login(page)
   await page.goto(postUrl)

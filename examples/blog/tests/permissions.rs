@@ -99,7 +99,7 @@ async fn export_requires_the_view_grant() {
     permissions::grant(&app.db, "viewer", "posts", &[Action::View]).await.unwrap();
     let r = app.get("/admin/api/models/posts/export", Some(&viewer)).await;
     assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.body.as_str().unwrap(), "id,title,content,published\r\n1,t,c,true\r\n");
+    assert_eq!(r.body.as_str().unwrap(), "id,title,content,published,cover,attachment\r\n1,t,c,true,,\r\n");
     assert_eq!(
         app.get("/admin/api/models/posts/export?filter.title=x", Some(&viewer)).await.status,
         StatusCode::BAD_REQUEST

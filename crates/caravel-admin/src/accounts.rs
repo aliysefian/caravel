@@ -13,7 +13,7 @@ use sea_orm::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::api::if_match;
+use crate::api::{check_budget, if_match};
 use crate::audit::{self, Actor};
 use crate::auth::{self, session, user};
 use crate::permissions::{self, Action};
@@ -34,7 +34,7 @@ fn internal(error: impl std::fmt::Display) -> ApiError {
     ApiError::Internal
 }
 
-fn superuser(auth: &Authed) -> Result<(), ApiError> {
+pub(crate) fn superuser(auth: &Authed) -> Result<(), ApiError> {
     if auth.perms.is_superuser() {
         Ok(())
     } else {
@@ -55,8 +55,10 @@ async fn details(db: &impl sea_orm::ConnectionTrait, u: &user::Model) -> Result<
         .await
         .map_err(internal)?;
     let grants: Vec<_> = rows.into_iter().map(|r| json!({"model":r.model_slug,"action":r.action})).collect();
+    let totp = crate::totp::find_active(db, u.id).await.map_err(internal)?;
     Ok(json!({"id":u.id,"username":u.username,"is_active":u.is_active,
-        "is_staff":u.is_staff,"is_superuser":u.is_superuser,"created_at":u.created_at,"grants":grants}))
+        "is_staff":u.is_staff,"is_superuser":u.is_superuser,"totp_enabled":totp.is_some(),
+        "created_at":u.created_at,"grants":grants}))
 }
 
 fn version(u: &user::Model, details: &Value) -> String {
@@ -66,6 +68,14 @@ fn version(u: &user::Model, details: &Value) -> String {
     fields.insert("account".into(), details.clone());
     fields.insert("secret".into(), json!(u.password_hash));
     caravel_core::etag(&fields)
+}
+
+/// The ETag of `GET /users/{id}`, unquoted.
+pub(crate) async fn current_version(
+    db: &impl sea_orm::ConnectionTrait,
+    u: &user::Model,
+) -> Result<String, ApiError> {
+    Ok(version(u, &details(db, u).await?))
 }
 
 fn response(u: &user::Model, details: Value) -> Response {
@@ -213,6 +223,10 @@ async fn update_user(
     let mut active = u.clone().into_active_model();
     active.is_active = Set(body.is_active);
     let updated = active.update(&txn).await.map_err(internal)?;
+    if !body.is_active {
+        // Refused while inactive anyway; this keeps an unfinished login from working after a quick reactivation.
+        crate::totp::end_challenges(&txn, id).await.map_err(internal)?;
+    }
     permissions::entity::Entity::delete_many()
         .filter(permissions::entity::Column::UserId.eq(id))
         .exec(&txn)
@@ -256,26 +270,33 @@ struct PasswordReset {
     new_password: String,
 }
 
+/// Check the signed-in account's password again, before a change that a session alone must not make.
+///
+/// Bounds the Argon2id verification cost per account (M6-02 audit): a stolen session must not
+/// become an unlimited password-guessing oracle, and every guess costs a full hash. Same budget
+/// and window as login, keyed per user, cleared on success.
+pub(crate) async fn confirm_password(
+    state: &AdminState,
+    auth: &Authed,
+    password: String,
+) -> Result<(), ApiError> {
+    let key = format!("pw:{}", auth.user.id);
+    check_budget(&*state.user_limiter, &key).await?;
+    if !verify(password, auth.user.password_hash.clone()).await? {
+        return Err(ApiError::Forbidden("Current password is incorrect."));
+    }
+    state.user_limiter.reset(&key).await;
+    Ok(())
+}
+
 async fn change_password(
     State(state): State<AdminState>,
     auth: Authed,
     headers: HeaderMap,
     ApiJson(body): ApiJson<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
-    // Bound the Argon2id verification cost per account (M6-02 audit): a stolen session must not
-    // become an unlimited password-guessing oracle, and every guess costs a full hash. Same budget
-    // and window as login, keyed per user, cleared on success.
-    let pw_key = format!("pw:{}", auth.user.id);
-    state
-        .user_limiter
-        .check(&pw_key)
-        .await
-        .map_err(|retry| ApiError::TooManyRequests { retry_after_secs: retry.as_secs().max(1) })?;
     let expected = if_match(&headers)?;
-    if !verify(body.current_password, auth.user.password_hash.clone()).await? {
-        return Err(ApiError::Forbidden("Current password is incorrect."));
-    }
-    state.user_limiter.reset(&pw_key).await;
+    confirm_password(&state, &auth, body.current_password).await?;
     change_secret(&state, &auth, auth.user.id, expected, body.new_password, "password_changed").await
 }
 

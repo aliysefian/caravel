@@ -26,6 +26,8 @@ implemented and covered by the tests named; the limitations are real.
 | Per-model permissions; 404/403 distinction; superuser-only audit log; live grant/revoke | `blog/tests/permissions.rs` |
 | Audit trail of logins and writes, with no secrets | `permissions.rs::audit_log_records_who_did_what_without_secrets`, `cli.rs` |
 | Lost-update protection (mandatory `If-Match`, atomic conditional write) | `blog/tests/concurrency.rs`, `orm/tests/crud.rs` |
+| Bulk operations on every match: allowlisted query, at most 100 records, `If-Match` on the whole set, both grants, row policy | `security.rs::bulk_operations_on_every_match_*`, `api.rs::more_matches_than_the_bound_are_refused_not_truncated`, `concurrency.rs::a_set_that_changed_since_it_was_counted_is_left_alone`, `row_policy.rs::bulk_operations_on_every_match_never_reach_hidden_notes` |
+| Audit log filters: allowlisted, bounded, malformed values refused; superusers only | `security.rs::audit_filters_refuse_unknown_repeated_and_malformed_parameters` |
 | Parameterised SQL; sort/filter/search allowlists; LIKE wildcard escaping | `sql_injection_regression`, `pagination_sorting_filtering_search`, `orm/tests/crud.rs::sql_injection_attempts_are_inert` |
 | Safe error responses (no SQL/table names) | `errors_do_not_leak_internals` |
 | Shared login limits across instances (Redis) | `caravel-http/tests/redis_limiter.rs`, `blog/tests/redis.rs` |
@@ -35,6 +37,40 @@ implemented and covered by the tests named; the limitations are real.
 | Output encoding (React text nodes; no `dangerouslySetInnerHTML`) | e2e `unsafe content is rendered as text, not HTML` |
 | No path traversal in embedded asset serving | `admin/tests/assets.rs` |
 | Public bind refusal | `caravel-http` unit test, `cli.rs`, `scripts/smoke.sh` |
+
+### Two-factor login (M4-06, ADR-0021)
+
+Optional and per account. `examples/blog/tests/totp.rs` runs on SQLite and PostgreSQL; the browser flow is `m4-totp.spec.ts`.
+
+| Control | Test |
+|---|---|
+| Codes follow RFC 6238, one 30-second step early or late | `totp::tests::rfc_6238_vectors`, `one_step_of_skew_and_no_more` |
+| Enabling needs the current password and one valid code; the account's other sessions end | `enrolment_needs_the_password_and_one_valid_code` |
+| The state between password and code is no session; it is stored hashed, lasts five minutes, works once, and ends with a new password, deactivation, deletion or a reset | `the_state_between_the_steps_is_not_a_session`, `an_expired_foreign_or_reused_state_is_refused`, `changes_to_the_account_end_the_state_between_the_steps` |
+| A code and a recovery code work once, also for concurrent requests on two instances | `a_code_works_once`, `concurrent_replays_have_one_winner_across_instances`, `the_write_decides_who_uses_a_step_not_an_earlier_read` |
+| Wrong codes are limited per account and per address; a new login does not refill the budget; Redis shares it | `restarting_the_login_does_not_refill_the_budget_for_codes`, `the_budget_for_codes_is_shared_through_redis` |
+| Nothing differs for enrolled accounts until the password is right | `login_takes_two_steps_only_for_enrolled_accounts` |
+| Password changes and resets keep it | `a_new_password_neither_removes_nor_bypasses_the_second_factor` |
+| Disabling needs the password **and** a code; a superuser can reset other accounts, not their own | `disabling_needs_the_password_and_a_code`, `only_another_superuser_resets_a_second_factor` |
+| Secrets, codes and challenges stay out of logs, `Debug` output and the audit log | `totp_logging.rs`, `totp::tests` |
+
+Disabling asks for a code as well because the password alone is weaker than it looks: a superuser's session can set that
+account's password without knowing it. Whoever has neither device nor recovery codes needs a superuser, or `resettotp` on the
+[command line](cli.md).
+
+What it does not do:
+
+* **The TOTP secrets are stored in plaintext.** The server needs them to check codes, and the framework does not manage keys.
+  Whoever can read the database, or a backup of it, can compute the codes. Recovery codes and login challenges are hashed.
+* **Bearer tokens are not affected.** A token acts as its owner without a code, before and after two-factor login is enabled.
+  Revoke tokens you no longer trust.
+* It cannot be required: there is no setting that forces accounts to enable it, and a superuser can remove it from any other
+  account. Accounts without `is_staff` cannot enable it, because the settings are part of `/admin/`.
+* Codes can be phished, like passwords. Passkeys (WebAuthn) are not supported.
+* Someone who knows the password can use up the account's budget for codes and so keep the owner from signing in for the
+  window (15 minutes by default). At the default limits they can also try 480 codes a day, each with a chance of about 3 in a
+  million. Every wrong code is in the audit log as `totp_failed`: treat a series of them as a stolen password.
+* The server's clock must be right. If it is off by more than 30 seconds, codes are refused.
 
 ### HTML pages and forms (ADR-0024)
 
@@ -85,7 +121,7 @@ manage their own audit transaction. See [rest-security.md](rest-security.md) and
 3. **Coarse permission model.** Four actions per model, per user; groups bundle those grants (ADR-0020, managed by CLI and the superuser admin API)
    and row-level rules are application-supplied (`RowPolicy`, enforced at the adapter boundary — hidden rows are 404,
    never 412), but there are no field-level rules and no time-limited grants. Superusers manage accounts in the admin
-   UI; the CLI also supports grants and groups. Password change/reset exist, but no MFA.
+   UI; the CLI also supports grants and groups. Password change/reset and optional two-factor login exist.
    A user with `change` but not `view` can still modify records they cannot list. Superuser is all-or-nothing.
    **Audit log:** model CRUD and account changes are transactional; login/logout, CLI grants and custom SQL actions remain
    best-effort. The log is *not* tamper-proof: anyone with database write access can alter it, denied attempts are not logged, and retention is opt-in (`worker

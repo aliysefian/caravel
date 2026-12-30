@@ -22,7 +22,7 @@ myapp runserver
 
 * Create the (empty) database and a role that owns it first; Caravel does not create databases.
 * Migrations are the same files you already have; `check_schema` works on both backends.
-* Tested on **PostgreSQL 17**. Other versions probably work and are unverified.
+* Tested on **PostgreSQL 16, 17 and 18**. Older versions are unverified.
 * TLS to the database is whatever your connection string asks for (`?sslmode=…`); nothing is hard-coded.
 * Behaviour differences worth knowing: ids can have gaps (a failed insert consumes a sequence value), and
   case-insensitive search of non-ASCII text follows the database locale on PostgreSQL but is ASCII-only on SQLite.

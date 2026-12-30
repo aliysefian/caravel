@@ -8,7 +8,7 @@ Two binaries exist (ADR-0008). The commands named in the task brief map as follo
   `caravel_cli::run::<MyProject>()`, which gives it every command below except `new`. Only the project binary can
   run them, because only it links the project's models and migrations.
 * **`caravel`**, the global tool. Implements `new`; forwards every other command to `cargo run --quiet -- <command>`
-  in the current directory (so it must be run inside a project).
+  in the current directory (so it must be run inside a project). It also has [`runserver --reload`](#--reload).
 
 ## Global option
 
@@ -22,7 +22,11 @@ Logging: `RUST_LOG` (tracing `EnvFilter` syntax), default `info,sqlx=warn`.
 ## Commands
 
 ### `caravel new <NAME> [--framework-path <DIR>]`
-Creates `./<NAME>` with a working project: one `Note` model, its migration, admin registration and `main.rs`.
+Creates `./<NAME>` with a working project: one `Note` model with its migration and admin registration, a REST API ready for
+`startapp`, a public page at `/` (`src/pages.rs`, `templates/`, `static/`; [web.md](web.md)), typed settings (`src/settings.rs`;
+[settings.md](settings.md)) and a test (`tests/pages.rs`, run it with `cargo test`). There are no accounts until you create one.
+The settings are read from `<NAME>.toml`, if it exists, and from variables such as `MY_SITE_TITLE` for `my-site`; names that start
+with `caravel`, `cargo`, `rust`, `rustup`, `database` or `redis` get the prefix `MY_...`, because those variables belong to others.
 `NAME` must be `[a-z][a-z0-9_-]*`. Dependencies are **path dependencies** on the Caravel checkout (nothing is on
 crates.io yet); `--framework-path` points at the directory containing `crates/` and defaults to the checkout the tool
 was built from. Refuses to overwrite a non-empty directory.
@@ -32,8 +36,8 @@ Run inside a project. Creates `src/<NAME>/` with the Django-style files for a RE
 `migration.rs` (explicit migration with a stable, dated name), `serializers.rs` (create/update/patch/response DTOs), `permissions.rs`,
 `services.rs`, `views.rs` (a `ModelResource`), `urls.rs`, `admin.rs` — and prints **four explicit edits** to make (`pub mod`, the migration
 registration, the admin registration, the REST route merge); it changes nothing else and refuses to overwrite. `NAME` is `[a-z][a-z0-9_]*`
-(also the URL segment and table name; reserved: `admin api docs migrator note self super crate`); `--model` defaults to the CamelCase of `NAME`.
-Verified end to end by `scaffold_e2e` (generate → wire → compile → migrate → serve → create a record through the REST API and see it in the admin).
+(also the URL segment and table name; reserved: `admin api docs migrator note self super crate`, and the name of any existing `src/<NAME>.rs`); `--model` defaults to the CamelCase of `NAME`.
+Verified end to end by `scaffold_e2e` (generate → wire → compile → migrate → serve → create a record through the REST API and see it in the admin; then open the public page and edit it under `runserver --reload`).
 
 ### `openapi export [--output <FILE>]`
 Project command. Prints (or writes) the project's REST OpenAPI 3.1 document as JSON. It does **not** open the database. Available when the
@@ -67,6 +71,22 @@ Starts the server. Refuses to start while migrations are pending.
 | `--queue-namespace` | `caravel` | Queue-name prefix the jobs dashboard reads; must equal `worker --queue-namespace` |
 
 Stops cleanly on Ctrl-C / SIGTERM.
+
+#### `--reload`
+
+`caravel runserver --reload [other flags]`, for development on Linux and macOS: rebuilds and restarts the server when a file of
+the project changes. It belongs to the global `caravel` tool; the project binary does not know it. The other flags are
+passed on unchanged, so the rules for `--addr` stay the same.
+
+* It looks at the files in the current directory twice a second and waits until a burst of changes is over.
+* The running server stays up during the build. If the build fails, you see the compiler's message, the old version goes on
+  running, and the next change is tried again. If it succeeds, the old server is stopped first (SIGTERM, after 5 seconds SIGKILL)
+  and the new one started when it is gone.
+* If the server itself stops with an error, for example because migrations are pending, the next change starts it again.
+* Ctrl-C and SIGTERM stop the server or a running build, too. Killing `caravel` with SIGKILL leaves the server running.
+* Not watched: hidden files, the folder `media/` (uploads), `target/` and other Cargo output, `node_modules/`, `Cargo.lock`, `*.sqlite3`, `*.sqlite`, `*.db`,
+  `*.log`, `*.tmp`, backups ending in `~`, linked folders, and everything outside the current directory (path dependencies). Any other
+  file counts, so an application that writes files into its own project folder is restarted each time it does.
 
 ### `worker --redis-url <URL> [--audit-retention-days <N>] [--queue-namespace <NAME>]`
 Runs background workers, like `celery worker`: the built-in maintenance jobs (purge dead sessions hourly; prune the audit log
@@ -140,6 +160,12 @@ account. Refuses unknown and inactive owners (the same rule the admin API applie
 `reset_token_created` with actor `cli`. The token is not emailed (accounts have no email address): it travels
 out of band.
 
+### `resettotp --username <NAME>`
+Removes the two-factor login of `<NAME>`, with its recovery codes, and ends every session of the account; the password
+alone is then enough to sign in. For an owner who lost both the device and the recovery codes, above all the last
+superuser: everybody else can ask a superuser to do it in the admin. Fails for an unknown user and for an account without
+two-factor login. Audited as `totp_reset` with actor `cli`.
+
 ## Exit codes
 
 `0` success; `1` runtime failure (message on stderr, prefixed `error:`); `2` usage error (clap).
@@ -159,5 +185,6 @@ myapp createtoken --username bob --name deploy-key --ttl 7776000
 myapp tokens --username bob
 myapp revoketoken --id 1
 myapp resetpassword --username bob
+myapp resettotp --username alice
 myapp runserver --addr 0.0.0.0:8000 --behind-tls-proxy --trusted-origin https://admin.example.com
 ```

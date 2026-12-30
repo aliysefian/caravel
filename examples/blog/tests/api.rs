@@ -434,7 +434,7 @@ async fn export_streams_csv_and_json_with_the_list_allowlists() {
     // A CSV body is not JSON, so the harness keeps it as a string. Default order is newest first.
     assert_eq!(
         r.body.as_str().expect("CSV body"),
-        "id,title,content,published\r\n2,\"has, comma and \"\"quotes\"\"\",\"line1\nline2\",false\r\n1,plain,c1,true\r\n"
+        "id,title,content,published,cover,attachment\r\n2,\"has, comma and \"\"quotes\"\"\",\"line1\nline2\",false,,\r\n1,plain,c1,true,,\r\n"
     );
 
     // JSON format: a plain array of record objects.
@@ -445,8 +445,8 @@ async fn export_streams_csv_and_json_with_the_list_allowlists() {
     assert_eq!(
         r.body,
         json!([
-            {"id": 2, "title": "has, comma and \"quotes\"", "content": "line1\nline2", "published": false},
-            {"id": 1, "title": "plain", "content": "c1", "published": true},
+            {"id": 2, "title": "has, comma and \"quotes\"", "content": "line1\nline2", "published": false, "cover": null, "attachment": null},
+            {"id": 1, "title": "plain", "content": "c1", "published": true, "cover": null, "attachment": null},
         ])
     );
 
@@ -478,16 +478,16 @@ async fn export_streams_csv_and_json_with_the_list_allowlists() {
     }
 
     // Filters, sort and search are honored; paging parameters are ignored.
-    let header = "id,title,content,published\r\n";
+    let header = "id,title,content,published,cover,attachment\r\n";
     assert_eq!(
         app.get(&format!("{EXPORT}?filter.published=true"), Some(&s)).await.body.as_str().unwrap(),
-        format!("{header}1,plain,c1,true\r\n")
+        format!("{header}1,plain,c1,true,,\r\n")
     );
     let sorted = app.get(&format!("{EXPORT}?sort=title"), Some(&s)).await;
     assert!(sorted.body.as_str().unwrap().starts_with(&format!("{header}2,\"has")));
     assert_eq!(
         app.get(&format!("{EXPORT}?q=plain"), Some(&s)).await.body.as_str().unwrap(),
-        format!("{header}1,plain,c1,true\r\n")
+        format!("{header}1,plain,c1,true,,\r\n")
     );
     let paged = app.get(&format!("{EXPORT}?page=2&per_page=1"), Some(&s)).await;
     // Count CRLF terminators, not lines: one record contains an embedded newline.
@@ -508,7 +508,7 @@ async fn export_is_capped_and_flags_truncation() {
     // Header plus exactly the capped number of records, newest first.
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines.len(), 10_001);
-    assert_eq!(lines[0], "id,title,content,published");
+    assert_eq!(lines[0], "id,title,content,published,cover,attachment");
     assert!(lines[1].starts_with("10001,"));
     assert!(lines[10_000].starts_with("2,"), "the oldest row (id 1) is the one dropped");
 
@@ -532,4 +532,162 @@ async fn empty_patch_is_a_harmless_no_op() {
         assert_eq!(r.body["title"], "Hello");
         assert_eq!(app.get(&item, Some(&s)).await.status, StatusCode::OK);
     }
+}
+
+const MATCHING: &str = "/admin/api/models/posts/records/bulk/matching";
+
+/// Count the set `query` names: the number of records and the set's ETag.
+async fn matching_set(app: &TestApp, s: &common::Session, query: &str) -> (u64, String) {
+    let r = app.get(&format!("{MATCHING}{query}"), Some(s)).await;
+    assert_eq!(r.status, StatusCode::OK, "{query}: {:?}", r.body);
+    (r.body["count"].as_u64().unwrap(), r.headers["etag"].to_str().unwrap().to_owned())
+}
+
+#[tokio::test]
+async fn bulk_operations_on_every_match_cover_the_list_across_pages() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    let numbered = |i: usize, p: &mut blog::post::ActiveModel| {
+        p.title = Set(format!("{} {i:02}", if i < 30 { "Draft" } else { "Other" }));
+        p.published = Set(i.is_multiple_of(3));
+    };
+    posts().create_many(&app.db, 40, numbered).await.unwrap();
+
+    // The same filters and search as the list, whatever the page size.
+    for query in ["", "?q=draft", "?filter.published=false", "?filter.published=false&q=draft", "?q=nothing"]
+    {
+        let listed = app.get(&format!("{POSTS}{query}"), Some(&s)).await.body["total"].as_u64().unwrap();
+        assert_eq!(matching_set(&app, &s, query).await.0, listed, "{query}");
+    }
+
+    let query = "?filter.published=false&q=draft";
+    let (count, tag) = matching_set(&app, &s, query).await;
+    assert_eq!(count, 20);
+    let r = app
+        .send(
+            Method::PATCH,
+            &format!("{MATCHING}{query}"),
+            Some(json!({"changes": {"published": true}})),
+            Some(&s),
+            &[("if-match", &tag)],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["updated"], 20);
+    assert_eq!(r.body["results"].as_array().unwrap().len(), 20);
+    assert_eq!(app.get(&format!("{POSTS}{query}"), Some(&s)).await.body["total"], 0);
+    assert_eq!(app.get(&format!("{POSTS}?filter.published=false"), Some(&s)).await.body["total"], 6);
+
+    // The audit trail of any bulk update: one row per changed record.
+    let audit = app.get("/admin/api/audit?event=update&model=posts&per_page=100", Some(&s)).await.body;
+    assert_eq!(audit["total"], 20);
+    assert_eq!(
+        audit["results"][0]["detail"],
+        json!({"bulk": true, "changes": {"published": {"from": false, "to": true}}})
+    );
+
+    // Only records that really change are counted and audited.
+    let (_, tag) = matching_set(&app, &s, "").await;
+    let r = app
+        .send(
+            Method::PATCH,
+            MATCHING,
+            Some(json!({"changes": {"published": true}})),
+            Some(&s),
+            &[("if-match", &tag)],
+        )
+        .await;
+    assert_eq!((r.body["updated"].as_u64(), r.body["results"].as_array().unwrap().len()), (Some(6), 40));
+
+    let (_, tag) = matching_set(&app, &s, "?q=draft").await;
+    let r =
+        app.send(Method::DELETE, &format!("{MATCHING}?q=draft"), None, Some(&s), &[("if-match", &tag)]).await;
+    assert_eq!((r.status, &r.body), (StatusCode::OK, &json!({"deleted": 30})));
+    assert_eq!(app.get(POSTS, Some(&s)).await.body["total"], 10);
+    let audit = app.get("/admin/api/audit?event=delete", Some(&s)).await.body;
+    assert_eq!(audit["total"], 30);
+    assert_eq!(audit["results"][0]["detail"]["bulk"], true);
+    assert!(audit["results"][0]["detail"]["before"]["title"].as_str().unwrap().starts_with("Draft"));
+}
+
+#[tokio::test]
+async fn more_matches_than_the_bound_are_refused_not_truncated() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    seed_posts_sql(&app, 100).await;
+    let (count, tag) = matching_set(&app, &s, "").await;
+    assert_eq!(count, 100, "the bound itself is allowed");
+
+    // One more than the bound. The write is refused even with an ETag that was valid a moment ago.
+    posts().create(&app.db).await.unwrap();
+    for (method, body) in [
+        (Method::GET, None),
+        (Method::PATCH, Some(json!({"changes": {"content": "touched"}}))),
+        (Method::DELETE, None),
+    ] {
+        let r = app.send(method.clone(), MATCHING, body, Some(&s), &[("if-match", &tag)]).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{method}");
+        assert!(r.body["error"]["message"].as_str().unwrap().starts_with("More than 100 records match"));
+    }
+    let r = app.get(&format!("{POSTS}?per_page=100"), Some(&s)).await.body;
+    assert_eq!(r["total"], 101);
+    assert!(r["results"].as_array().unwrap().iter().all(|p| p["content"] == "c"));
+
+    // Narrowing the filters brings it back within the bound.
+    let query = "?filter.published=true";
+    let (count, tag) = matching_set(&app, &s, query).await;
+    assert_eq!(count, 50);
+    let r =
+        app.send(Method::DELETE, &format!("{MATCHING}{query}"), None, Some(&s), &[("if-match", &tag)]).await;
+    assert_eq!(r.body, json!({"deleted": 50}));
+}
+
+/// An audit row at a chosen time, as the framework would have written it.
+async fn audit_row(app: &TestApp, at: i64, username: &str, event: &str, model: Option<&str>) {
+    use caravel_admin::audit::entity;
+    use sea_orm::ActiveModelTrait;
+    let row = entity::ActiveModel {
+        at: Set(at),
+        username: Set(username.into()),
+        event: Set(event.into()),
+        model_slug: Set(model.map(Into::into)),
+        ..Default::default()
+    };
+    row.insert(&app.db).await.unwrap();
+}
+
+#[tokio::test]
+async fn audit_log_filters_by_actor_model_event_and_time() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    // 2001-09-09T01:46:40Z and the seconds after it.
+    let t = 1_000_000_000;
+    audit_row(&app, t, "alice", "create", Some("posts")).await;
+    audit_row(&app, t + 1, "alice", "update", Some("notes")).await;
+    audit_row(&app, t + 2, "bob", "update", Some("posts")).await;
+    audit_row(&app, t + 3, "bob", "login", None).await;
+
+    let list = async |query: &str| {
+        let r = app.get(&format!("/admin/api/audit?{query}"), Some(&s)).await;
+        assert_eq!(r.status, StatusCode::OK, "{query}: {:?}", r.body);
+        let at = r.body["results"].as_array().unwrap().iter().map(|e| e["at"].as_i64().unwrap() - t);
+        (r.body["total"].as_u64().unwrap(), at.collect::<Vec<_>>())
+    };
+    assert_eq!(list("username=alice").await, (2, vec![1, 0]), "newest first");
+    assert_eq!(list("model=posts").await, (2, vec![2, 0]));
+    assert_eq!(list("event=update").await, (2, vec![2, 1]));
+    assert_eq!(list("event=update&model=posts&username=bob").await, (1, vec![2]), "combined with AND");
+    assert_eq!(list("username=Alice").await, (0, vec![]), "exact and case-sensitive");
+    assert_eq!(list("model=no-such-model").await, (0, vec![]));
+
+    // Both bounds are inclusive, and an offset is honoured.
+    let until = "to=2001-09-09T01:46:42Z";
+    assert_eq!(list(&format!("from=2001-09-09T01:46:41Z&{until}")).await, (2, vec![2, 1]));
+    assert_eq!(list(&format!("from=2001-09-09T05:16:42%2B03:30&{until}")).await, (1, vec![2]));
+    assert_eq!(list("to=2001-09-09T01:46:40Z").await, (1, vec![0]));
+
+    // The total follows the filters, on every page.
+    assert_eq!(list(&format!("{until}&per_page=2")).await, (3, vec![2, 1]));
+    assert_eq!(list(&format!("{until}&per_page=2&page=2")).await, (3, vec![0]));
+    assert_eq!(list(&format!("{until}&per_page=2&page=3")).await, (3, vec![]));
 }

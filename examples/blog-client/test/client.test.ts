@@ -2,7 +2,7 @@
 // `@ts-expect-error` below is a request the published document forbids, and fails the build if it ever compiles.
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { blogClient, etagOf, type Post, type PostCreate } from '../client.ts'
+import { blogClient, etagOf, fileBody, type Post, type PostCreate } from '../client.ts'
 import { startBlog } from './server.ts'
 
 let blog: Awaited<ReturnType<typeof startBlog>>
@@ -18,7 +18,14 @@ test('create, read, update, publish, list and delete with the types of the docum
   const created = await api.POST('/api/v1/posts', { body: { title: 'From TypeScript', content: 'typed' } })
   assert.equal(created.response.status, 201)
   const post: Post = created.data!
-  assert.deepEqual(post, { id: post.id, title: 'From TypeScript', content: 'typed', published: false })
+  assert.deepEqual(post, {
+    id: post.id,
+    title: 'From TypeScript',
+    content: 'typed',
+    published: false,
+    cover: null,
+    has_attachment: false,
+  })
   const path = { id: post.id }
 
   // Drafts do not exist for anonymous callers, and the error is typed too.
@@ -53,6 +60,35 @@ test('create, read, update, publish, list and delete with the types of the docum
     params: { path, header: { 'If-Match': etagOf(published.response) } },
   })
   assert.equal(deleted.response.status, 204)
+})
+
+test('a file is uploaded, downloaded and removed', async () => {
+  const api = blogClient(blog.baseUrl, blog.tokens.editor)
+  const created = await api.POST('/api/v1/posts', { body: { title: 'With a file', content: 'x' } })
+  const path = { id: created.data!.id }
+  const gif = new Uint8Array([...Buffer.from('GIF89a'), 1, 0, 1, 0, 0, 0, 0, 0x3b])
+
+  const uploaded = await api.PUT('/api/v1/posts/{id}/cover', {
+    params: { path, header: { 'If-Match': etagOf(created.response) } },
+    body: fileBody(new File([gif], 'dot.gif')),
+  })
+  assert.equal(uploaded.response.status, 200)
+  assert.match(uploaded.data!.cover!, /-dot\.gif$/)
+  const file = await api.GET('/api/v1/posts/{id}/cover', { params: { path }, parseAs: 'arrayBuffer' })
+  assert.equal(file.response.headers.get('content-type'), 'image/gif')
+  assert.deepEqual(new Uint8Array(file.data as ArrayBuffer), gif)
+
+  const wrong = await api.PUT('/api/v1/posts/{id}/cover', {
+    params: { path, header: { 'If-Match': etagOf(uploaded.response) } },
+    body: fileBody(new File(['<script>'], 'dot.gif')),
+  })
+  assert.equal(wrong.response.status, 422)
+  assert.ok(wrong.error?.errors?.['file'])
+
+  const removed = await api.DELETE('/api/v1/posts/{id}/cover', {
+    params: { path, header: { 'If-Match': etagOf(uploaded.response) } },
+  })
+  assert.equal(removed.data?.cover, null)
 })
 
 test('access rules reach the client as typed problems', async () => {

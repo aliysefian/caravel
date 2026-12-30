@@ -180,6 +180,20 @@ pub trait ModelAdapter: Send + Sync {
         partial: bool,
         expected_etag: Option<&str>,
     ) -> Result<Record, AdapterError>;
+    /// Point a file or image field at another stored file (`None` clears it): the write behind the upload
+    /// endpoints, which have already checked and stored the file. `field` must be one of the model's file
+    /// fields; [`update`](ModelAdapter::update) never accepts them. Conditional like `update`.
+    async fn set_file_in(
+        &self,
+        _caller: &RowCaller,
+        _txn: &DatabaseTransaction,
+        _id: &str,
+        _field: &str,
+        _key: Option<&str>,
+        _expected_etag: Option<&str>,
+    ) -> Result<Record, AdapterError> {
+        Err(AdapterError::BadRequest("This model does not store files.".into()))
+    }
     /// Conditional on `expected_etag` exactly like [`ModelAdapter::update`].
     async fn delete(
         &self,

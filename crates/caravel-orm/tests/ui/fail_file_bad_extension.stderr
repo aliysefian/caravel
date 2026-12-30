@@ -1,0 +1,5 @@
+error: accept must be a comma-separated list of distinct lowercase extensions without dots, like "pdf, txt"
+ --> tests/ui/fail_file_bad_extension.rs:8:28
+  |
+8 |     #[admin(file, accept = "pdf, .TXT")] pub document: Option<String>,
+  |                            ^^^^^^^^^^^

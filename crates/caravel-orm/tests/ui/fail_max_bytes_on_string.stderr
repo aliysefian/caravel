@@ -1,0 +1,5 @@
+error: max_bytes and accept only apply to file and image fields
+ --> tests/ui/fail_max_bytes_on_string.rs:8:55
+  |
+8 |     #[admin(max_length = 5, max_bytes = 5)] pub name: String,
+  |                                                       ^^^^^^

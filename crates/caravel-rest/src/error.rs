@@ -50,6 +50,9 @@ pub enum RestError {
     PayloadTooLarge,
     #[error("unsupported media type")]
     UnsupportedMediaType,
+    /// 415 of an upload endpoint.
+    #[error("expected multipart/form-data")]
+    ExpectedMultipart,
     /// 429
     #[error("rate limited")]
     RateLimited { retry_after_secs: u64 },
@@ -89,7 +92,7 @@ impl RestError {
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
             Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::UnsupportedMediaType | Self::ExpectedMultipart => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -109,7 +112,7 @@ impl RestError {
             Self::PreconditionFailed => "precondition-failed",
             Self::PreconditionRequired => "precondition-required",
             Self::PayloadTooLarge => "payload-too-large",
-            Self::UnsupportedMediaType => "unsupported-media-type",
+            Self::UnsupportedMediaType | Self::ExpectedMultipart => "unsupported-media-type",
             Self::RateLimited { .. } => "rate-limited",
             Self::Internal => "internal-error",
         }
@@ -128,7 +131,7 @@ impl RestError {
             Self::PreconditionFailed => "Precondition failed",
             Self::PreconditionRequired => "Precondition required",
             Self::PayloadTooLarge => "Payload too large",
-            Self::UnsupportedMediaType => "Unsupported media type",
+            Self::UnsupportedMediaType | Self::ExpectedMultipart => "Unsupported media type",
             Self::RateLimited { .. } => "Too many requests",
             Self::Internal => "Internal server error",
         }
@@ -154,6 +157,7 @@ impl RestError {
             }
             Self::PayloadTooLarge => "The request body is too large.".into(),
             Self::UnsupportedMediaType => "Expected Content-Type: application/json.".into(),
+            Self::ExpectedMultipart => "Expected Content-Type: multipart/form-data.".into(),
             Self::RateLimited { .. } => "Too many requests. Try again later.".into(),
             Self::Internal => "Something went wrong on the server.".into(),
         }

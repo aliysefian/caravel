@@ -110,7 +110,8 @@ fn validate_value(field: &FieldMeta, value: &Value) -> Result<Value, String> {
                 .map_err(|_| "Must be a valid UUID.".into())
         }
         FieldKind::Json => Ok(value.clone()),
-        FieldKind::String | FieldKind::Text => {
+        // The upload endpoints write file fields; clients cannot, because they are not editable.
+        FieldKind::String | FieldKind::Text | FieldKind::File | FieldKind::Image => {
             let s = value.as_str().ok_or("Must be a string.")?;
             if s.contains('\0') {
                 return Err("Null characters are not allowed.".into());
@@ -174,7 +175,9 @@ fn validate_constraints(field: &FieldMeta, value: &Value) -> Result<(), String> 
         | FieldKind::Boolean
         | FieldKind::Enum
         | FieldKind::Uuid
-        | FieldKind::Json => Ok(()),
+        | FieldKind::Json
+        | FieldKind::File
+        | FieldKind::Image => Ok(()),
     }
 }
 
@@ -248,6 +251,8 @@ mod tests {
             searchable: false,
             foreign_key: None,
             unique: false,
+            max_bytes: None,
+            accept: &[],
         },
         FieldMeta {
             name: "title",
@@ -270,6 +275,8 @@ mod tests {
             searchable: true,
             foreign_key: None,
             unique: false,
+            max_bytes: None,
+            accept: &[],
         },
         FieldMeta {
             name: "note",
@@ -292,6 +299,8 @@ mod tests {
             searchable: false,
             foreign_key: None,
             unique: false,
+            max_bytes: None,
+            accept: &[],
         },
         FieldMeta {
             name: "live",
@@ -314,6 +323,8 @@ mod tests {
             searchable: false,
             foreign_key: None,
             unique: false,
+            max_bytes: None,
+            accept: &[],
         },
     ];
     const META: ModelMeta = ModelMeta {
@@ -417,6 +428,8 @@ mod tests {
             searchable: false,
             foreign_key: None,
             unique: false,
+            max_bytes: None,
+            accept: &[],
         }
     }
 

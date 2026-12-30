@@ -14,8 +14,8 @@ use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, JoinType, LikeExpr};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbBackend, DbErr, EntityName, EntityTrait, FromQueryResult, IntoActiveModel, Order,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryStream, QueryTrait, SqlErr, StreamTrait,
-    Value,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryStream, QueryTrait, RuntimeErr, SqlErr,
+    StreamTrait, Value,
 };
 
 use crate::AdminModel;
@@ -356,13 +356,22 @@ fn is_unique_violation(e: &DbErr) -> bool {
 
 /// SeaORM classifies SQLite error codes 787/1555/2067, but SQLite reports `ON DELETE RESTRICT`
 /// violations as extended code 1811 (`SQLITE_CONSTRAINT_TRIGGER`) with the ordinary message, which it
-/// does not recognise; fall back to the message.
+/// does not recognise; fall back to the message. PostgreSQL 18 reports the same case as SQLSTATE 23001
+/// (`restrict_violation`), where older versions used the ordinary 23503.
 ///
 /// This is the framework's *single* foreign-key classifier (M6-02 audit): every surface that maps a
 /// database error to a 409 must use it, so the two backends can never diverge by accident.
 pub fn is_foreign_key_violation(e: &DbErr) -> bool {
     matches!(e.sql_err(), Some(SqlErr::ForeignKeyConstraintViolation(_)))
+        || sqlstate(e).as_deref() == Some("23001")
         || e.to_string().contains("FOREIGN KEY constraint failed")
+}
+
+fn sqlstate(e: &DbErr) -> Option<String> {
+    let (DbErr::Exec(RuntimeErr::SqlxError(e)) | DbErr::Query(RuntimeErr::SqlxError(e))) = e else {
+        return None;
+    };
+    Some(e.as_database_error()?.code()?.into_owned())
 }
 
 fn constraint(message: &str) -> AdapterError {
@@ -400,7 +409,9 @@ fn string_to_value(kind: FieldKind, raw: &str) -> Option<Value> {
         }
         FieldKind::Decimal => raw.parse::<Decimal>().ok().map(|value| Value::Decimal(Some(value))),
         FieldKind::Uuid => raw.parse::<Uuid>().ok().map(|value| Value::Uuid(Some(value))),
-        FieldKind::String | FieldKind::Text | FieldKind::Enum => Some(Value::String(Some(raw.to_owned()))),
+        FieldKind::String | FieldKind::Text | FieldKind::Enum | FieldKind::File | FieldKind::Image => {
+            Some(Value::String(Some(raw.to_owned())))
+        }
         _ => None,
     }
 }
@@ -660,6 +671,18 @@ where
     ) -> Result<Record, AdapterError> {
         let mode = if partial { PayloadMode::Partial } else { PayloadMode::Full };
         let clean = validate_payload(&M::META, &payload, mode)?;
+        self.write_on(db, id, clean, expected_etag, policy).await
+    }
+
+    /// Write values that were already checked against the client's allowlist.
+    async fn write_on(
+        &self,
+        db: &impl ConnectionTrait,
+        id: &str,
+        clean: JsonMap,
+        expected_etag: Option<&str>,
+        policy: Option<&Condition>,
+    ) -> Result<Record, AdapterError> {
         // A row the policy hides is NotFound here, before any etag check: its
         // existence is not revealed (a stale If-Match cannot probe past it).
         let existing = self.find_on(db, id, policy).await?;
@@ -867,6 +890,24 @@ where
     ) -> Result<Record, AdapterError> {
         let policy = self.policy_condition(caller, RowOp::Write);
         self.update_on(txn, id, payload, partial, expected_etag, policy.as_ref()).await
+    }
+
+    async fn set_file_in(
+        &self,
+        caller: &RowCaller,
+        txn: &DatabaseTransaction,
+        id: &str,
+        field: &str,
+        key: Option<&str>,
+        expected_etag: Option<&str>,
+    ) -> Result<Record, AdapterError> {
+        if !M::META.field(field).is_some_and(|f| f.kind.is_file()) {
+            return Err(AdapterError::NotFound);
+        }
+        let mut values = JsonMap::new();
+        values.insert(field.to_owned(), key.into());
+        let policy = self.policy_condition(caller, RowOp::Write);
+        self.write_on(txn, id, values, expected_etag, policy.as_ref()).await
     }
 
     async fn delete(

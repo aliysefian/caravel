@@ -81,11 +81,24 @@ pub struct PostResponse {
     pub content: String,
     #[schema(read_only)]
     pub published: bool,
+    /// Address of the cover image. Change it with `PUT` or `DELETE /posts/{id}/cover`.
+    #[schema(read_only, example = "/media/posts/cover/2026/12/0123456789abcdef0123456789abcdef-sunset.png")]
+    pub cover: Option<String>,
+    /// Whether `GET /posts/{id}/attachment` has a file.
+    #[schema(read_only)]
+    pub has_attachment: bool,
 }
 
 impl From<&post::Model> for PostResponse {
     fn from(m: &post::Model) -> Self {
-        Self { id: m.id, title: m.title.clone(), content: m.content.clone(), published: m.published }
+        Self {
+            id: m.id,
+            title: m.title.clone(),
+            content: m.content.clone(),
+            published: m.published,
+            cover: m.cover.as_ref().map(|key| format!("{}/{key}", crate::MEDIA_URL)),
+            has_attachment: m.attachment.is_some(),
+        }
     }
 }
 

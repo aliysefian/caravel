@@ -1,0 +1,5 @@
+error: file and image fields must be `Option<String>`: the record exists before its file does
+ --> tests/ui/fail_image_not_optional.rs:8:34
+  |
+8 |     #[admin(image)] pub picture: String,
+  |                                  ^^^^^^

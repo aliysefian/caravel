@@ -70,6 +70,7 @@ export default defineConfig({
             { slug: 'guides/rest-tutorial' },
             { slug: 'guides/rest-framework' },
             { slug: 'guides/web' },
+            { slug: 'guides/media' },
             { slug: 'guides/blog-example' },
             { slug: 'guides/benchmarks' },
           ],

@@ -1,9 +1,14 @@
 //! Help for test suites that run against a real database, on either backend: throwaway databases
 //! ([`TestDatabase`]), rows built in Rust ([`Factory`]) and rows loaded from a JSON file ([`Fixtures`]).
 //!
-//! ```ignore
+//! ```
+//! # use sea_orm_migration::prelude::*;
+//! # struct Migrator;
+//! # impl MigratorTrait for Migrator { fn migrations() -> Vec<Box<dyn MigrationTrait>> { vec![] } }
+//! # #[tokio::main(flavor = "current_thread")] async fn main() -> Result<(), DbErr> {
 //! let t = caravel_orm::testing::TestDatabase::new().await;
 //! Migrator::up(&t.db, None).await?;
+//! # Ok(()) }
 //! ```
 //!
 //! By default each test gets its own SQLite file in the system temp directory. If the environment

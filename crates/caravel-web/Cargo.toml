@@ -1,7 +1,7 @@
 [package]
 rust-version.workspace = true
 name = "caravel-web"
-description = "Server-rendered HTML for Caravel: embedded MiniJinja templates, pages and forms with CSRF protection"
+description = "Server-rendered HTML for Caravel: embedded MiniJinja templates and static files, pages and forms with CSRF protection"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,9 +13,10 @@ axum = { workspace = true }
 # No `debug`: it attaches template sources and context values to errors. No `json`, no `unicode`.
 minijinja = { version = "3.1", default-features = false, features = ["builtins", "macros", "multi_template", "std_collections", "serde"] }
 percent-encoding = "2"
-# `debug-embed`: a debug build embeds too, so disk access is only ever the explicit `Templates::reload_from`.
+# `debug-embed`: a debug build embeds too, so disk access is only ever the explicit `reload_from`.
 rust-embed = { workspace = true, features = ["debug-embed"] }
 serde = { workspace = true }
+sha2 = "0.11"
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

@@ -1,0 +1,5 @@
+error: image fields accept gif, jpg, png and webp
+ --> tests/ui/fail_image_accepts_svg.rs:8:29
+  |
+8 |     #[admin(image, accept = "png, svg")] pub picture: Option<String>,
+  |                             ^^^^^^^^^^

@@ -18,7 +18,8 @@ use axum::http::{HeaderName, HeaderValue, Method, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use caravel_http::{AuditSink, Authenticator, RateLimit, apply_base_layers};
+use caravel_http::media::{MAX_FILE_BYTES, MULTIPART_OVERHEAD_BYTES};
+use caravel_http::{AuditSink, Authenticator, RateLimit, UploadRoutes, apply_base_layers_with_uploads};
 use serde_json::{Value, json};
 use tower_http::cors::CorsLayer;
 use utoipa::openapi::OpenApi;
@@ -31,6 +32,11 @@ use crate::negotiation::{self, METHODS, RouteTable, matched_route, normalize, re
 use crate::permission::{All, IsAdmin, IsAuthenticated, Operation, Permission};
 use crate::schema::Schemas;
 use crate::{RestError, ViewSet, viewset::ModelResource};
+
+/// An operation with this OpenAPI extension accepts bodies of that many bytes instead of the framework's 1 MiB. The
+/// upload endpoints of a ViewSet declare it; a function-based view can too:
+/// `extensions(("x-max-body-bytes" = json!(8_000_000)))`.
+pub const MAX_BODY_EXTENSION: &str = "x-max-body-bytes";
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -294,6 +300,7 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
         let mut seen_routes = BTreeSet::new();
         let mut seen_ops = BTreeSet::new();
         let mut table = RouteTable::new(&base);
+        let mut uploads = UploadRoutes::new();
         let mut inner = OpenApiRouter::<S>::with_openapi(OpenApi::default());
         for (schemas, mut paths, mr) in self.endpoints {
             paths.paths = std::mem::take(&mut paths.paths)
@@ -310,6 +317,19 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
                         });
                     }
                     table.add(path, method, &doc[*method]);
+                    if let Some(max) = doc[*method].get(MAX_BODY_EXTENSION) {
+                        let max = max.as_u64().and_then(|n| usize::try_from(n).ok());
+                        let verb = Method::from_bytes(method.to_uppercase().as_bytes());
+                        match (max.filter(|n| *n <= MAX_FILE_BYTES + MULTIPART_OVERHEAD_BYTES), verb) {
+                            (Some(max), Ok(verb)) => {
+                                uploads = uploads.allow(verb, &format!("{base}{path}"), max);
+                            }
+                            _ => errors.push(BuildError::Invalid(format!(
+                                "{MAX_BODY_EXTENSION} of {} {base}{path} must be an integer of at most 32 MiB",
+                                method.to_uppercase()
+                            ))),
+                        }
+                    }
                     match doc[*method].get("operationId").and_then(Value::as_str) {
                         Some(id) if !seen_ops.insert(id.to_owned()) => {
                             errors.push(BuildError::DuplicateOperationId(id.to_owned()))
@@ -421,7 +441,7 @@ impl<S: Clone + Send + Sync + 'static> RestRouter<S> {
         if config.docs.enabled {
             router = router.merge(docs_router::<S>(config, doc.clone(), services));
         }
-        Ok(RestApi { router: apply_base_layers(router), openapi: doc })
+        Ok(RestApi { router: apply_base_layers_with_uploads(router, uploads), openapi: doc })
     }
 }
 

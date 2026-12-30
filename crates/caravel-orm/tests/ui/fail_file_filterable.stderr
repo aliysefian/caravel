@@ -1,0 +1,5 @@
+error: file and image fields only take `label`, `max_bytes` and `accept`
+ --> tests/ui/fail_file_filterable.rs:8:46
+  |
+8 |     #[admin(image, filterable)] pub picture: Option<String>,
+  |                                              ^^^^^^^^^^^^^^

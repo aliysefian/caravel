@@ -234,3 +234,72 @@ async fn admin_bulk_writes_are_atomic_and_conditional_per_record() {
     assert_eq!(deleted.body["deleted"], 2);
     assert_eq!(app.get(POSTS, Some(&s)).await.body["total"], 0);
 }
+
+const MATCHING: &str = "/admin/api/models/posts/records/bulk/matching";
+
+#[tokio::test]
+async fn a_set_that_changed_since_it_was_counted_is_left_alone() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    let (first, _) = make(&app, &s, "first").await;
+    let (second, _) = make(&app, &s, "second").await;
+    let drafts = format!("{MATCHING}?filter.published=false");
+
+    // Every way the set can change: a member edited, one that no longer matches, one more, one less.
+    for (what, method, uri, body) in [
+        ("edited", Method::PATCH, first.clone(), Some(json!({"content": "edited"}))),
+        ("left", Method::PATCH, first.clone(), Some(json!({"published": true}))),
+        ("joined", Method::PATCH, first, Some(json!({"published": false}))),
+        ("deleted", Method::DELETE, second, None),
+    ] {
+        let tag = app.etag(&drafts, &s).await;
+        assert!(app.write_fresh(method, &uri, body, &s).await.status.is_success());
+        let before = app.get(POSTS, Some(&s)).await.body;
+        for (method, body) in
+            [(Method::PATCH, Some(json!({"changes": {"title": "bulk"}}))), (Method::DELETE, None)]
+        {
+            let r = app.send(method.clone(), &drafts, body, Some(&s), &[("if-match", &tag)]).await;
+            assert_eq!(r.status, StatusCode::PRECONDITION_FAILED, "{what}: {method}");
+        }
+        assert_eq!(app.get(POSTS, Some(&s)).await.body, before, "{what}: nothing was written");
+    }
+    assert_eq!(
+        app.get("/admin/api/audit?event=update", Some(&s)).await.body["total"],
+        3,
+        "only the single edits"
+    );
+
+    // A change outside the set is irrelevant to it.
+    let tag = app.etag(&drafts, &s).await;
+    let r = app.post(POSTS, json!({"title": "x", "content": "c", "published": true}), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let r = app.send(Method::DELETE, &drafts, None, Some(&s), &[("if-match", &tag)]).await;
+    assert_eq!((r.status, &r.body), (StatusCode::OK, &json!({"deleted": 1})));
+}
+
+#[tokio::test]
+async fn concurrent_bulk_writes_on_one_set_yield_exactly_one_success() {
+    let app = TestApp::new().await;
+    let s = app.login().await;
+    for round in 0..4 {
+        for i in 0..5 {
+            make(&app, &s, &format!("race {round} {i}")).await;
+        }
+        let tag = app.etag(MATCHING, &s).await;
+        let attempt = |i: usize| {
+            let (app, s, tag) = (&app, &s, tag.clone());
+            // Odd rounds delete: a loser then finds the records gone rather than changed.
+            let (method, body) = if round % 2 == 0 {
+                (Method::PATCH, Some(json!({"changes": {"content": format!("writer {round} {i}")}})))
+            } else {
+                (Method::DELETE, None)
+            };
+            async move { app.send(method, MATCHING, body, Some(s), &[("if-match", &tag)]).await.status }
+        };
+        let results = tokio::join!(attempt(0), attempt(1), attempt(2), attempt(3));
+        let mut all = [results.0, results.1, results.2, results.3];
+        all.sort();
+        let lost = StatusCode::PRECONDITION_FAILED;
+        assert_eq!(all, [StatusCode::OK, lost, lost, lost], "round {round}");
+    }
+}

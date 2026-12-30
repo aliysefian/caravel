@@ -23,6 +23,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 async-trait = { workspace = true }
 futures-core = "0.3"
+# The enrolment QR code. Without features it has no dependencies and only computes the modules.
+qrcode = { version = "0.15", default-features = false }
 rust-embed = { workspace = true, features = ["debug-embed", "mime-guess"] }
 utoipa-swagger-ui = { version = "10", default-features = false, features = ["axum", "vendored"] }
 

@@ -378,3 +378,82 @@ async fn create_hook_refuses_foreign_owners_on_both_surfaces() {
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
     assert_eq!(app.get(NOTES, Some(&admin)).await.body["total"], 4);
 }
+
+/// "Every match" means every match the caller may see: the owner's bulk operations never count or touch
+/// anybody else's notes, whatever the filters say.
+#[tokio::test]
+async fn bulk_operations_on_every_match_never_reach_hidden_notes() {
+    let app = TestApp::new().await;
+    let admin = app.login().await;
+    let carol = app.restricted_session("carol").await;
+    let dave = app.restricted_session("dave").await;
+    grant_all_users(&app, &["carol", "dave"]).await;
+    let (carol_id, dave_id) = (app.user_id("carol").await, app.user_id("dave").await);
+    for i in 0..3 {
+        create_note(&app, &carol, carol_id, &format!("carol {i}")).await;
+        create_note(&app, &dave, dave_id, &format!("dave {i}")).await;
+    }
+    let matching = format!("{NOTES}/bulk/matching");
+
+    // Naming the other owner matches nothing; naming both matches the caller's own.
+    let foreign = format!("{matching}?filter.owner_id={dave_id}");
+    assert_eq!(app.get(&foreign, Some(&carol)).await.body, json!({"count": 0}));
+    let tag = app.etag(&foreign, &carol).await;
+    let r = app.send(Method::DELETE, &foreign, None, Some(&carol), &[("if-match", &tag)]).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "an empty set: {:?}", r.body);
+    let both = format!("{matching}?filter.owner_id={dave_id}&filter.owner_id={carol_id}");
+    assert_eq!(app.get(&both, Some(&carol)).await.body, json!({"count": 3}));
+
+    // A set counted by someone who sees more is not this caller's set.
+    let all = app.etag(&matching, &admin).await;
+    let r = app.send(Method::DELETE, &matching, None, Some(&carol), &[("if-match", &all)]).await;
+    assert_eq!(r.status, StatusCode::PRECONDITION_FAILED);
+
+    let tag = app.etag(&both, &carol).await;
+    let changes = Some(json!({"changes": {"body": "bulk"}}));
+    let r = app.send(Method::PATCH, &both, changes, Some(&carol), &[("if-match", &tag)]).await;
+    assert_eq!((r.status, &r.body["updated"]), (StatusCode::OK, &json!(3)), "{:?}", r.body);
+    assert!(!r.body.to_string().contains("dave"));
+    let tag = app.etag(&matching, &carol).await;
+    let r = app.send(Method::DELETE, &matching, None, Some(&carol), &[("if-match", &tag)]).await;
+    assert_eq!(r.body, json!({"deleted": 3}));
+
+    let left = app.get(NOTES, Some(&admin)).await.body;
+    assert_eq!(left["total"], 3);
+    assert!(
+        left["results"].as_array().unwrap().iter().all(|n| n["body"].as_str().unwrap().starts_with("dave"))
+    );
+}
+
+/// A policy may let a caller read more than they may write. Such a record is part of the set, and the write is
+/// refused as a whole, as it is when the record is named in an ordinary bulk request.
+#[tokio::test]
+async fn a_match_the_caller_may_only_read_refuses_the_whole_bulk_operation() {
+    use caravel_orm::{RowCaller, RowOp, RowPolicy, SeaAdapter};
+    struct ReadAllWriteOwn;
+    impl RowPolicy for ReadAllWriteOwn {
+        fn condition(&self, caller: &RowCaller, op: RowOp) -> Option<sea_orm::Condition> {
+            (op == RowOp::Write).then(|| blog::note::owner_condition(caller.user_id))
+        }
+    }
+    let mut app = TestApp::new().await;
+    app.router = caravel_admin::AdminSite::new(app.db.clone(), Default::default())
+        .register(SeaAdapter::<blog::note::Model>::new(app.db.clone()).with_row_policy(ReadAllWriteOwn))
+        .unwrap()
+        .router();
+    let admin = app.login().await;
+    let carol = app.restricted_session("carol").await;
+    grant_all_users(&app, &["carol"]).await;
+    let (carol_id, admin_id) = (app.user_id("carol").await, app.user_id("admin").await);
+    create_note(&app, &admin, admin_id, "admin's").await;
+    create_note(&app, &carol, carol_id, "carol's").await;
+
+    let matching = format!("{NOTES}/bulk/matching");
+    let before = app.get(NOTES, Some(&admin)).await.body;
+    let tag = app.etag(&matching, &carol).await;
+    for (m, body) in [(Method::PATCH, Some(json!({"changes": {"body": "bulk"}}))), (Method::DELETE, None)] {
+        let r = app.send(m.clone(), &matching, body, Some(&carol), &[("if-match", &tag)]).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{m}: {:?}", r.body);
+    }
+    assert_eq!(app.get(NOTES, Some(&admin)).await.body, before, "carol's own note was rolled back too");
+}

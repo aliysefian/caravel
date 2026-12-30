@@ -40,13 +40,22 @@ Here is what was created:
 
 - mysite
   - Cargo.toml
+  - build.rs rebuilds when a template or static file is added
   - src
     - main.rs starts the command line
     - lib.rs says which models the admin may show
     - note.rs a ready-made example model
+    - pages.rs the public page at `/`
+    - settings.rs your own settings
     - migrator.rs the ordered list of migrations
     - migrator
       - m0001_create_note.rs creates the `notes` table
+  - templates
+    - index.html the HTML of the public page
+  - static
+    - site.css its stylesheet
+  - tests
+    - pages.rs a test of the page, for `cargo test`
 
 </FileTree>
 
@@ -74,11 +83,13 @@ forwarded to `cargo run --` in your project folder.
 
 Now open `src/lib.rs`:
 
-The file also wires up the REST API. These are the parts that matter now:
+The file also wires up the REST API and a public page. These are the parts that matter now:
 
 ```rust title="mysite/src/lib.rs (excerpt)"
 pub mod migrator;
 pub mod note;
+pub mod pages;
+pub mod settings;
 // `caravel startapp` prints what replaces the next comment line.
 // startapp:mod
 
@@ -100,7 +111,7 @@ impl caravel_cli::Project for App {
         admin_site(db, config)
     }
 
-    // ... `router` and `openapi`
+    // ... `startup` and `openapi`
 }
 ```
 
@@ -131,10 +142,10 @@ caravel migrate
 ```
 
 ```text
-Applied 7 migration(s).
+Applied 8 migration(s).
 ```
 
-Seven ran. See them with `--status`:
+Eight ran. See them with `--status`:
 
 ```bash title="Terminal" frame="terminal"
 caravel migrate --status
@@ -147,10 +158,11 @@ caravel migrate --status
 [applied] m20260104_000000_caravel_admin_is_staff
 [applied] m20260105_000000_caravel_auth_tokens
 [applied] m20260106_000000_caravel_auth_password_resets
+[applied] m20260107_000000_caravel_auth_totp
 [applied] m0001_create_note
 ```
 
-The first six belong to Caravel itself: accounts, sessions, permissions, groups, tokens and the audit log. The last is the
+The first seven belong to Caravel itself: accounts, sessions, permissions, groups, tokens, two-factor login and the audit log. The last is the
 example `Note` model. A file called `db.sqlite3` now sits in your project folder. That is your entire database.
 
 <Why title="How are migrations tracked?">

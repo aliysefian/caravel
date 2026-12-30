@@ -21,6 +21,7 @@ use caravel_core::{
     CountCache, FieldKind, JsonMap, MAX_BULK_ITEMS, ModelMeta, RowPolicy, caller_identity_key, count_key,
     etag,
 };
+use caravel_http::media::{Storage, discard, files_of};
 use caravel_orm::{AdminModel, is_foreign_key_violation, unchanged, validate_candidate};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
@@ -220,13 +221,21 @@ pub struct ViewSet<R: ModelResource> {
     db: DatabaseConnection,
     operations: Operations,
     if_match: IfMatch,
+    media: Option<Arc<dyn Storage>>,
     pub(crate) actions: Vec<ActionRoute<R>>,
 }
 
 impl<R: ModelResource> ViewSet<R> {
     /// All six standard operations (a `ModelViewSet`).
     pub fn new(resource: R, db: DatabaseConnection) -> Self {
-        Self { resource, db, operations: Operations::ALL, if_match: IfMatch::Required, actions: vec![] }
+        Self {
+            resource,
+            db,
+            operations: Operations::ALL,
+            if_match: IfMatch::Required,
+            media: None,
+            actions: vec![],
+        }
     }
 
     /// Expose only these operations (what the generic views in [`crate::views`] do).
@@ -240,6 +249,14 @@ impl<R: ModelResource> ViewSet<R> {
         self
     }
 
+    /// Where the files of the model's `#[admin(file)]` and `#[admin(image)]` fields are kept. Each of them gets
+    /// `GET`, `PUT` (multipart upload) and `DELETE /{slug}/{id}/{field}`, as far as the ViewSet has the retrieve
+    /// and partial-update operations, and deleting a record deletes its files. Required for models with such fields.
+    pub fn media(mut self, storage: Arc<dyn Storage>) -> Self {
+        self.media = Some(storage);
+        self
+    }
+
     /// Register a custom action (see [`crate::actions`]).
     pub fn action(mut self, action: ActionRoute<R>) -> Self {
         self.actions.push(action);
@@ -247,7 +264,7 @@ impl<R: ModelResource> ViewSet<R> {
     }
 
     pub(crate) fn into_parts(self) -> (Arc<Handle<R>>, Operations, Vec<ActionRoute<R>>) {
-        let h = Handle::new(self.resource, self.db, self.if_match);
+        let h = Handle::new(self.resource, self.db, self.if_match, self.media);
         (Arc::new(h), self.operations, self.actions)
     }
 }
@@ -262,6 +279,7 @@ pub struct Handle<R: ModelResource> {
     pub(crate) pagination: Box<dyn Pagination>,
     pub(crate) includes: IncludeSpec,
     pub(crate) if_match: IfMatch,
+    pub(crate) media: Option<Arc<dyn Storage>>,
     writable: [Option<BTreeSet<String>>; 3],
     /// Bounded-staleness cache for list totals (M6-06). Writes invalidate the
     /// model's entries; the TTL bounds staleness for cross-process deployments.
@@ -269,7 +287,7 @@ pub struct Handle<R: ModelResource> {
 }
 
 impl<R: ModelResource> Handle<R> {
-    fn new(resource: R, db: DatabaseConnection, if_match: IfMatch) -> Self {
+    fn new(resource: R, db: DatabaseConnection, if_match: IfMatch, media: Option<Arc<dyn Storage>>) -> Self {
         let meta = &<R::Model as AdminModel>::META;
         Self {
             query: resource.query_spec(),
@@ -285,6 +303,7 @@ impl<R: ModelResource> Handle<R> {
             resource,
             db,
             if_match,
+            media,
             counts: CountCache::default(),
         }
     }
@@ -300,6 +319,14 @@ impl<R: ModelResource> Handle<R> {
     /// Drop every cached total for this model after a successful write.
     fn invalidate_counts(&self) {
         self.counts.invalidate_prefix(&count_key(&[self.slug]));
+    }
+
+    /// Delete the files of records that no longer exist.
+    async fn discard_files(&self, deleted: &[JsonMap]) {
+        if let Some(storage) = &self.media {
+            let keys: Vec<_> = deleted.iter().flat_map(|r| files_of(self.meta, r)).collect();
+            discard(&**storage, keys).await;
+        }
     }
 
     pub fn resource(&self) -> &R {
@@ -549,7 +576,7 @@ fn representation_etag(record: &JsonMap, body: &Value) -> String {
     quote_etag(&etag(&representation))
 }
 
-fn set_etag_value(res: &mut Response, value: &str) {
+pub(crate) fn set_etag_value(res: &mut Response, value: &str) {
     if let Ok(value) = HeaderValue::from_str(value) {
         res.headers_mut().insert(header::ETAG, value);
     }
@@ -832,6 +859,7 @@ async fn destroy_h<R: ModelResource>(
     .await?;
     txn.commit().await.map_err(RestError::internal)?;
     h.invalidate_counts();
+    h.discard_files(&[before]).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -905,6 +933,7 @@ async fn bulk_delete_h<R: ModelResource>(
     let body: BulkDeleteRequest = parse_bulk(read_json(req).await?)?;
     let targets = validate_bulk_targets(body.items)?;
     let count = targets.len();
+    let mut deleted = Vec::with_capacity(count);
     let txn = h.db.begin().await.map_err(RestError::internal)?;
     for (id, expected) in targets {
         let current = h.load_on(&caller, Operation::Destroy, &id, &txn).await?;
@@ -933,9 +962,11 @@ async fn bulk_delete_h<R: ModelResource>(
             Some(json!({ "via": "rest", "bulk": true, "record": clip_record(&before) })),
         )
         .await?;
+        deleted.push(before);
     }
     txn.commit().await.map_err(RestError::internal)?;
     h.invalidate_counts();
+    h.discard_files(&deleted).await;
     Ok(Json(json!({ "deleted": count })).into_response())
 }
 
@@ -953,7 +984,7 @@ pub(crate) fn endpoint(
     (schemas.into_vec(), paths, router)
 }
 
-fn pk_schema(meta: &ModelMeta) -> Value {
+pub(crate) fn pk_schema(meta: &ModelMeta) -> Value {
     match meta.primary_key().kind {
         FieldKind::Integer => json!({ "type": "integer", "format": "int64" }),
         FieldKind::Uuid => json!({ "type": "string", "format": "uuid" }),
@@ -1263,6 +1294,7 @@ impl<R: ModelResource> ViewSet<R> {
                 delete(bulk_delete_h::<R>).with_state(h.clone()),
             ));
         }
+        out.extend(crate::files::endpoints(&h, ops)?);
         for a in actions {
             out.push(a.into_endpoint(&h)?);
         }

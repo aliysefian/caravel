@@ -1,7 +1,7 @@
 # HTML pages and forms
 
-`caravel-web` renders HTML outside the admin: templates embedded in the binary, pages that know their caller, and forms
-with CSRF protection and field errors ([ADR-0024](adr/0024-templates-and-forms.md)). The blog's public pages
+`caravel-web` renders HTML outside the admin: templates and static files embedded in the binary, pages that know their
+caller, and forms with CSRF protection and field errors ([ADR-0024](adr/0024-templates-and-forms.md)). The blog's public pages
 (`examples/blog/src/pages.rs`, `examples/blog/templates/`) are the complete worked example.
 
 The crate depends on `caravel-core` and `caravel-http` only. It learns who is calling through the
@@ -13,13 +13,13 @@ sessions, the same CSRF check and the same bearer tokens on its pages as in the 
 Templates are [MiniJinja](https://docs.rs/minijinja) (Jinja syntax, close to Django's) in `.html` files, embedded at build
 time:
 
-```rust,ignore
+```rust
 use caravel_web::rust_embed::RustEmbed;
 use caravel_web::{TemplateError, Templates};
 
 #[derive(RustEmbed)]
 #[crate_path = "caravel_web::rust_embed"]
-#[folder = "templates/"]            // relative to the crate's Cargo.toml
+#[folder = "tests/templates/"]      // "templates/" in your project; relative to Cargo.toml
 struct Html;
 
 pub fn templates() -> Result<Templates, TemplateError> {
@@ -56,6 +56,76 @@ fn templates(embedded: Templates, reload: bool) -> Result<Templates, TemplateErr
 It is opt-in and the application's decision; there is no `runserver` flag. The blog has a
 [setting](settings.md) for it: `BLOG_RELOAD_TEMPLATES=true cargo run -p blog -- runserver`. A new file still needs a rebuild. A release build does not contain
 the code that reads the disk: `reload_from` returns `TemplateError::ReloadUnavailable` there.
+
+[`caravel runserver --reload`](cli.md#--reload) needs no setting and also covers Rust code and new files, but rebuilds each time.
+
+## Static files
+
+Stylesheets, scripts, images and fonts are embedded like templates and served below `/static/`:
+
+```rust
+use axum::Router;
+use caravel_web::{StaticFileError, StaticFiles, Templates, TemplateError};
+use caravel_web::rust_embed::RustEmbed;
+
+#[derive(RustEmbed)]
+#[crate_path = "caravel_web::rust_embed"]
+#[folder = "tests/static/"]         // "static/" in your project
+struct Assets;
+
+fn static_files() -> Result<StaticFiles, StaticFileError> {
+    StaticFiles::embedded::<Assets>()
+}
+
+/// Wrap the result in `apply_base_layers`, together with your pages.
+fn mount(pages: Router, templates: Templates, files: &StaticFiles) -> (Router, Templates) {
+    (pages.merge(files.router()), templates.with_static(files))
+}
+```
+
+```html
+<link rel="stylesheet" href="{{ static("css/site.css") }}">
+```
+
+* The link becomes `/static/css/site.3fa9c1d2b07e.css`. The middle part is a hash of the content, so browsers may keep the file
+  for a year (`Cache-Control: public, max-age=31536000, immutable`): when the file changes, so does its address.
+* A name that does not exist fails the page (500, logged as `no such static file` with template and line). In Rust,
+  `files.url("css/site.css")` gives the same address or an error. Templates are not searched for such mistakes at
+  startup: request each page once in a test.
+* **The name without the hash** (`/static/css/site.css`) answers too, with `Cache-Control: no-cache`: the browser asks each time
+  and gets a 304 if nothing changed. References that cannot carry a hash depend on this; it is slower, but never stale.
+* An address with an old hash is a 404. During a rolling deployment, a page from one version can therefore miss its files
+  if another version answers the second request.
+* `GET` and `HEAD` only (405 otherwise). `ETag` and `If-None-Match` work. There are no directory listings, and a request is only ever
+  compared with the embedded names, so it cannot reach another file. The Content-Security-Policy is the same as everywhere.
+* Files and folders that start with a dot, and names that end in `~`, are not served.
+* Everything in the folder is public. It is meant for your own files, not for uploads.
+
+### `url()` in stylesheets
+
+Stylesheets are served as they are; the addresses inside them are not rewritten. A relative reference such as
+`url(../dot.png)` works, through the name without the hash. The same holds for `import` in JavaScript. To have such a file
+kept for a year, link it from the template instead.
+
+### SVG and HTML
+
+Files that can contain scripts (SVG, HTML, XML) and files of unknown type are sent with `Content-Disposition: attachment`: opened by
+themselves they are downloaded, not shown as a page of your site. An SVG still works in `<img>`, where its scripts do not
+run. To publish an HTML page, make it a template.
+
+### New files, and editing without rebuilding
+
+Cargo notices an edited file, but not a new one. Projects made with `caravel new` have a `build.rs` for that:
+
+```rust,ignore
+fn main() {
+    println!("cargo::rerun-if-changed=templates");
+    println!("cargo::rerun-if-changed=static");
+}
+```
+
+`StaticFiles::reload_from` works like the one for templates: debug builds only, known names only. The blog's
+`BLOG_RELOAD_TEMPLATES=true` turns on both.
 
 ## Pages
 
@@ -236,7 +306,7 @@ share the proxy's address and so one budget; limit there instead, or raise it.
 
 ## Not included
 
-Multipart and file uploads, a derive for forms, CSRF tokens for anonymous visitors, static files with hashed names (M5-04),
+Forms with files (the admin and REST do take uploads: [media.md](media.md)), a derive for forms, CSRF tokens for anonymous visitors, compression and range requests for static files,
 custom template filters, translations. The session cookie is `SameSite=Strict`: a visitor who is signed in and arrives through
 a link on another site sees the page as anonymous on that first request, and a form sent from that page is refused (403)
 because the browser does send the cookie then. Opening the page again from within the site solves it.

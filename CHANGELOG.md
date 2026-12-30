@@ -8,6 +8,53 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — files, images and uploads (2026-12-29)
+
+* `#[admin(image)]` and `#[admin(file, accept = "…")]` on `Option<String>` fields (ADR-0028). The admin form and the REST API get
+  upload, download and removal, with a file picker in Swagger UI. Content is checked against the extension, size is limited per
+  field, writes need `If-Match` and are audited. Files go to a media directory (`LocalStorage`) or your own `Storage`.
+  Guide: `docs/media.md`.
+* New: `caravel_http::media`, `apply_base_layers_with_uploads`, `AdminSite::with_media`, `ViewSet::media`,
+  `ModelAdapter::set_file_in` (defaulted). A model with file fields and no storage is an error at start-up.
+* **Blog example:** posts have a `cover` and an `attachment` (migration `m20261229_000000_add_post_files`; run `migrate` before the new
+  binary), `BLOG_MEDIA_DIR` names the directory, and `admin_site` and `rest_api` take the storage as an argument.
+
+### Added — static files, `runserver --reload`, a fuller new project (2026-12-29)
+
+* M5-04: `caravel_web::StaticFiles` serves files embedded in the binary below `/static/`. `{{ static("site.css") }}` gives an address
+  with a hash of the content, which browsers keep for a year. The blog uses it. Guide: `docs/web.md`.
+* M5-12: `caravel runserver --reload` rebuilds and restarts the server when a file of the project changes (Linux, macOS).
+* M5-12: `caravel new` also creates a public page with a template and stylesheet, typed settings and a test.
+* `caravel startapp` refuses the name of an existing `src/<name>.rs`.
+
+### Added — two-factor login (2026-12-29)
+
+* M4-06: optional per account, with authenticator apps (RFC 6238) and ten single-use recovery codes. Login then takes two steps.
+  Codes cannot be replayed, attempts are limited per account and address, and everything is audited. Superusers can reset it in
+  the admin and with `resettotp`. New settings `AdminConfig::totp_enabled` and `totp_issuer`.
+* Run `migrate` before the new binary (`m20260107_000000_caravel_auth_totp`). Secrets are stored in plaintext. Bearer tokens
+  are unaffected.
+
+### Added — admin: audit filters, bulk operations on every match, merging after a conflict (2026-12-29)
+
+* B-03: the audit log filters by username, model, event and time range.
+* B-04: *Select all N matching* for bulk update and delete, at most 100 records. The server counts the set and refuses the write
+  if it changed since (`/records/bulk/matching`, ETag and `If-Match`).
+* B-05: after a conflict the form compares your version with the saved one, field by field, and merges them.
+* B-01: `caravel_orm::check_table_rules` reports `CHECK` constraints and triggers that the application did not declare.
+
+### Added — measurements and platforms (2026-12-29)
+
+* M4-25: `bench/admin.sh` compares the signed-in admin with an equivalent Django admin on SQLite and PostgreSQL. Results, including where
+  Caravel is slower, are in `bench/README.md`.
+* B-06, B-07: CI also runs PostgreSQL 16 and 18, and the SQLite suite and release binary on Windows.
+
+### Fixed — admin (2026-12-29)
+
+* Saving a record no longer drops the seconds of date-times that were not edited.
+* A NUL character or a huge page number in the audit log's query is a 400 instead of a 500.
+* PostgreSQL 18 reports a refused `RESTRICT` delete with another error code; it is a 422 there too.
+
 ### Added — email and an application cache (2026-12-27)
 
 * M5-05: `caravel_core::mail` — a validated `MailMessage`, the object-safe `Mailer` trait, `MemoryMailer` for tests, and

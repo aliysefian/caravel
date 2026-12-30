@@ -32,6 +32,8 @@ pub struct AdminConfig {
     /// `caravel worker --queue-namespace`. The jobs dashboard (ADR-0023) reads the
     /// queue keys under this namespace, so it must be the namespace the workers use.
     pub queue_namespace: String,
+    /// The name authenticator apps show for this site's two-factor codes, next to the username.
+    pub totp_issuer: String,
 }
 
 impl Default for AdminConfig {
@@ -48,6 +50,7 @@ impl Default for AdminConfig {
             redis_url: None,
             redis_prefix: "caravel".to_owned(),
             queue_namespace: "caravel".to_owned(),
+            totp_issuer: "Caravel".to_owned(),
         }
     }
 }

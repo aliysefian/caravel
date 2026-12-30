@@ -57,13 +57,12 @@ can be picked up at any time.
 | M4-03 | P0 | ✅ | `is_staff` flag; non-staff accounts cannot reach `/admin/` | existing users migrated as staff; 403 for non-staff with a valid session; CLI `createuser --staff` | M4-02 |
 | M4-04 | P0 | ✅ | REST bearer / API-key tokens behind `Authenticator` | token = random 256-bit secret, stored as SHA-256; prefix for lookup; expiry; revocation takes effect on the next request; issuance audited and rate-limited; CSRF not required for bearer requests; hostile cases (truncated, replayed after revoke, other user's token, token of a deactivated user) on both databases | M4-02 |
 | M4-05 | P1 | ✅ | Token management in the admin UI and CLI (`createtoken`, `revoketoken`, list) | secret shown once; audit entries; Playwright | M4-04 |
-| M4-06 | P1 | ⬜ | Optional TOTP second factor (RFC 6238) | enrolment confirmed with a valid code before activation; hashed recovery codes; login becomes a two-step flow with a short-lived pre-auth state; rate-limited; replay of a used code rejected; e2e | M4-02 |
+| M4-06 | P1 | ✅ | Optional TOTP second factor (RFC 6238) | enrolment confirmed with a valid code before activation; hashed recovery codes; login becomes a two-step flow with a short-lived pre-auth state; rate-limited; replay of a used code rejected; e2e | M4-02 |
 | M4-07 | P1 | ✅ | Account recovery: admin-issued single-use reset links | token hashed, expires, single use; audited; email delivery is M5-13 | M4-02 |
 | M4-08 | P2 | ✅ | Session management UI (list and revoke own sessions) | revoked session is a 401 on its next request | M4-02 |
 
-> **M4-06 (TOTP) is deferred** (maintainer decision, 2026-12-23): the framework ships one identity story — passwords,
-> sessions, grants and bearer tokens; a second OTP factor is a deployment choice rather than a framework default. The
-> row stays open but unscheduled. M4-07 (admin-issued single-use reset tokens) shipped instead.
+> **M4-06 (TOTP)** was deferred on 2026-12-23 and taken up again on 2026-12-29. Disabling needs a code as well as the
+> password, which is stricter than ADR-0021 first said.
 
 ### Distribution and release (ADR-0022)
 
@@ -90,7 +89,7 @@ can be picked up at any time.
 | M4-22 | P1 | ✅ | Jobs dashboard in the admin (queues, recent runs, failures); superuser retry/cancel | permission guard; `If-Match` on mutations; audit rows; SQLite + PostgreSQL + real Redis; Playwright | M4-21 |
 | M4-23 | P1 | ✅ | TLS to Redis (`rediss://`) | `redis` crate TLS feature (rustls, system trust store); smoke against a TLS Redis in CI; plaintext `redis://` unchanged — left unrestricted rather than loopback-only, since a bind restriction would contradict ADR-0012's private-network guidance | — |
 | M4-24 | P2 | ⬜ | MySQL / MariaDB | full suite on a third backend; `CARAVEL_TEST_DATABASE_URL=mysql://`; integer-width and FTS strategies documented | ADR |
-| M4-25 | P2 | ⬜ | Benchmarks: authenticated admin API vs an equivalent Django admin; PostgreSQL; write-heavy | `bench/run.sh` variants; numbers only with `environment.txt` | — |
+| M4-25 | P2 | ✅ | Benchmarks: authenticated admin API vs an equivalent Django admin; PostgreSQL; write-heavy | `bench/run.sh` variants; numbers only with `environment.txt` | — |
 
 ### M3 follow-ups (no decision needed)
 
@@ -108,7 +107,7 @@ can be picked up at any time.
 | M5-01 | P0 | ✅ | Accept [ADR-0024](adr/0024-templates-and-forms.md) (engine, crate) | status Accepted | approval |
 | M5-02 | P0 | ✅ | Templates: autoescaped, embedded in the binary, hot-reloaded in debug; `Template` responder with the base layers and CSP | XSS probes escaped; template errors never reach the client; blog gets a public HTML index and post page | M5-01 |
 | M5-03 | P0 | ✅ | Forms: typed fields, CSRF, `ValidationErrors` rendering, re-display with errors | hostile input (oversized, wrong types, CSRF missing) tested through the real router | M5-02 |
-| M5-04 | P1 | ⬜ | Static files: embedded, content-hashed names, cache headers | served without Node; CSP unchanged | M5-02 |
+| M5-04 | P1 | ✅ | Static files: embedded, content-hashed names, cache headers | served without Node; CSP unchanged | M5-02 |
 | M5-05 | P1 | ✅ | Email backend: `Mailer`, in-memory test backend, SMTP with TLS (`smtp` feature) | messages captured in tests; the SMTP dialogue, TLS and timeouts tested against an in-process server (no real-server smoke test) | — |
 | M5-06 | P1 | ✅ | Cache abstraction (in-memory + Redis) with explicit keys and TTLs | both backends tested; no caching of permissioned data by default | — |
 | M5-07 | P1 | ✅ | Typed settings: environment + file, validated at startup | misconfiguration fails fast with a clear message, never a panic at request time | — |
@@ -118,7 +117,8 @@ can be picked up at any time.
 | M5-11 | P2 | ✅ | Fixtures and factories for tests | `docs/development.md`; blog tests use them | — |
 | M5-13 | P1 | ⏸ | Account recovery by email (follow-up of M4-07) | single-use link mailed on request; no account enumeration; rate-limited | decision: accounts have no email address, and it adds a public endpoint |
 | M5-14 | P1 | ⬜ | Accounts on public pages: sign-in and sign-out that non-staff accounts can use, and a session that survives arriving from another site | non-staff can end their session; an external link does not lead to a 403 on the first form | decision: `SameSite=Lax` or a second cookie |
-| M5-12 | P2 | ⬜ | Hot reload for `runserver`; richer scaffolding | documented | — |
+| M5-15 | P1 | ✅ | Image and file fields, media storage, uploads in the admin and REST ([ADR-0028](adr/0028-media-files-and-uploads.md)) | content checked against the type; size limits; `If-Match` and audit; upload from Swagger UI; hostile cases on both databases | — |
+| M5-12 | P2 | ✅ | Hot reload for `runserver`; richer scaffolding | documented | — |
 
 ## M6 — Stable 1.0 ⬜
 
@@ -136,13 +136,13 @@ can be picked up at any time.
 
 | ID | Task | Done when |
 |---|---|---|
-| B-01 | `check_schema` sees CHECK constraints and triggers | documented limitation removed from `features.md` |
-| B-02 | Replace the two `ignore`d doctests with compiled examples | `cargo test --doc` runs them |
-| B-03 | Audit page: filter by actor, model, action, time range | allowlisted; both databases |
-| B-04 | Admin "select all matching" across pages for bulk operations (still bounded) | bound enforced server-side; e2e |
-| B-05 | Merge assistance after an `If-Match` conflict in the UI | e2e `x-conflicts.spec.ts` extended |
-| B-06 | PostgreSQL 16 and 18 legs in CI | matrix green |
-| B-07 | Windows build and smoke | `requirements.md` updated |
+| B-01 | ✅ `check_schema` sees CHECK constraints and triggers | documented limitation removed from `features.md` |
+| B-02 | ✅ Replace the two `ignore`d doctests with compiled examples | `cargo test --doc` runs them |
+| B-03 | ✅ Audit page: filter by actor, model, action, time range | allowlisted; both databases |
+| B-04 | ✅ Admin "select all matching" across pages for bulk operations (still bounded) | bound enforced server-side; e2e |
+| B-05 | ✅ Merge assistance after an `If-Match` conflict in the UI | e2e `x-conflicts.spec.ts` extended |
+| B-06 | 🔧 (in CI, first run pending) PostgreSQL 16 and 18 legs in CI | matrix green |
+| B-07 | 🔧 (in CI, first run pending) Windows build and smoke | `requirements.md` updated |
 
 ## Cross-cutting, every milestone
 

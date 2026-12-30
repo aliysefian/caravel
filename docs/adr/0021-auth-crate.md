@@ -69,6 +69,10 @@ ten single-use recovery codes are stored hashed. Login becomes two steps when TO
 (5 minutes) server-side pre-auth state → code → session. A used `(account, step)` pair is remembered to prevent replay.
 Disabling TOTP requires the current password and is audited. Superusers can reset a user's TOTP (audited).
 
+*Amended 2026-12-29, when it was built (M4-06):* disabling also needs a current code or a recovery code, so a stolen password alone
+cannot remove the second factor. Instead of remembering used pairs, the newest accepted step is stored and only newer ones are
+accepted, which also refuses an older code that was never used.
+
 ### Recovery
 
 A superuser or the CLI issues a single-use reset link (hashed token, 1-hour expiry); consuming it sets a new password,

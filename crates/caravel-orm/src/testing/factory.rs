@@ -14,7 +14,23 @@ type Define<M> = Box<dyn Fn(u64) -> ActiveOf<M> + Send + Sync>;
 
 /// Creates rows of one model from a set of defaults, with per-call changes.
 ///
-/// ```ignore
+/// ```
+/// # mod post {
+/// #     use sea_orm::entity::prelude::*;
+/// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel, caravel_orm::AdminModel)]
+/// #     #[sea_orm(table_name = "posts")]
+/// #     #[admin(name = "Post", slug = "posts")]
+/// #     pub struct Model { #[sea_orm(primary_key)] pub id: i32, #[admin(max_length = 200)] pub title: String, #[admin(text)] pub content: String, pub published: bool }
+/// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
+/// #     impl ActiveModelBehavior for ActiveModel {}
+/// # }
+/// # use caravel_orm::testing::{Factory, TestDatabase};
+/// # use sea_orm::{ActiveValue::Set, ConnectionTrait};
+/// # #[tokio::main(flavor = "current_thread")] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let t = TestDatabase::new().await; let db = t.db.clone();
+/// # let id = if t.is_postgres() { "SERIAL" } else { "INTEGER" };
+/// # let columns = "title VARCHAR(200) NOT NULL, content TEXT NOT NULL, published BOOLEAN NOT NULL";
+/// # db.execute_unprepared(&format!("CREATE TABLE posts (id {id} PRIMARY KEY, {columns})")).await?;
 /// let posts = Factory::<post::Model>::new(|n| post::ActiveModel {
 ///     title: Set(format!("Post {n}")),
 ///     content: Set("content".into()),
@@ -23,6 +39,8 @@ type Define<M> = Box<dyn Fn(u64) -> ActiveOf<M> + Send + Sync>;
 /// });
 /// let draft = posts.create(&db).await?;
 /// let live = posts.create_with(&db, |p| p.published = Set(true)).await?;
+/// assert_eq!((draft.title.as_str(), live.published), ("Post 1", true));
+/// # Ok(()) }
 /// ```
 ///
 /// The defaults are an ordinary SeaORM `ActiveModel`, so everything a row contains is written down in the test

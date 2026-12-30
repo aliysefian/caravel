@@ -258,3 +258,57 @@ async fn foreign_keys(on_delete: &str) {
     books.delete(&RowCaller::anonymous(), book_id, None).await.unwrap();
     authors.delete(&RowCaller::anonymous(), author_id, None).await.unwrap();
 }
+
+#[tokio::test]
+async fn check_constraints_and_triggers_are_compared_with_the_known_ones() {
+    use caravel_orm::{TableRuleKind, check_table_rules, inspect_table_rules};
+    let (t, _authors, _books) = setup("ON DELETE RESTRICT").await;
+    let none: Vec<String> = vec![];
+    // Foreign keys, primary keys and NOT NULL are `check_schema`'s business (PostgreSQL enforces some by triggers).
+    assert_eq!(check_table_rules::<book::Model>(&t.db, &[]).await.unwrap(), none);
+
+    t.db.execute_unprepared("DROP TABLE books").await.unwrap();
+    t.db.execute_unprepared(
+        "CREATE TABLE books (id INTEGER PRIMARY KEY, \
+         title VARCHAR(80) NOT NULL CONSTRAINT title_given CHECK (title <> 'CHECK (x)'), \
+         author_id INTEGER NOT NULL REFERENCES authors(id), CHECK (author_id > (1 - 1)))",
+    )
+    .await
+    .unwrap();
+    let trigger = if t.is_postgres() {
+        "CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; \
+         CREATE TRIGGER books_touch BEFORE UPDATE ON books FOR EACH ROW EXECUTE FUNCTION keep()"
+    } else {
+        "CREATE TRIGGER books_touch AFTER UPDATE ON books BEGIN SELECT 1; END"
+    };
+    t.db.execute_unprepared(trigger).await.unwrap();
+
+    let rules = inspect_table_rules(&t.db, "books").await.unwrap();
+    let kinds: Vec<_> = rules.iter().map(|r| r.kind).collect();
+    assert_eq!(kinds, [TableRuleKind::Check, TableRuleKind::Check, TableRuleKind::Trigger]);
+    assert!(rules.iter().any(|r| r.definition.contains("author_id >")), "{rules:?}");
+
+    let problems = check_table_rules::<book::Model>(&t.db, &[]).await.unwrap();
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    // PostgreSQL names the unnamed one itself; SQLite cannot, so it stays a problem there.
+    let known = ["title_given", "books_touch", "books_author_id_check"];
+    let problems = check_table_rules::<book::Model>(&t.db, &known).await.unwrap();
+    if t.is_postgres() {
+        assert_eq!(problems, none);
+    } else {
+        assert_eq!(
+            problems,
+            [
+                "Book: CHECK constraint without a name: author_id > (1 - 1)",
+                "Book: expected a CHECK constraint or trigger named 'books_author_id_check'",
+            ]
+        );
+    }
+    // The other table is not affected, and a rule that has gone missing is noticed.
+    assert_eq!(
+        check_table_rules::<author::Model>(&t.db, &["gone"]).await.unwrap(),
+        ["Author: expected a CHECK constraint or trigger named 'gone'"]
+    );
+    t.db.execute_unprepared("DROP TABLE books").await.unwrap();
+    assert!(check_table_rules::<book::Model>(&t.db, &[]).await.unwrap()[0].contains("does not exist"));
+}

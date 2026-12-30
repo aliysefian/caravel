@@ -24,7 +24,8 @@ pub fn default_framework_path() -> Option<PathBuf> {
     p.join("crates/caravel-core").is_dir().then_some(p)
 }
 
-/// Create `<parent>/<name>` containing a working project (one `Note` model).
+/// Create `<parent>/<name>` containing a working project: one `Note` model in the admin, a REST API without resources, a
+/// public page with its template and stylesheet, typed settings and a test.
 pub fn new_project(
     parent: &Path,
     name: &str,
@@ -47,19 +48,27 @@ pub fn new_project(
         return Err(ScaffoldError::Exists(dest));
     }
     let crate_name = name.replace('-', "_");
+    let prefix = settings_prefix(name);
     let render = |tpl: &str| {
         tpl.replace("{{name}}", name)
+            .replace("{{PREFIX}}", &prefix)
             .replace("{{crate_name}}", &crate_name)
             .replace("{{framework_path}}", &framework.display().to_string())
     };
-    let files: [(&str, &str); 7] = [
+    let files: [(&str, &str); 13] = [
         ("Cargo.toml", include_str!("templates/Cargo.toml.tpl")),
         (".gitignore", include_str!("templates/gitignore.tpl")),
+        ("build.rs", include_str!("templates/build.rs.tpl")),
         ("src/main.rs", include_str!("templates/main.rs.tpl")),
         ("src/lib.rs", include_str!("templates/lib.rs.tpl")),
         ("src/note.rs", include_str!("templates/note.rs.tpl")),
+        ("src/pages.rs", include_str!("templates/pages.rs.tpl")),
+        ("src/settings.rs", include_str!("templates/settings.rs.tpl")),
         ("src/migrator.rs", include_str!("templates/migrator.rs.tpl")),
         ("src/migrator/m0001_create_note.rs", include_str!("templates/m0001_create_note.rs.tpl")),
+        ("templates/index.html", include_str!("templates/index.html.tpl")),
+        ("static/site.css", include_str!("templates/site.css.tpl")),
+        ("tests/pages.rs", include_str!("templates/tests_pages.rs.tpl")),
     ];
     for (rel, tpl) in files {
         let path = dest.join(rel);
@@ -69,6 +78,17 @@ pub fn new_project(
         std::fs::write(path, render(tpl))?;
     }
     Ok(dest)
+}
+
+/// The project's prefix for environment variables: `my-site` is `MY_SITE`. Where such variables belong to somebody else
+/// (`CARGO_*` is set by `cargo run`, `DATABASE_URL` is the framework's), `MY_` goes in front, because an unknown variable
+/// with the prefix stops the server.
+fn settings_prefix(name: &str) -> String {
+    let words: Vec<_> = name.split(['-', '_']).filter(|word| !word.is_empty()).collect();
+    let prefix = words.join("_").to_ascii_uppercase();
+    let taken =
+        matches!(words.first(), Some(&("caravel" | "cargo" | "rust" | "rustup" | "database" | "redis")));
+    if taken { format!("MY_{prefix}") } else { prefix }
 }
 
 /// Create `<project>/src/<name>/` with the Django-style app files. Nothing existing is modified: the caller
@@ -89,8 +109,10 @@ pub fn start_app(project: &Path, name: &str, model: Option<&str>) -> Result<Star
         return Err(ScaffoldError::NotAProject(project.to_path_buf()));
     }
     let dest = project.join("src").join(name);
-    if dest.exists() {
-        return Err(ScaffoldError::Exists(dest));
+    // `src/pages.rs` and `src/pages/mod.rs` cannot both be the module `pages`.
+    let file = dest.with_extension("rs");
+    if let Some(taken) = [dest.clone(), file].into_iter().find(|path| path.exists()) {
+        return Err(ScaffoldError::Exists(taken));
     }
     let migration_name = format!("m{}_create_{name}", utc_stamp());
     let render = |tpl: &str| {
@@ -199,9 +221,41 @@ mod tests {
         let cargo = std::fs::read_to_string(dest.join("Cargo.toml")).unwrap();
         assert!(cargo.contains("name = \"my-site\""));
         assert!(!cargo.contains("{{"));
-        let main = std::fs::read_to_string(dest.join("src/main.rs")).unwrap();
-        assert!(main.contains("my_site::App"));
+        let read = |file: &str| std::fs::read_to_string(dest.join(file)).unwrap();
+        assert!(read("src/main.rs").contains("my_site::App"));
         assert!(dest.join("src/migrator/m0001_create_note.rs").is_file());
+        assert!(
+            read("src/settings.rs")
+                .contains("SettingsLoader::new(\"MY_SITE\").optional_file(\"my-site.toml\")")
+        );
+        assert!(read("templates/index.html").contains("{{ static(\"site.css\") }}"));
+        for file in ["src/lib.rs", "src/pages.rs", "src/settings.rs", "tests/pages.rs", "build.rs"] {
+            assert!(!read(file).contains("{{"), "{file} has an unfilled placeholder");
+        }
+        // An app may not take the name of a module that the project already has.
+        for taken in ["pages", "settings", "main"] {
+            assert!(matches!(start_app(&dest, taken, None), Err(ScaffoldError::Exists(_))), "{taken}");
+        }
+    }
+
+    #[test]
+    fn every_project_name_gives_a_usable_settings_prefix() {
+        for (name, prefix) in [
+            ("shop", "SHOP"),
+            ("my-site2", "MY_SITE2"),
+            ("a--b_", "A_B"),
+            ("cargo", "MY_CARGO"),
+            ("cargo-pkg", "MY_CARGO_PKG"),
+            ("database", "MY_DATABASE"),
+            ("caravel", "MY_CARAVEL"),
+            ("caravel-demo", "MY_CARAVEL_DEMO"),
+        ] {
+            assert_eq!(settings_prefix(name), prefix);
+            let vars = [("CARGO_PKG_NAME", "x"), ("DATABASE_URL", "x")];
+            let loader = crate::settings::SettingsLoader::new(prefix).environment(vars);
+            let found: std::collections::BTreeMap<String, String> = loader.load().unwrap();
+            assert!(found.is_empty(), "{name}: {found:?}");
+        }
     }
 
     #[test]

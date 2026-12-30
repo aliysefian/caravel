@@ -1,15 +1,24 @@
 use sea_orm_migration::prelude::*;
 
-/// Migrations for the identity tables (accounts, sessions, grants, groups, tokens).
+/// Migrations for the identity tables (accounts, sessions, grants, groups, tokens, second factor).
 /// Include them in the application's `MigratorTrait::migrations()` so that one
 /// `migrate` command applies everything:
 ///
-/// ```ignore
+/// ```
+/// # use sea_orm_migration::prelude::*;
+/// # mod m20240101_create_post {
+/// #     use sea_orm_migration::prelude::*;
+/// #     #[derive(DeriveMigrationName)] pub struct Migration;
+/// #     #[async_trait::async_trait] impl MigrationTrait for Migration {
+/// #         async fn up(&self, _: &SchemaManager) -> Result<(), DbErr> { Ok(()) }
+/// #     }
+/// # }
 /// fn migrations() -> Vec<Box<dyn MigrationTrait>> {
 ///     let mut m = caravel_auth::migrations();
 ///     m.push(Box::new(m20240101_create_post::Migration));
 ///     m
 /// }
+/// # assert_eq!(migrations().len(), caravel_auth::migrations().len() + 1);
 /// ```
 ///
 /// The applied names (`m2026…_caravel_admin_*`) are persisted in user
@@ -23,6 +32,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(StaffFlag),
         Box::new(CreateAuthTokens),
         Box::new(PasswordResets),
+        Box::new(Totp),
     ]
 }
 
@@ -482,5 +492,127 @@ impl MigrationTrait for PasswordResets {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table(AuthPasswordResets::Table).to_owned()).await
+    }
+}
+
+struct Totp;
+
+// Explicit, stable name: it is recorded in users' databases, so it must never
+// derive from a file or type name that could be refactored.
+impl MigrationName for Totp {
+    fn name(&self) -> &str {
+        "m20260107_000000_caravel_auth_totp"
+    }
+}
+
+#[derive(DeriveIden)]
+enum AuthTotp {
+    Table,
+    UserId,
+    Secret,
+    CreatedAt,
+    ConfirmedAt,
+    LastStep,
+}
+
+#[derive(DeriveIden)]
+enum AuthTotpRecoveryCodes {
+    Table,
+    Id,
+    UserId,
+    CodeHash,
+    UsedAt,
+}
+
+#[derive(DeriveIden)]
+enum AuthLoginChallenges {
+    Table,
+    Id,
+    UserId,
+    TokenHash,
+    PasswordTag,
+    CreatedAt,
+    ExpiresAt,
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Totp {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        // One row per account: the primary key is the owner.
+        m.create_table(
+            Table::create()
+                .table(AuthTotp::Table)
+                .col(ColumnDef::new(AuthTotp::UserId).integer().not_null().primary_key())
+                .col(ColumnDef::new(AuthTotp::Secret).string_len(64).not_null())
+                .col(ColumnDef::new(AuthTotp::CreatedAt).big_integer().not_null())
+                .col(ColumnDef::new(AuthTotp::ConfirmedAt).big_integer().null())
+                .col(ColumnDef::new(AuthTotp::LastStep).big_integer().null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AuthTotp::Table, AuthTotp::UserId)
+                        .to(AdminUsers::Table, AdminUsers::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .to_owned(),
+        )
+        .await?;
+        m.create_table(
+            Table::create()
+                .table(AuthTotpRecoveryCodes::Table)
+                .col(
+                    ColumnDef::new(AuthTotpRecoveryCodes::Id)
+                        .integer()
+                        .not_null()
+                        .auto_increment()
+                        .primary_key(),
+                )
+                .col(ColumnDef::new(AuthTotpRecoveryCodes::UserId).integer().not_null())
+                .col(ColumnDef::new(AuthTotpRecoveryCodes::CodeHash).string_len(64).not_null())
+                .col(ColumnDef::new(AuthTotpRecoveryCodes::UsedAt).big_integer().null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AuthTotpRecoveryCodes::Table, AuthTotpRecoveryCodes::UserId)
+                        .to(AdminUsers::Table, AdminUsers::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .index(
+                    Index::create()
+                        .col(AuthTotpRecoveryCodes::UserId)
+                        .col(AuthTotpRecoveryCodes::CodeHash)
+                        .unique(),
+                )
+                .to_owned(),
+        )
+        .await?;
+        m.create_table(
+            Table::create()
+                .table(AuthLoginChallenges::Table)
+                .col(
+                    ColumnDef::new(AuthLoginChallenges::Id)
+                        .integer()
+                        .not_null()
+                        .auto_increment()
+                        .primary_key(),
+                )
+                .col(ColumnDef::new(AuthLoginChallenges::UserId).integer().not_null())
+                .col(ColumnDef::new(AuthLoginChallenges::TokenHash).string_len(64).not_null().unique_key())
+                .col(ColumnDef::new(AuthLoginChallenges::PasswordTag).string_len(64).not_null())
+                .col(ColumnDef::new(AuthLoginChallenges::CreatedAt).big_integer().not_null())
+                .col(ColumnDef::new(AuthLoginChallenges::ExpiresAt).big_integer().not_null())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(AuthLoginChallenges::Table, AuthLoginChallenges::UserId)
+                        .to(AdminUsers::Table, AdminUsers::Id)
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table(AuthLoginChallenges::Table).to_owned()).await?;
+        m.drop_table(Table::drop().table(AuthTotpRecoveryCodes::Table).to_owned()).await?;
+        m.drop_table(Table::drop().table(AuthTotp::Table).to_owned()).await
     }
 }

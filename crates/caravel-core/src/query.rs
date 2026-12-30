@@ -96,6 +96,13 @@ impl ListQuery {
                                 filter.field
                             )));
                         }
+                        // PostgreSQL text cannot hold a NUL: asking for one would be a database error.
+                        if value.contains('\0') {
+                            return Err(AdapterError::BadRequest(format!(
+                                "filter '{}' must not contain a NUL character",
+                                filter.field
+                            )));
+                        }
                         filter.parse_value(value, f.kind).map_err(AdapterError::BadRequest)?;
                     }
                 }
@@ -112,6 +119,9 @@ impl ListQuery {
                 return Err(AdapterError::BadRequest(format!(
                     "search must contain between 1 and {MAX_SEARCH_CHARS} characters"
                 )));
+            }
+            if search.contains('\0') {
+                return Err(AdapterError::BadRequest("search must not contain a NUL character".into()));
             }
         }
         Ok(())
@@ -147,6 +157,9 @@ impl Filter {
             | FieldKind::Decimal
             | FieldKind::Enum
             | FieldKind::Uuid => Ok(Value::String(raw.to_owned())),
+            FieldKind::File | FieldKind::Image => {
+                Err(format!("filter '{}' does not support files", self.field))
+            }
             FieldKind::Json => Err(format!("filter '{}' does not support JSON values", self.field)),
         }
     }

@@ -65,7 +65,7 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 }
 
 pub(crate) async fn create(
-    db: &sea_orm::DatabaseConnection,
+    db: &impl sea_orm::ConnectionTrait,
     user_id: i32,
     cfg: &AdminConfig,
 ) -> Result<(String, String), sea_orm::DbErr> {

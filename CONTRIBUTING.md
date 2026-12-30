@@ -71,7 +71,7 @@ that keep additions non-breaking:
   types (`AdapterError`, `ApiError`, `BindError`, `RestError`, `BuildError`, `AuthError`, `TokenError`,
   `GroupError`, `ResetError`, `PermissionError`, `CliError`, `ScaffoldError`, `RegisterError`, `TaskError`,
   `CronError`, `MailError`, `MessageError`, `CacheError`,
-  `FixtureError`), `SettingSource` and `SmtpSecurity`, the field vocabulary (`FieldKind`, `FilterOperator`, `FilterOp`),
+  `FixtureError`, `UploadError`, `StaticFileError`), `SettingSource` and `SmtpSecurity`, `TableRule` and `TableRuleKind`, the field vocabulary (`FieldKind`, `FilterOperator`, `FilterOp`),
   the permission vocabulary (`Action`, `Grant`, `Operation`) and the CLI commands (`Command`, `OpenapiCommand`). Adding a variant to one
   of these is a **minor** release; downstream code matching them must already carry a wildcard arm, and every
   cross-crate match in this repository does.
@@ -83,7 +83,7 @@ that keep additions non-breaking:
   now and forever. Metadata structs (`ModelMeta`, `FieldMeta`) are constructed only by the derive macro, which
   ships in lockstep with the crate that defines them; application code never literals them.
 * **Extension-point traits stay open.** `ModelAdapter`, `RowPolicy`, `Authenticator`, `AuditSink`, `RateLimit`,
-  `Project`, `AdminModel`, `Validate`, `Permission`, `ModelResource`, `Pagination`, `ActionInput` and
+  `Project`, `AdminModel`, `Validate`, `Permission`, `ModelResource`, `Pagination`, `Storage`, `ActionInput` and
   `ActionOutput` are seams for application code (ADR-0004, ADR-0021, ADR-0023). Never seal one and never add a
   *required* method to it: grow the surface with a new trait or a defaulted method instead.
 * **Deprecation.** Anything removed or changed incompatibly is first marked `#[deprecated]` (or announced in the

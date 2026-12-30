@@ -20,6 +20,7 @@ use axum::response::Json;
 use axum::routing::get;
 use caravel_admin::{AdminConfig, AdminSite};
 use caravel_cli::{CliError, DeclaredSchedule, Startup, TaskError, WorkerRuntime};
+use caravel_http::media::{self, LocalStorage, Storage};
 use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter};
 use caravel_orm::SeaAdapter;
 use caravel_rest::{DocsConfig, RestConfig};
@@ -34,24 +35,29 @@ use settings::{ApiDocs, BlogSettings};
 ///
 /// Notes carry a row-level policy (ADR-0020): every row-touching adapter call
 /// is filtered to the caller's own notes; superusers bypass the policy.
-pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
+pub fn admin_site(db: DatabaseConnection, config: AdminConfig, media: Arc<dyn Storage>) -> AdminSite {
     AdminSite::new(db.clone(), config)
+        .with_media(media)
         .register(SeaAdapter::<post::Model>::new(db.clone()))
-        .expect("slugs are unique")
+        .expect("slugs are unique and media storage is set")
         .register(SeaAdapter::<note::Model>::new(db.clone()).with_row_policy(note::NoteOwnerPolicy))
-        .expect("slugs are unique")
+        .expect("slugs are unique and media storage is set")
         // Written by visitors on the public pages; registered so that staff can moderate.
         .register(SeaAdapter::<comment::Model>::new(db))
-        .expect("slugs are unique")
+        .expect("slugs are unique and media storage is set")
 }
 
 /// The REST API (`/api/v1/posts`, OpenAPI at `/openapi.json`, Swagger UI at `/docs`).
 ///
 /// It authenticates with the admin's sessions and checks the admin's per-model grants, which is why the
 /// admin's session cookie is widened from `/admin` to `/` (see `docs/rest-framework.md`).
-pub fn rest_api(site: &AdminSite, docs: DocsConfig) -> caravel_rest::RestApi<DatabaseConnection> {
+pub fn rest_api(
+    site: &AdminSite,
+    docs: DocsConfig,
+    media: Arc<dyn Storage>,
+) -> caravel_rest::RestApi<DatabaseConnection> {
     let config = RestConfig { title: "Blog API".into(), docs, ..RestConfig::default() };
-    rest::urls::router(site.database())
+    rest::urls::router(site.database(), media)
         .build(&config, Arc::new(site.authenticator()), Arc::new(site.audit_sink()))
         .unwrap_or_else(|errors| panic!("invalid REST configuration: {errors:?}"))
 }
@@ -60,21 +66,35 @@ pub fn router(db: DatabaseConnection, mut config: AdminConfig, settings: &BlogSe
     config.session_cookie_path = "/".into();
     // The jobs dashboard (ADR-0023) lives under /admin/api/jobs, behind the admin's session auth.
     let jobs = caravel_tasks::jobs::router(&config, <Blog as caravel_cli::Project>::schedules());
-    let site = admin_site(db.clone(), config.clone());
+    // Uploaded files (ADR-0028), written by the admin and the REST API.
+    let media: Arc<dyn Storage> = Arc::new(LocalStorage::new(&settings.media_dir));
+    let site = admin_site(db.clone(), config.clone(), media.clone());
     // The pages ask the admin's authenticator, as REST does: the same sessions, the same CSRF check.
-    let templates = pages::templates(settings.reload_templates);
+    let static_files = pages::static_files(settings.reload_templates);
+    let templates = pages::templates(settings.reload_templates).with_static(&static_files);
     let web = Web::new(templates, Arc::new(site.authenticator()), config.trusted_origins.clone());
     // The admin router carries the framework's base layers (tracing, limits,
     // security headers); the application's own routes must opt in explicitly.
     let public = caravel_http::apply_base_layers(
-        Router::new().route("/api/posts", get(published_posts)).with_state(db.clone()).merge(pages::router(
-            db,
-            web,
-            comment_limiter(&config),
-        )),
+        Router::new()
+            .route("/api/posts", get(published_posts))
+            .with_state(db.clone())
+            .merge(pages::router(db, web, comment_limiter(&config)))
+            .merge(static_files.router())
+            // Covers are part of public pages. Attachments are not listed: they need a permission.
+            .merge(media::public_router(MEDIA_URL, media.clone(), &[("posts", "cover")])),
     );
-    let rest = rest_api(&site, settings.api_docs.config()).router.with_state(site.database());
+    let rest = rest_api(&site, settings.api_docs.config(), media).router.with_state(site.database());
     site.merge_api(jobs).merge(public).merge(rest)
+}
+
+/// Where the post covers are published.
+pub const MEDIA_URL: &str = "/media";
+
+/// For tooling that needs the registrations only (`makemigrations`, `openapi export`, ...). Nothing is stored:
+/// a server gets its directory from [`BlogSettings`].
+fn unused_media() -> Arc<dyn Storage> {
+    Arc::new(LocalStorage::new("media"))
 }
 
 /// Shared through Redis when the admin's login limits are (`--redis-url`), otherwise per process.
@@ -106,7 +126,7 @@ impl caravel_cli::Project for Blog {
     type Migrator = migrator::Migrator;
 
     fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
-        admin_site(db, config)
+        admin_site(db, config, unused_media())
     }
 
     /// Loads the settings once and gives them to the router (instead of overriding `Project::router`, which
@@ -118,9 +138,9 @@ impl caravel_cli::Project for Blog {
 
     /// `blog openapi export`: built from the same registrations as the running API, with no database.
     fn openapi() -> Option<caravel_cli::serde_json::Value> {
-        let site = admin_site(DatabaseConnection::default(), AdminConfig::default());
+        let site = admin_site(DatabaseConnection::default(), AdminConfig::default(), unused_media());
         // Who may read the served document does not change its content.
-        let api = rest_api(&site, ApiDocs::default().config());
+        let api = rest_api(&site, ApiDocs::default().config(), unused_media());
         Some(caravel_cli::serde_json::to_value(&*api.openapi).expect("document serializes"))
     }
 

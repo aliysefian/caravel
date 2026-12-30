@@ -5,8 +5,8 @@ use caravel_admin::groups::{self, GroupError};
 use caravel_admin::permissions::{self, Action, PermissionError};
 use caravel_admin::resets;
 use caravel_admin::tokens::{self, TokenError};
-use caravel_admin::{AdminConfig, auth};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use caravel_admin::{AdminConfig, auth, totp};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
 use sea_orm_migration::{MigrationStatus, MigratorTrait};
 
 use crate::{Cli, Command, OpenapiCommand, Project};
@@ -337,6 +337,30 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
             println!("Token (shown once; it is never stored): {presented}");
             println!("Expires: {}", format_epoch(row.expires_at));
             println!("Single use: exchanging it sets the password and signs out every session.");
+            Ok(())
+        }
+        Command::Resettotp { username } => {
+            let owner = find_user(&db, &username)
+                .await?
+                .ok_or_else(|| CliError::Input(format!("unknown user '{username}'")))?;
+            let txn = db.begin().await?;
+            if !totp::remove(&txn, owner.id).await? {
+                return Err(CliError::Input(format!("user '{username}' has no two-factor login enabled")));
+            }
+            auth::session::Entity::delete_many()
+                .filter(auth::session::Column::UserId.eq(owner.id))
+                .exec(&txn)
+                .await?;
+            txn.commit().await?;
+            token_audit(
+                &db,
+                "totp_reset",
+                serde_json::json!({ "user_id": owner.id, "username": owner.username }),
+            )
+            .await;
+            println!(
+                "Two-factor login of '{username}' removed; every session of the account was signed out."
+            );
             Ok(())
         }
     }

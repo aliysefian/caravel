@@ -1,0 +1,5 @@
+error: max_bytes must be between 1 and 33554432 (32 MiB)
+ --> tests/ui/fail_file_too_large.rs:8:47
+  |
+8 |     #[admin(file, accept = "zip", max_bytes = 40_000_000)] pub document: Option<String>,
+  |                                               ^^^^^^^^^^

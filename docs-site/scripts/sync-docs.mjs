@@ -27,6 +27,7 @@ const files = [
   ['docs/rest-tutorial.md', 'guides/rest-tutorial'],
   ['docs/rest-framework.md', 'guides/rest-framework'],
   ['docs/web.md', 'guides/web'],
+  ['docs/media.md', 'guides/media'],
   ['docs/rest-security.md', 'reference/rest-security'],
   ['docs/rest-openapi.md', 'reference/rest-openapi'],
   ['docs/rest-errors.md', 'reference/rest-errors'],

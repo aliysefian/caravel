@@ -549,6 +549,45 @@ async fn resetpassword_prints_the_token_once_and_supersedes() {
 }
 
 #[tokio::test]
+async fn resettotp_lets_a_locked_out_last_superuser_back_in() {
+    use caravel_admin::{audit::entity as audit_log, auth, totp};
+    use sea_orm::{ActiveModelTrait, EntityTrait};
+
+    let t = TestDatabase::new().await;
+    let reset = |name: &'static str| run_with::<Blog>(args(&t.url, &["resettotp", "--username", name]));
+    assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);
+    let db = caravel_orm::connect(&t.url).await.unwrap();
+    auth::create_admin_user(&db, "root", "a long enough password").await.unwrap();
+    let id = auth::user::Entity::find().one(&db).await.unwrap().unwrap().id;
+
+    assert_eq!(reset("nobody").await, ExitCode::FAILURE);
+    assert_eq!(reset("root").await, ExitCode::FAILURE, "nothing to remove");
+    let pending = totp::begin_enrolment(&db, id).await.unwrap().unwrap();
+    assert_eq!(reset("root").await, ExitCode::FAILURE, "not enabled yet");
+    totp::activate(&db, &pending, 1).await.unwrap().unwrap();
+    auth::session::ActiveModel {
+        token_hash: sea_orm::ActiveValue::Set("h".into()),
+        user_id: sea_orm::ActiveValue::Set(id),
+        csrf_token: sea_orm::ActiveValue::Set("c".into()),
+        created_at: sea_orm::ActiveValue::Set(0),
+        last_seen_at: sea_orm::ActiveValue::Set(auth::now()),
+        expires_at: sea_orm::ActiveValue::Set(auth::now() + 60),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    assert_eq!(reset("root").await, ExitCode::SUCCESS);
+    assert!(totp::find(&db, id).await.unwrap().is_none());
+    assert_eq!(totp::unused_recovery_codes(&db, id).await.unwrap(), 0);
+    assert!(auth::session::Entity::find().one(&db).await.unwrap().is_none(), "signed out everywhere");
+    let log = audit_log::Entity::find().all(&db).await.unwrap();
+    let events: Vec<_> = log.iter().map(|e| (e.event.as_str(), e.username.as_str())).collect();
+    assert_eq!(events, [("totp_reset", "cli")]);
+}
+
+#[tokio::test]
 async fn runserver_rejects_a_malformed_redis_url_at_startup() {
     let t = TestDatabase::new().await;
     assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);
@@ -591,9 +630,12 @@ async fn openapi_export_is_offline_and_matches_the_served_document() {
         assert!(doc["paths"][path].is_object(), "{path}");
     }
     // The exported file is the document the running server serves.
-    let site =
-        blog::admin_site(sea_orm::DatabaseConnection::default(), caravel_admin::AdminConfig::default());
-    let served = serde_json::to_value(&*blog::rest_api(&site, Default::default()).openapi).unwrap();
+    let site = <blog::Blog as caravel_cli::Project>::admin_site(
+        sea_orm::DatabaseConnection::default(),
+        caravel_admin::AdminConfig::default(),
+    );
+    let media = std::sync::Arc::new(caravel_http::media::LocalStorage::new("media"));
+    let served = serde_json::to_value(&*blog::rest_api(&site, Default::default(), media).openapi).unwrap();
     assert_eq!(doc, served);
 }
 
@@ -629,7 +671,8 @@ fn bad_settings_stop_the_serving_commands_with_a_readable_message() {
         assert_eq!(
             stderr,
             "error: invalid settings (2 problems)\n  \
-             - api_doc: unknown setting; expected one of `api_docs`, `reload_templates` (environment variable BLOG_API_DOC)\n  \
+             - api_doc: unknown setting; expected one of `api_docs`, `reload_templates`, `media_dir` \
+             (environment variable BLOG_API_DOC)\n  \
              - api_docs: expected one of `off`, `public`, `authenticated`, `admin` \
              (environment variable BLOG_API_DOCS)\n"
         );

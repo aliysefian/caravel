@@ -10,6 +10,8 @@ Base path: `/admin/api`. All bodies are JSON; requests with a body must send `Co
 | Method & path | Body / headers | Response |
 |---|---|---|
 | `POST /login` | `{"username","password"}` | `200 {"user":{"username"},"csrf_token"}` + `Set-Cookie: caravel_admin_session=…; Path=/admin; HttpOnly; SameSite=Strict[; Secure]`. `401` on failure (same body for unknown user, inactive user and wrong password). `429` + `Retry-After` when rate-limited. `403` if `Origin` is present and not trusted. |
+| | | `202 {"totp_required":true,"challenge","expires_in"}` when the password is right and the account has [two-factor login](#two-factor-login): nobody is signed in yet, no cookie is set |
+| `POST /login/totp` | `{"challenge","code"}` or `{"challenge","recovery_code"}` | `200` with the same body and cookie as `POST /login`. `401`: the challenge is unknown, expired or used, or the account changed; sign in again. `403`: the code is wrong or was used before; the challenge stays usable. `429` + `Retry-After` when rate-limited |
 | `POST /logout` | session cookie + `X-CSRF-Token` | `204`, clears the cookie, deletes the session server-side |
 | `GET /session` | session cookie | `200 {"user","csrf_token","permissions":{"is_superuser","models":{slug:[actions]}}}` |
 
@@ -29,15 +31,39 @@ Only superusers may manage other accounts:
 
 | Method & path | Body / headers | Response |
 |---|---|---|
-| `GET /users` | session | `{"results":[{id,username,is_active,is_staff,is_superuser,created_at,grants: [{model,action}]}]}` |
+| `GET /users` | session | `{"results":[{id,username,is_active,is_staff,is_superuser,totp_enabled,created_at,grants: [{model,action}]}]}` |
 | `POST /users` | `{username,password}` + CSRF | **201**, staff account (may sign in to `/admin/`) with no grants |
 | `GET /users/{id}` | session | account + current `ETag`; **404** when missing |
 | `PUT /users/{id}` | `{is_active,grants:[{model,action}]}` + CSRF + `If-Match` | **200** + new `ETag`; replaces grants atomically, rejects unknown model/action |
 | `PUT /users/{id}/password` | `{new_password}` + CSRF + `If-Match` | **204**, revokes the target's sessions |
+| `DELETE /users/{id}/totp` | CSRF + `If-Match` (the account's `ETag`) | **204**, removes the target's two-factor login and revokes its sessions; **404** when it has none, **400** for your own account |
 
 Account changes require a single strong `If-Match` (**428** if absent, **412** if stale). You cannot deactivate
 your own account. Passwords never appear in account responses or audit details. Account mutations and their audit
 entries share a transaction; login/logout and CLI changes are still logged best-effort.
+
+## Two-factor login
+
+Optional, per account (M4-06, ADR-0021): six-digit codes from an authenticator app (RFC 6238, SHA-1, 30-second steps), and
+ten recovery codes. Every staff account manages its own:
+
+| Method & path | Body / headers | Response |
+|---|---|---|
+| `GET /account/totp` | session | `{"enabled","enabled_at","recovery_codes_remaining"}` + `ETag` |
+| `POST /account/totp` | `{current_password}` + CSRF | **201** `{"secret","otpauth_uri","qr":{"size","path"},"expires_at"}` + `ETag`. A new secret, shown once; nothing changes until it is confirmed, within ten minutes. `qr` is the URI as an SVG path of dark modules. **400** when already enabled |
+| `PUT /account/totp` | `{code}` + CSRF + `If-Match` | **200**, the status plus `recovery_codes`, shown once. The account's other sessions end. **403** for a wrong code, **404** when nothing was started |
+| `DELETE /account/totp` | `{current_password}` and one of `code`, `recovery_code` + CSRF + `If-Match` | **204**; **403** for a wrong password or code, **404** when not enabled |
+
+Login is then two steps: `POST /login` answers **202** with a `challenge` that is valid for five minutes, and
+`POST /login/totp` exchanges it, with a code, for a session. The challenge is not a session and opens nothing else. It ends
+when it is used, and when the account is deactivated, deleted or gets another password. Each code and each recovery code works
+once, and a code older than the last accepted one is refused. Codes are accepted one step (30 seconds) early or late.
+
+Wrong codes are limited per account and per address, with the limits and window of the login. All endpoints above share the
+account's budget; only a right code refills it, not a new login. Audited: `totp_enrolment_started`, `totp_enabled`,
+`totp_disabled`, `totp_reset`, `totp_failed` (`detail.during`: `login`, `enable` or `disable`), `login_code_required` (the
+password was right), and `recovery_code_used` with the number left. The `login` entry of such an account has
+`detail.second_factor`.
 
 ## Password resets
 
@@ -127,8 +153,14 @@ sortable, filterable, searchable, foreign_key, unique`.
 | `PUT /models/{slug}/records/{id}` | change | `If-Match` **required** | `200` record + new `ETag`; full replacement, all required fields |
 | `PATCH /models/{slug}/records/{id}` | change | `If-Match` **required** | `200` record + new `ETag`; only supplied fields |
 | `DELETE /models/{slug}/records/{id}` | delete | `If-Match` **required** | `204` |
+| `GET /models/{slug}/records/{id}/files/{field}` | view | — | `200` the file; **404** when there is none |
+| `PUT /models/{slug}/records/{id}/files/{field}` | change | `If-Match` **required**; `multipart/form-data` with one part `file` | `200` record + new `ETag` ([media.md](media.md)) |
+| `DELETE /models/{slug}/records/{id}/files/{field}` | change | `If-Match` **required** | `200` record + new `ETag` |
 | `PATCH /models/{slug}/records/bulk` | change | body: `{items:[{id,etag}],changes:{…}}` | `200 {updated,results}`; atomic partial update of 1–100 records |
 | `DELETE /models/{slug}/records/bulk` | delete | body: `{items:[{id,etag}]}` | `200 {deleted}`; atomic deletion of 1–100 records |
+| `GET /models/{slug}/records/bulk/matching?<filters>` | view | — | `200 {count}` + `ETag` of the set |
+| `PATCH /models/{slug}/records/bulk/matching?<filters>` | view and change | `If-Match` **required**; body: `{changes:{…}}` | `200 {updated,results}`; atomic partial update of every match |
+| `DELETE /models/{slug}/records/bulk/matching?<filters>` | view and delete | `If-Match` **required** | `200 {deleted}`; atomic deletion of every match |
 
 Each bulk item carries the quoted strong ETag returned by its current record response. IDs must be unique. Permission,
 validation, conditional SQL and an audit row run for every target inside one transaction; any missing, stale, invalid or
@@ -140,6 +172,31 @@ A bulk update contains an `items` array and one shared `changes` object. Each `e
 header returned for that record. The response includes every resulting full record and the number whose values changed. A
 no-op target remains in `results` but does not increment `updated` or create an audit row. Bulk delete uses only `items` and
 returns the committed deletion count.
+
+### Bulk operations on every match
+
+`/records/bulk/matching` works on all records that match a query instead of a list of ids. The query string takes the
+list's `q` and `filter.*` parameters (below) with the same allowlists; without any, every record matches. `page`,
+`per_page`, `sort`, a repeated `q` and unknown parameters are **400**.
+
+1. `GET` returns the number of matches and an `ETag` for the set. The ETag is a hash of the ETags of all matching records:
+   it changes when a record enters or leaves the set, or when any field of a record in it changes.
+2. `PATCH` or `DELETE` with the same query and that ETag in `If-Match` evaluates the set again. If it is no longer the
+   counted one, the answer is **412** and nothing is written. Missing `If-Match` is **428**.
+
+* **More than 100 matches are refused as a whole** (**400**) by all three methods; nothing is truncated. A set that has
+  grown past the bound since it was counted is also this 400. Writing to an empty set is **400**.
+* The set is read just before the transaction starts, and each write is conditional on the record as it was read. A record
+  edited or deleted in between is a 412 for the whole request. A record that starts to match in between is not touched.
+* Writes, audit rows and responses are those of the bulk endpoint above, in one transaction.
+* Row policies apply: hidden records are neither counted nor touched. A record the caller may read but not write makes
+  the whole request a **404**, as in the bulk endpoint above.
+* The view grant is needed for the writes too, because filters and search reveal what records contain.
+
+In the admin UI, select a whole page and choose *Select all N matching*. The dialog shows the number the server counted;
+after a 412 it asks you to count again and confirm the new number.
+
+### Nested records on create
 
 A create body may also carry nested child records, but only for parents whose model declares them
 (`#[admin(nested = "child_slug")]`, see [models.md](models.md#nested-relation-writes)): the body then takes
@@ -181,11 +238,27 @@ themselves are always read fresh.
 * `PUT`/`PATCH`/`DELETE` must send `If-Match: "<etag>"`. Missing → **428**. `*`, lists, unquoted or non-hex → **400**.
   Stale → **412** and nothing is written. The write itself is a single conditional SQL statement, so two clients
   holding the same ETag cannot both succeed.
+* After a 412 the admin UI's edit dialog loads the current version and lists every field that differs: the value you
+  started from, yours, and the current one. A field changed on one side only is settled automatically and shown; a field
+  changed on both sides needs your choice. You then check the form and save with the new `ETag`; another conflict works
+  the same way. *Load latest version* discards your input instead. If the record was deleted, your input stays on screen.
 
 ## Audit log (superusers only)
 
-`GET /audit?page=&per_page=` → `{"results":[{id, at, username, event, model, record_id, detail}], total, page, per_page}`,
-newest first. Any other parameter is **400**; non-superusers get **403**.
+`GET /audit` → `{"results":[{id, at, username, event, model, record_id, detail}], total, page, per_page}`,
+newest first; `at` is in Unix seconds (UTC). Non-superusers get **403**.
+
+| Parameter | Meaning | Rules |
+|---|---|---|
+| `page`, `per_page` | paging | as for record lists |
+| `username` | who did it (for a failed login: the name that was tried) | exact, case-sensitive; 1–150 characters |
+| `model` | model slug | exact, case-sensitive; 1–100 characters; it need not be registered any more |
+| `event` | one of the events below, or an application's own | exact, case-sensitive; 1–40 characters |
+| `from`, `to` | time range, **both ends inclusive** | RFC 3339 with an offset: `2026-01-31T09:00:00Z` or `…+03:30` (send `+` as `%2B`) |
+
+Filters combine with AND, and `total` counts the matches. An unknown, repeated, empty, overlong or malformed parameter,
+one with a control character, or a `from` later than `to` is **400**. The admin UI takes times in the browser's time zone,
+to the minute, and includes the whole last minute.
 
 Events: `login`, `login_failed`, `logout`, `create` (`detail.after`), `update` (`detail.changes = {field: {from, to}}`),
 `delete` (`detail.before`), `user_created`, `superuser_created`, `permission_granted`, `permission_revoked`,
@@ -217,13 +290,13 @@ Long string values are clipped to 1000 characters. Passwords and tokens are neve
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `bad_request` | malformed JSON, bad query parameter, bad `If-Match` syntax |
+| 400 | `bad_request` | malformed JSON, bad query parameter, bad `If-Match` syntax, a bulk operation over its bound |
 | 401 | `unauthorized` | no/invalid/expired session; failed login |
 | 403 | `forbidden` | CSRF or Origin failure; lacking permission on a viewable model; audit log as non-superuser |
 | 404 | `not_found` | unknown route, slug, id, or a model the caller cannot see |
-| 412 | `precondition_failed` | `If-Match` does not match the current record |
-| 413 | `payload_too_large` | body over 1 MiB |
-| 415 | `unsupported_media_type` | missing `Content-Type: application/json` |
+| 412 | `precondition_failed` | `If-Match` does not match the current record or set of records |
+| 413 | `payload_too_large` | body over 1 MiB, or an uploaded file over the field's `max_bytes` |
+| 415 | `unsupported_media_type` | missing `Content-Type: application/json`, or an upload that is not `multipart/form-data` |
 | 422 | `validation_error` | per-field problems in `fields`; or, under `__all__`, a database constraint the client violated (duplicate unique value, missing referenced record, deleting a record that is still referenced) |
 | 428 | `precondition_required` | update/delete without `If-Match` |
 | 429 | `rate_limited` | login attempts exhausted; see `Retry-After` |

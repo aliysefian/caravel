@@ -93,7 +93,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   CLI (`createtoken`/`revoketoken`/list, secret shown once, M4-05); ✅ admin-issued single-use password-reset tokens
   (M4-07: hashed at rest, one-hour expiry, single use, audited; email delivery is M5-13); ✅ own-session
   management in the admin UI and API (list/revoke own sessions, a revoked session is 401 on its next request, M4-08);
-  optional TOTP deferred (M4-06, open, unscheduled)
+  ✅ optional two-factor login (TOTP, recovery codes, superuser and CLI reset, M4-06)
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); ✅ nested relation writes (explicit, allowlisted);
   ✅ REST `HEAD`/`OPTIONS`/406 negotiation (M4-33)
 * 🔧 **Distribution** (ADR-0022, accepted): ✅ `caravel-admin` ships `frontend/dist` (packaging proven with
@@ -104,8 +104,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
 * 🔧 **Operations** (ADR-0023, accepted): ✅ declared cron-style schedules with single-enqueuer locking (M4-20/M4-21);
   ✅ jobs dashboard in the admin (M4-22): queues/runs/schedules page, superuser retry/cancel with audit; ✅ TLS to Redis
   (`rediss://`, M4-23); MySQL/MariaDB as a third backend (P2, M4-24, needs an ADR)
-* 🔧 **Evidence**: authenticated admin API benchmarked against an equivalent Django admin; PostgreSQL and write-heavy
-  samples; ✅ a generated TypeScript client exercised in CI (M4-15)
+* ✅ **Evidence**: signed-in admin benchmarked against an equivalent Django admin, on PostgreSQL and with writes (M4-25); ✅ a generated TypeScript client exercised in CI (M4-15)
 
 Exit: `cargo install caravel-cli && caravel new demo` builds and serves a project that authenticates a REST client with a
 token, runs a scheduled job, and shows the job in the admin — all covered on SQLite and PostgreSQL, CI green.
@@ -118,11 +117,13 @@ plus the supporting services applications always end up needing.
 * ✅ Templates and forms ([ADR-0024](adr/0024-templates-and-forms.md)): engine, autoescaping, CSRF, forms that reuse
   `ValidationErrors`; the blog gets a public HTML front end
 * ✅ Email backend (SMTP + in-memory test backend, M5-05); ✅ application cache (in-memory + Redis, M5-06)
-* ⬜ Static files (embedded, hashed names, cache headers); ✅ typed settings from environment/files (M5-07); ⏸ password recovery by email
+* ✅ Static files (embedded, hashed names, cache headers, M5-04); ✅ typed settings from environment/files (M5-07); ⏸ password recovery by email
   (M5-13: accounts have no email address yet)
+* ✅ Image and file fields, uploads in the admin and REST, media storage (M5-15,
+  [ADR-0028](adr/0028-media-files-and-uploads.md))
 * ⬜ i18n: message catalogs for the admin UI and validation messages; e2e in two locales
 * ⬜ Signals/events, WebSocket live updates in the admin (ADR first)
-* 🔧 Developer experience: ✅ fixtures and factories for tests (M5-11); ⬜ hot reload for `runserver`; richer scaffolding
+* 🔧 Developer experience: ✅ fixtures and factories for tests (M5-11); ✅ `runserver --reload` and richer scaffolding (M5-12)
 
 Exit: the blog example serves a public, server-rendered, localized site with a contact form that sends email, with
 the admin and REST unchanged behind it.
@@ -147,10 +148,9 @@ Goal: an API someone else can depend on.
 
 ## Now / next / later
 
-* **Now:** the rest of M5 (static files, M5-04), and review of the proposed
+* **Now:** the rest of M5 (accounts on public pages, M5-14), and review of the proposed
   ADR-0025/0026/0027 (they gate M6-03/04/05 and authorize nothing until accepted).
-* **Next:** M4-25 (benchmarks) is the next gated M4 item; M4-24 (MySQL) needs an
-  ADR. ADR-0021's remaining tasks (M4-02…08) proceed on the accepted skeleton.
+* **Next:** M4-24 (MySQL) needs an ADR; M5-08 (translations).
 * **Later:** the rest of M5; `v0.1.0` once crates.io credentials exist; M6 when there are users.
 
 ## Explicitly not planned

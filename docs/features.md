@@ -17,9 +17,9 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Ranges, regex, custom field validators and model clean hooks | Done | derive-time rule checks; shared admin/REST model-write pipeline; `core`, trybuild, ORM and REST tests |
 | Explicit migrations (`migrate`, `--status`) | Done | ADR-0005; `blog/tests/migrations.rs` |
 | Reviewable `makemigrations` / schema diffing | Done | `blog/tests/cli.rs` on SQLite and PostgreSQL; emits files only, with guarded manual review for destructive changes (ADR-0019) |
-| Schema-vs-metadata check (`check_schema`) | Partial | opt-in per model; cannot see CHECK constraints or triggers |
+| Schema-vs-metadata check (`check_schema`) | Done | opt-in per model. CHECK constraints and triggers cannot be derived from metadata: `check_table_rules` compares them with the list you declare; `orm/tests/constraints.rs` on both databases |
 | SQLite | Done | WAL for file databases |
-| PostgreSQL | Done | ADR-0011. The whole suite runs on PostgreSQL 17 (ORM, integration, smoke, browser) and in CI. Other versions untested |
+| PostgreSQL | Done | ADR-0011. The Rust suite runs on PostgreSQL 16, 17 and 18, smoke and browser tests on 17. Older versions untested |
 | MySQL / MariaDB | Planned | roadmap M4, P2 (task M4-24) |
 
 ## Admin API
@@ -80,7 +80,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Bulk update/delete | Done | generated `PATCH`/`DELETE /{resource}/bulk`; Patch DTO, scope/object permission, hooks, per-row ETags and audit; all-or-nothing transaction |
 | DTO/ViewSet derive macros | Rejected for now | ADR-0016 |
 | Garde / Validator integration | Not adopted | ADR-0015 (one validation vocabulary: `ValidationErrors`) |
-| Authenticated / write / PostgreSQL benchmarks | Planned | only the anonymous list endpoint is measured (`bench/README.md`) |
+| Authenticated / write benchmarks | Partial | short Caravel-only SQLite samples; the admin, not REST, is compared with Django on PostgreSQL (`bench/README.md`) |
 
 ## Application services
 
@@ -90,7 +90,9 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Cache: in-memory and Redis, explicit keys and TTLs, `get_or_compute` | Done (opt-in) | `caravel_http::cache`; one behaviour suite on memory, `redis://` and `rediss://` in `caravel-http/tests/cache.rs`; never used by the framework itself. [cache.md](cache.md) |
 | Typed application settings (TOML file + environment), checked before the database opens | Done | `caravel_core::settings`, `Project::startup`; `core/tests/settings.rs`, and the real binary in `blog/tests/cli.rs`. [settings.md](settings.md) |
 | HTML templates, pages and urlencoded forms outside the admin | Done | `caravel-web` (ADR-0024): escaping by default, CSRF, field errors and re-display; `caravel-web/tests/{web,logging}.rs`, `blog/tests/pages.rs`, Playwright `public.spec.ts`. [web.md](web.md) |
-| File uploads, form derive, hashed static files | Planned | not started (static files: task M5-04) |
+| Image and file fields, uploads through the admin and REST, media directory | Done | ADR-0028: content checked against the extension, per-field size limit, `If-Match` and audit, a storage trait; `blog/tests/media.rs` on both databases, `caravel-http` media tests, Playwright `x-files.spec.ts` (also uploads through Swagger UI). Limits in [media.md](media.md) |
+| Static files embedded in the binary, under content-hashed names cached for a year | Done | M5-04: `StaticFiles` and `{{ static("…") }}`; ETag, no traversal, SVG and HTML never open as pages; `caravel-web/tests/static_files.rs`, `blog/tests/pages.rs`, `scripts/smoke.sh`, Playwright `public.spec.ts`. No compression or range requests; `url()` in stylesheets is not rewritten |
+| Form derive, forms with files in `caravel-web` | Planned | not started |
 | Test data: model factories and JSON fixtures | Done | `caravel_orm::testing::{Factory, Fixtures}` on both databases; `caravel-orm/tests/{factories,fixtures}.rs`, used by the blog's tests. [development.md](development.md) |
 
 ## Admin UI
@@ -104,10 +106,11 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Server validation shown per field (`aria-invalid`, `aria-describedby`) | Done | e2e |
 | Delete confirmation | Done | e2e |
 | Page selection and bulk update/delete confirmation | Done | fresh per-row ETags, atomic server operation; e2e `posts.spec.ts` |
+| "Select all matching" for bulk update/delete, at most 100 records | Done | the set is counted and guarded by an ETag; `blog/tests/{api,security,concurrency}.rs`, e2e `x-bulk-matching.spec.ts` |
 | Loading / empty / error states | Done | e2e, Skeleton + Alert components |
-| Conflict banner with "Load latest version" | Done | e2e `x-conflicts.spec.ts` (two real sessions) |
+| Conflict after a concurrent edit: compare both versions field by field and merge | Done | e2e `x-conflicts.spec.ts` (two real sessions) |
 | Permission-aware controls | Done | cosmetic; the server decides. e2e `x-permissions.spec.ts` |
-| Audit log page (superusers) | Done | e2e |
+| Audit log page (superusers) | Done | filters by username, model, event and time range; `blog/tests/api.rs`, e2e `x-audit-filters.spec.ts` |
 | Deep links to a record, dirty-form warning | Done | `m2-admin-ui.spec.ts` |
 | User / permission management screens | Done | `m2-accounts.spec.ts`; superusers only |
 | Group management screen | Done | `m4-groups.spec.ts`; superusers only; grants and members replaced together under `If-Match` |
@@ -134,7 +137,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | Localhost-only default, `--behind-tls-proxy` gate | Done | `cli.rs`, smoke test |
 | TLS in-process | Planned (maybe never) | a reverse proxy is the intended design |
 | Password change / reset | Done | current-password self change and superuser reset; old sessions revoked |
-| MFA | Planned | roadmap M4 (ADR-0021 accepted, task M4-06) |
+| Two-factor login (TOTP, recovery codes) | Done (opt-in per account) | ADR-0021, M4-06: `blog/tests/{totp,totp_logging,cli}.rs` on both databases, Playwright `m4-totp.spec.ts`. Secrets are stored in plaintext; it cannot be made mandatory; no passkeys |
 | Groups; row-level permission hook | Done | ADR-0020: groups merged in `Permissions::load`, managed by CLI and by the superuser-only admin API/UI (`/groups`, `If-Match`, transactional audit; `security.rs` matrix on both databases, Playwright `m4-groups.spec.ts`); application-supplied `RowPolicy` enforced at the `ModelAdapter` boundary (hidden rows are 404, never 412); its `on_create` hook derives or rejects values from the caller on admin and REST creates (`row_policy.rs`, `orm/tests/crud.rs`). Field-level rules: no |
 | `cargo audit` / `npm audit` in CI | Implemented | CI audits the Rust lockfile and both npm lockfiles; documented build-time exceptions for the docs site |
 
@@ -142,10 +145,11 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 
 | Feature | Status | Notes / evidence |
 |---|---|---|
-| `caravel new` scaffold | Done | path dependencies; `scaffold_e2e` compiles and migrates the result |
+| `caravel new` scaffold | Done | path dependencies; admin, REST, a public page with template and stylesheet, typed settings and a test; `scaffold_e2e` compiles, tests, migrates and serves the result |
+| `caravel runserver --reload` | Done (Linux, macOS) | M5-12: rebuilds and restarts on a change, keeps the old server while a build fails, leaves no process behind; `caravel-cli/tests/reload.rs`, `scaffold_e2e` |
 | Project commands (`migrate`, `runserver`, users, permissions) | Done | `blog/tests/cli.rs` |
 | Global tool forwards project commands | Done | runs `cargo run -- <cmd>` in the current directory |
 | Published crates (crates.io) | Planned | roadmap M4 (ADR-0022 accepted, tasks M4-10…13) |
 | CI workflow | Done | frontend, Rust on SQLite/PostgreSQL/Rust 1.98, macOS, release smoke on both databases, browser tests on both databases; fails if a service-backed test is skipped. Green on GitHub since 2026-12-13 ([run](https://github.com/aliysefian/caravel/actions/runs/49152212041)); the workflow did not run between 2026-12-09 and 2026-12-13 (unparsable file, now guarded by `scripts/check-workflows.py`) |
-| Benchmark harness | Done | measured results with environment details in `bench/README.md`; the SQLite-pool anomaly is explained (ADR-0017). Cross-framework authenticated and write workloads are not measured (task M4-25) |
+| Benchmark harness | Done | measured results with environment details in `bench/README.md`; the SQLite-pool anomaly is explained (ADR-0017). `bench/admin.sh` compares the signed-in admin, lists and creates, with an equivalent Django admin on SQLite and PostgreSQL (M4-25) |
 | Release process, MSRV policy | Partial | Rust 1.98 declared and checked in CI; version/MSRV policy accepted (ADR-0022, CONTRIBUTING.md); publication is M4 (tasks M4-11…13) |

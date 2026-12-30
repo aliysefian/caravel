@@ -29,6 +29,8 @@ enum Kind {
     Enum,
     Uuid,
     Json,
+    File,
+    Image,
 }
 
 struct Field {
@@ -57,6 +59,8 @@ struct Field {
     fk_table: Option<LitStr>,
     fk_column: Option<LitStr>,
     unique: bool,
+    max_bytes: Option<LitInt>,
+    accept: Option<LitStr>,
 }
 
 pub fn expand(input: DeriveInput) -> Result<TokenStream> {
@@ -122,6 +126,13 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
         || slug.value().is_empty()
     {
         return Err(Error::new_spanned(&slug, "slug must be non-empty lowercase ASCII [a-z0-9_-]"));
+    }
+    // Both are part of the storage keys, whose column is limited.
+    if slug.value().len() > 60 && fields.iter().any(Field::is_file) {
+        return Err(Error::new_spanned(
+            &slug,
+            "the slug of a model with file fields has at most 60 characters",
+        ));
     }
     let mut seen_nested = std::collections::BTreeSet::new();
     for lit in &attrs.nested {
@@ -381,6 +392,8 @@ fn field_meta(f: &Field) -> TokenStream {
         (Kind::Enum, _) => quote!(Enum),
         (Kind::Uuid, _) => quote!(Uuid),
         (Kind::Json, _) => quote!(Json),
+        (Kind::File, _) => quote!(File),
+        (Kind::Image, _) => quote!(Image),
     };
     let max = match f.max_length {
         Some(n) => quote!(::core::option::Option::Some(#n)),
@@ -410,9 +423,10 @@ fn field_meta(f: &Field) -> TokenStream {
         .choices
         .iter()
         .map(|(value, label)| quote!(::caravel_orm::ChoiceMeta { value: #value, label: #label }));
-    let editable = !f.primary_key && !f.read_only;
+    // Files are written by the upload endpoints only, never as text in a request body.
+    let editable = !f.primary_key && !f.read_only && !f.is_file();
     let blank = f.blank;
-    let sortable = !f.no_sort && !(f.kind == Kind::String && f.text) && f.kind != Kind::Json;
+    let sortable = !f.no_sort && !(f.kind == Kind::String && f.text) && f.kind != Kind::Json && !f.is_file();
     let (filterable, searchable) = (f.filterable, f.searchable);
     let fk = if let Some(model) = &f.fk {
         let table = f.fk_table.as_ref().unwrap_or(model);
@@ -422,6 +436,12 @@ fn field_meta(f: &Field) -> TokenStream {
         quote!(::core::option::Option::None)
     };
     let unique = f.unique;
+    let max_bytes = match &f.max_bytes {
+        Some(n) => quote!(::core::option::Option::Some(#n)),
+        None if f.is_file() => quote!(::core::option::Option::Some(#DEFAULT_FILE_BYTES)),
+        None => quote!(::core::option::Option::None),
+    };
+    let accept = f.extensions();
     quote! {
         ::caravel_orm::FieldMeta {
             name: #name, label: #label,
@@ -432,6 +452,7 @@ fn field_meta(f: &Field) -> TokenStream {
             editable: #editable, blank: #blank, sortable: #sortable,
             filterable: #filterable, searchable: #searchable,
             foreign_key: #fk, unique: #unique,
+            max_bytes: #max_bytes, accept: &[#(#accept),*],
         }
     }
 }
@@ -499,6 +520,8 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
         fk_table: None,
         fk_column: None,
         unique: false,
+        max_bytes: None,
+        accept: None,
     };
 
     // SeaORM's own attribute tells us about the primary key; everything else in
@@ -579,15 +602,35 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
                 out.fk_column = Some(m.value()?.parse()?);
             } else if p.is_ident("unique") {
                 out.unique = true;
+            } else if p.is_ident("file") || p.is_ident("image") {
+                if out.is_file() {
+                    return Err(m.error("a field is either a `file` or an `image`"));
+                }
+                if out.kind != Kind::String || !out.nullable {
+                    return Err(Error::new_spanned(
+                        &f.ty,
+                        "file and image fields must be `Option<String>`: the record exists before its file does",
+                    ));
+                }
+                out.kind = if p.is_ident("file") { Kind::File } else { Kind::Image };
+            } else if p.is_ident("max_bytes") {
+                let n: LitInt = m.value()?.parse()?;
+                if !(1..=MAX_FILE_BYTES).contains(&n.base10_parse::<usize>()?) {
+                    return Err(Error::new_spanned(n, "max_bytes must be between 1 and 33554432 (32 MiB)"));
+                }
+                out.max_bytes = Some(n);
+            } else if p.is_ident("accept") {
+                out.accept = Some(m.value()?.parse()?);
             } else {
                 return Err(m.error(
-                    "unknown admin attribute; expected max_length, max_digits, decimal_places, min, max, pattern, choices, validator, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique",
+                    "unknown admin attribute; expected max_length, max_digits, decimal_places, min, max, pattern, choices, validator, label, text, blank, read_only, no_sort, filterable, searchable, fk, fk_table, fk_column, unique, file, image, max_bytes, accept",
                 ));
             }
             Ok(())
         })?;
     }
 
+    check_file(&mut out, f)?;
     if out.kind == Kind::String {
         match (out.text, out.max_length) {
             (false, None) => {
@@ -601,7 +644,7 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
             }
             _ => {}
         }
-    } else if out.text || out.max_length.is_some() || out.blank || out.searchable {
+    } else if !out.is_file() && (out.text || out.max_length.is_some() || out.blank || out.searchable) {
         return Err(Error::new_spanned(
             &f.ty,
             "`text`, `max_length`, `blank` and `searchable` only apply to String fields",
@@ -680,6 +723,85 @@ fn parse_field(f: &syn::Field) -> Result<Field> {
     Ok(out)
 }
 
+/// The column of a file field holds a storage key of at most this length.
+const FILE_KEY_CHARS: usize = 200;
+const DEFAULT_FILE_BYTES: usize = 5 * 1024 * 1024;
+/// `caravel_http::media::MAX_FILE_BYTES`: this crate depends on no runtime crate.
+const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
+/// The formats `caravel_http::media` recognises by their content.
+const IMAGE_EXTENSIONS: [&str; 4] = ["gif", "jpg", "png", "webp"];
+
+impl Field {
+    fn is_file(&self) -> bool {
+        matches!(self.kind, Kind::File | Kind::Image)
+    }
+
+    /// `accept`, normalised. Checked by [`check_file`].
+    fn extensions(&self) -> Vec<String> {
+        match &self.accept {
+            Some(list) => list.value().split(',').map(|e| e.trim().replace("jpeg", "jpg")).collect(),
+            None if self.kind == Kind::Image => IMAGE_EXTENSIONS.map(str::to_owned).to_vec(),
+            None => vec![],
+        }
+    }
+}
+
+fn check_file(out: &mut Field, f: &syn::Field) -> Result<()> {
+    if !out.is_file() {
+        if out.max_bytes.is_some() || out.accept.is_some() {
+            return Err(Error::new_spanned(
+                &f.ty,
+                "max_bytes and accept only apply to file and image fields",
+            ));
+        }
+        return Ok(());
+    }
+    if out.text
+        || out.blank
+        || out.read_only
+        || out.filterable
+        || out.searchable
+        || out.unique
+        || out.max_length.is_some()
+        || out.pattern.is_some()
+        || out.validator.is_some()
+        || out.fk.is_some()
+    {
+        return Err(Error::new_spanned(
+            &f.ty,
+            "file and image fields only take `label`, `max_bytes` and `accept`",
+        ));
+    }
+    if out.ident.to_string().len() > 60 {
+        return Err(Error::new_spanned(&out.ident, "the names of file fields have at most 60 characters"));
+    }
+    out.max_length = Some(FILE_KEY_CHARS);
+    let Some(accept) = &out.accept else {
+        return match out.kind {
+            Kind::Image => Ok(()),
+            _ => Err(Error::new_spanned(
+                &f.ty,
+                "file fields require `accept = \"pdf, txt, ...\"`: the extensions that may be uploaded",
+            )),
+        };
+    };
+    let list = out.extensions();
+    let valid = |e: &String| {
+        (1..=10).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    };
+    let distinct = list.iter().collect::<std::collections::BTreeSet<_>>().len() == list.len();
+    if !distinct || !list.iter().all(valid) {
+        return Err(Error::new_spanned(
+            accept,
+            "accept must be a comma-separated list of distinct lowercase extensions without dots, like \"pdf, txt\"",
+        ));
+    }
+    if out.kind == Kind::Image && !list.iter().all(|e| IMAGE_EXTENSIONS.contains(&e.as_str())) {
+        return Err(Error::new_spanned(accept, "image fields accept gif, jpg, png and webp"));
+    }
+    Ok(())
+}
+
 fn parse_bound(expr: Expr) -> Result<LitStr> {
     let span = syn::spanned::Spanned::span(&expr);
     let value = match expr {
@@ -748,7 +870,9 @@ fn validate_bounds(kind: Kind, min: Option<&LitStr>, max: Option<&LitStr>) -> Re
                 .transpose()?;
             lower.zip(upper).is_none_or(|(min, max)| min <= max)
         }
-        Kind::String | Kind::Boolean | Kind::Enum | Kind::Uuid | Kind::Json => true,
+        Kind::String | Kind::Boolean | Kind::Enum | Kind::Uuid | Kind::Json | Kind::File | Kind::Image => {
+            true
+        }
     };
     if ordered {
         Ok(())

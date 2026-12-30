@@ -50,6 +50,10 @@ In a scaffolded project, add the `register` line to the `admin_site` function in
 | `fk = "slug"` | integer or UUID | registered target model's admin slug; enables related-record selection when viewable |
 | `fk_table = "table"` | fk | database table name if different from the target slug (for schema checking) |
 | `fk_column = "column"` | fk | target primary-key column if it is not `id` |
+| `image` | `Option<String>` | an uploaded PNG, JPEG, GIF or WebP; the column holds a storage key ([media.md](media.md)) |
+| `file` | `Option<String>` | an uploaded file; `accept` is required |
+| `accept = "pdf, txt"` | `image`, `file` | allowed extensions |
+| `max_bytes = N` | `image`, `file` | largest upload; default 5 MiB, at most 32 MiB |
 | `unique` | any non-PK | expect a database unique constraint or index (one-to-one fields) |
 
 At the model level, `unique_together = "field_a,field_b"` may be repeated for
@@ -137,6 +141,7 @@ assert!(problems.is_empty(), "{problems:#?}");
 ```
 
 It reports missing/extra columns, type mismatches, `VARCHAR(n)` ≠ `max_length`, nullability and primary-key disagreements.
+For `CHECK` constraints and triggers see `check_table_rules` in [migrations.md](migrations.md).
 
 ## Relations between models
 

@@ -28,8 +28,50 @@ server CPU count for an equal-parallelism comparison, and always say which you u
 
 `run.sh` asserts that all three return the same body (it prints a hash of the 25 rows) and prints it per target.
 
-Scope note: the admin API requires authentication + CSRF and has no Django/raw-Axum equivalent, so it is **not**
-compared yet (listed in the roadmap). The public endpoint was added to the blog solely to allow an equivalent comparison.
+The public endpoint was added to the blog solely to allow an equivalent comparison. The signed-in admin is compared by a script of
+its own, `admin.sh` ([below](#the-admin-against-the-django-admin-2026-12-29)).
+
+## The admin against the Django admin (2026-12-29)
+
+`bench/admin.sh` signs in to both admins as a superuser and measures the same two operations on the same table (schema from the
+blog's migrations, 10 000 posts): **list**, the first 25 posts with the total, and **create**, one new post with its audit entry in one
+transaction. It checks that both show the same 25 records and total, and that every successful create wrote exactly one post
+and one audit row.
+
+**The operations are equivalent, the responses are not.** Caravel answers with JSON that its browser application renders; Django
+renders the finished HTML page on the server. This is what each admin really does, but part of the list difference is work that
+Caravel leaves to the browser. Caravel also reuses the total for up to one second instead of counting for each request.
+
+aarch64 Linux 6.17, server pinned to four 3.9 GHz cores, load generator to two others, 16 connections, 3 repetitions of 8 s after
+a warm-up, no unexpected answers. Django 5.2.20 with four gunicorn sync workers, persistent connections, WAL and immediate
+transactions on SQLite; `show_full_result_count` off, so it counts once per list. Median requests per second (min–max), and the
+95th percentile of the response time:
+
+| Database | Target | List, req/s | p95 ms | Create, req/s | p95 ms |
+|---|---|---:|---:|---:|---:|
+| [PostgreSQL 17](measurements/20261229-admin-postgres.txt) | Caravel, 4 connections | 2,582 (2,579–2,589) | 7 | 905 (885–916) | 24 |
+| | Django | 589 (585–595) | 30 | 915 (913–924) | 19 |
+| [SQLite](measurements/20261229-admin-sqlite-pool1.txt) | Caravel, 1 connection (default) | 1,790 (1,778–1,883) | 25 | 222 (222–227) | 85 |
+| | Django | 560 (560–561) | 29 | 414 (412–417) | 65 |
+| [SQLite](measurements/20261229-admin-sqlite-pool4.txt) | Caravel, 4 connections | 6,682 (6,460–6,704) | 3 | 239 (228–242) | 80 |
+| | Django | 431 (430–432) | 46 | 414 (412–415) | 55 |
+| [SQLite](measurements/20261229-admin-sqlite-pool4-fdatasync.txt) | Caravel, 4 connections, `fdatasync` build | 6,422 (6,404–6,448) | 3 | 563 (523–564) | 39 |
+| | Django | 430 (428–431) | 46 | 413 (408–416) | 66 |
+
+* **Creates are limited by the disk, not by either framework.** On PostgreSQL they are level, although Caravel's process used 33 % of a
+  core and Django's 147 %.
+* **On SQLite, Caravel creates fewer records per second than Django in a normal build.** Both wait for the disk once per
+  transaction, but the SQLite compiled into Caravel calls `fsync` and the system SQLite that Python uses calls `fdatasync`. On this disk
+  a sync took 4.5 ms and 1.3 ms. Building with `LIBSQLITE3_FLAGS=-DHAVE_FDATASYNC=1` (Linux) removes the difference.
+* Peak memory was 26–36 MB for Caravel and 214–252 MB for Django's five processes.
+* The host also runs unrelated programs (load average 4–6 of 20 cores). Django's SQLite list varied between runs (560 and 430), so
+  compare within one run only. Not measured: updates, deletes, filters and search, larger tables, longer runs, other core counts.
+
+```bash
+cargo build --release -p blog
+bench/admin.sh --database sqlite --server-cpus 0-3 --load-cpus 4-5
+BENCH_POSTGRES_URL=postgres://user:password@127.0.0.1/db bench/admin.sh --database postgres
+```
 
 ## Authenticated REST measurements (Caravel only, 2026-12-11)
 
@@ -140,8 +182,7 @@ What these numbers do and do not say:
   framework's own cost here is small; and **~38 % above DRF** (1 534 vs 1 114 req/s) while using less CPU (≈307 % vs ≈393 % of a core). The dominant cost in all three is the unindexed `COUNT(*)` over the table.
 * With SeaORM's default single SQLite connection, both Rust servers are *below* Django because they run one query at a time on one core. That
   was the unexplained anomaly recorded in `docs/known-issues.md`; it is a configuration effect, not a framework one.
-* **Not measured in the cross-framework comparison:** authenticated requests (the three stacks have different session stores, so an
-  equivalent comparison needs more work), writes, retrieve/detail, other table sizes, PostgreSQL, other core counts, long-duration
+* **Not measured in this comparison:** authenticated requests and writes (the admin comparison above has them), retrieve/detail, other table sizes, PostgreSQL, other core counts, long-duration
   stability, TLS. The Caravel-only authenticated measurements above do not establish equivalence with the other stacks.
 
 ## Interpreting

@@ -67,6 +67,11 @@ pub(crate) fn problem_response(status: u16) -> Value {
 
 impl OpDoc {
     pub(crate) fn build(self) -> Result<Operation, String> {
+        self.build_with(|_| {})
+    }
+
+    /// `finish` changes the assembled JSON where the parts above do not say enough.
+    pub(crate) fn build_with(self, finish: impl FnOnce(&mut Value)) -> Result<Operation, String> {
         let mut responses = Map::new();
         let mut ok = Map::new();
         ok.insert("description".into(), json!(self.ok_description));
@@ -102,6 +107,7 @@ impl OpDoc {
             op["requestBody"] =
                 json!({ "required": true, "content": { "application/json": { "schema": body } } });
         }
+        finish(&mut op);
         serde_json::from_value(op).map_err(|e| format!("operation '{}' is not valid OpenAPI: {e}", self.id))
     }
 }

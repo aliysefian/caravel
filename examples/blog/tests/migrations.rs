@@ -28,8 +28,9 @@ async fn creates_expected_schema_sqlite() {
         })
         .collect();
     let names: Vec<_> = cols.iter().map(|c| c.0.as_str()).collect();
-    assert_eq!(names, ["id", "title", "content", "published"]);
-    assert!(cols.iter().all(|c| c.2 == 1), "all columns NOT NULL: {cols:?}");
+    assert_eq!(names, ["id", "title", "content", "published", "cover", "attachment"]);
+    let nullable: Vec<_> = cols.iter().filter(|c| c.2 == 0).map(|c| c.0.as_str()).collect();
+    assert_eq!(nullable, ["cover", "attachment"], "a post exists before its files: {cols:?}");
     assert!(cols[1].1.to_lowercase().contains("varchar(200)"), "{:?}", cols[1]);
 
     for table in [
@@ -140,7 +141,7 @@ async fn partial_state_resumes_without_data_loss_and_existing_admins_stay_superu
     // Simulate a deployment from before permissions existed: only the first admin
     // migration applied, one account created with the old schema.
     Migrator::up(db, Some(1)).await.unwrap();
-    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 8);
+    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 10);
     db.execute_unprepared(
         "INSERT INTO admin_users (username, password_hash, is_active, created_at) VALUES ('old','h',TRUE,0)",
     )
@@ -176,6 +177,19 @@ async fn model_metadata_matches_the_migrated_schema() {
     assert!(problems.is_empty(), "admin metadata drifted from the migration: {problems:#?}");
 }
 
+/// The only rules the metadata cannot express are the triggers that maintain SQLite's full-text index.
+#[tokio::test]
+async fn no_unknown_check_constraints_or_triggers() {
+    let t = TestDatabase::new().await;
+    Migrator::up(&t.db, None).await.unwrap();
+    let triggers: &[&str] =
+        if t.is_postgres() { &[] } else { &["blog_posts_fts_ai", "blog_posts_fts_ad", "blog_posts_fts_au"] };
+    let mut problems = caravel_orm::check_table_rules::<post::Model>(&t.db, triggers).await.unwrap();
+    problems.extend(caravel_orm::check_table_rules::<note::Model>(&t.db, &[]).await.unwrap());
+    problems.extend(caravel_orm::check_table_rules::<comment::Model>(&t.db, &[]).await.unwrap());
+    assert_eq!(problems, Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn down_migrations_remove_what_up_created() {
     let t = TestDatabase::new().await;
@@ -190,6 +204,9 @@ async fn down_migrations_remove_what_up_created() {
         "admin_sessions",
         "admin_permissions",
         "admin_audit_log",
+        "auth_totp",
+        "auth_totp_recovery_codes",
+        "auth_login_challenges",
     ] {
         assert!(
             db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.is_err(),

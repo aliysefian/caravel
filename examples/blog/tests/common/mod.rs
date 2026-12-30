@@ -38,6 +38,8 @@ pub struct TestApp {
     pub db: DatabaseConnection,
     /// Keeps the throwaway database alive (and removes it afterwards).
     pub t: TestDatabase,
+    /// The media directory, removed afterwards.
+    pub media: tempfile::TempDir,
 }
 
 #[derive(Clone)]
@@ -77,8 +79,11 @@ impl TestApp {
         let db = t.db.clone();
         Migrator::up(&db, None).await.unwrap();
         auth::create_admin_user(&db, "admin", PASSWORD).await.unwrap();
-        let router = blog::router(db.clone(), config, &Default::default());
-        Self { router, db, t }
+        let media = tempfile::tempdir().unwrap();
+        let settings =
+            blog::settings::BlogSettings { media_dir: media.path().to_owned(), ..Default::default() };
+        let router = blog::router(db.clone(), config, &settings);
+        Self { router, db, t, media }
     }
 
     pub async fn send(
@@ -172,6 +177,12 @@ impl TestApp {
     pub async fn write_fresh(&self, method: Method, uri: &str, body: Option<Value>, s: &Session) -> Resp {
         let tag = self.etag(uri, s).await;
         self.send(method, uri, body, Some(s), &[("if-match", &tag)]).await
+    }
+
+    /// `PUT` to `uri` with the current `ETag` of another resource, `versioned` (a password uses its account's).
+    pub async fn write_fresh_from(&self, versioned: &str, uri: &str, body: Value, s: &Session) -> Resp {
+        let tag = self.etag(versioned, s).await;
+        self.send(Method::PUT, uri, Some(body), Some(s), &[("if-match", &tag)]).await
     }
 
     pub async fn get(&self, uri: &str, s: Option<&Session>) -> Resp {

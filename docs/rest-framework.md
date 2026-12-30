@@ -327,6 +327,12 @@ against a real database (`TestDatabase`: SQLite, or PostgreSQL when `CARAVEL_TES
 matrix, validation and a hostile case for every new client-controlled input, `If-Match`, and (if you use `scope`) a test that an
 out-of-scope row is invisible to list, count and retrieve.
 
+## Files and images
+
+A model with `image` or `file` fields needs a storage: `ViewSet::new(PostResource, db).media(storage)`. The ViewSet then serves
+`GET`, `PUT` and `DELETE` on `/{resource}/{id}/{field}`, with the permissions, `If-Match` and audit of the other operations, and
+documents the upload so that Swagger UI shows a file picker. See [media.md](media.md).
+
 ## Not implemented / proposed
 
 * **Authentication:** the admin's session cookie, or a bearer / API token (`caravel-auth` `tokens`, M4-04; ADR-0021). OAuth is not implemented.

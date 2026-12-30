@@ -12,8 +12,8 @@ use caravel_core::{
     Filter, FilterOperator, JsonMap, ListQuery, MAX_BULK_ITEMS, ModelAdapter, ModelMeta, SortDirection,
     ValidationErrors,
 };
-use caravel_http::{ApiError, ApiJson};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
+use caravel_http::{ApiError, ApiJson, RateLimit};
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, TransactionTrait};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -35,6 +35,7 @@ pub(crate) fn router() -> Router<AdminState> {
         .merge(crate::token_api::router())
         .merge(crate::session_api::router())
         .merge(crate::reset_api::router())
+        .merge(crate::totp_api::router())
         .route("/audit", get(audit_log))
         .route("/openapi.json", get(openapi_json))
         .route("/models", get(list_models))
@@ -42,6 +43,8 @@ pub(crate) fn router() -> Router<AdminState> {
         .route("/models/{slug}/records", get(list_records).post(create_record))
         .route("/models/{slug}/export", get(export_records))
         .route("/models/{slug}/records/bulk", patch(bulk_update_records).delete(bulk_delete_records))
+        .merge(crate::matching::router())
+        .merge(crate::files::router())
         .route("/models/{slug}/choices", get(related_choices))
         .route(
             "/models/{slug}/records/{id}",
@@ -67,17 +70,9 @@ async fn login(
         return Err(ApiError::Forbidden("Cross-origin request rejected."));
     }
     let ip_key = format!("ip:{}", ip.map_or_else(|| "unknown".into(), |ip| ip.to_string()));
-    // Bound the key size: an attacker-chosen username can be up to the body limit.
-    let user_key = format!(
-        "user:{}",
-        body.username.chars().take(auth::MAX_USERNAME_LEN).flat_map(char::to_lowercase).collect::<String>()
-    );
-    for (limiter, key) in [(&state.ip_limiter, &ip_key), (&state.user_limiter, &user_key)] {
-        limiter
-            .check(key)
-            .await
-            .map_err(|retry| ApiError::TooManyRequests { retry_after_secs: retry.as_secs().max(1) })?;
-    }
+    let user_key = login_key(&body.username);
+    check_budget(&*state.ip_limiter, &ip_key).await?;
+    check_budget(&*state.user_limiter, &user_key).await?;
 
     let found = user::Entity::find()
         .filter(user::Column::Username.eq(body.username.as_str()))
@@ -115,15 +110,58 @@ async fn login(
         return Err(ApiError::Unauthorized);
     };
 
-    state.user_limiter.reset(&user_key).await;
-    audit::record(&state.db, actor(&user), "login", None, None, None).await;
-    let (token, csrf) = session::create(&state.db, user.id, &state.config).await.map_err(|e| {
+    let Some((token, csrf)) = password_session(&state, &user).await.map_err(|e| {
         tracing::error!(error = %e, "could not create session");
         ApiError::Internal
-    })?;
+    })?
+    else {
+        // The password alone is no login: no session, and the attempt keeps counting until the code is right.
+        return crate::totp_api::challenge(&state, &user).await;
+    };
+    state.user_limiter.reset(&user_key).await;
+    audit::record(&state.db, actor(&user), "login", None, None, None).await;
+    Ok(signed_in(&state, &user, &token, &csrf))
+}
+
+/// A session for an account that needs no code; `None` if two-factor login is enabled.
+///
+/// The session is written before the check, and the account row is locked in between (PostgreSQL; SQLite has one
+/// writer). A second factor that is being enabled at the same time is therefore either seen here, or its
+/// transaction finds this session and ends it (`totp_api::confirm`).
+async fn password_session(
+    state: &AdminState,
+    user: &user::Model,
+) -> Result<Option<(String, String)>, sea_orm::DbErr> {
+    let txn = state.db.begin().await?;
+    let created = session::create(&txn, user.id, &state.config).await?;
+    user::Entity::find_by_id(user.id).lock_shared().one(&txn).await?;
+    if crate::totp::find_active(&txn, user.id).await?.is_some() {
+        txn.rollback().await?;
+        return Ok(None);
+    }
+    txn.commit().await?;
+    Ok(Some(created))
+}
+
+/// The answer to a completed login.
+pub(crate) fn signed_in(state: &AdminState, user: &user::Model, token: &str, csrf: &str) -> Response {
     let mut res = Json(json!({ "user": { "username": user.username }, "csrf_token": csrf })).into_response();
-    set_header(&mut res, header::SET_COOKIE, &session::set_cookie(&token, &state.config));
-    Ok(res)
+    set_header(&mut res, header::SET_COOKIE, &session::set_cookie(token, &state.config));
+    res
+}
+
+/// The per-username login budget. Bounded: an attacker-chosen username can be up to the body limit.
+pub(crate) fn login_key(username: &str) -> String {
+    let name: String = username.chars().take(auth::MAX_USERNAME_LEN).flat_map(char::to_lowercase).collect();
+    format!("user:{name}")
+}
+
+/// Record an attempt; 429 once the budget is spent.
+pub(crate) async fn check_budget(limiter: &dyn RateLimit, key: &str) -> Result<(), ApiError> {
+    limiter
+        .check(key)
+        .await
+        .map_err(|retry| ApiError::TooManyRequests { retry_after_secs: retry.as_secs().max(1) })
 }
 
 /// Peer address from the connection (not from forwarded headers, which a
@@ -147,7 +185,7 @@ async fn logout(State(state): State<AdminState>, auth: Authed) -> Response {
     res
 }
 
-fn actor(u: &user::Model) -> audit::Actor<'_> {
+pub(crate) fn actor(u: &user::Model) -> audit::Actor<'_> {
     audit::Actor { user_id: Some(u.id), username: &u.username }
 }
 
@@ -201,7 +239,7 @@ fn quoted_etag(record: &JsonMap) -> String {
 }
 
 /// A record response carrying its current `ETag`.
-fn record_response(status: StatusCode, record: JsonMap) -> Response {
+pub(crate) fn record_response(status: StatusCode, record: JsonMap) -> Response {
     let tag = quoted_etag(&record);
     let mut res = (status, Json(record)).into_response();
     set_header(&mut res, header::ETAG, &tag);
@@ -580,7 +618,47 @@ async fn delete_record(
         .await
         .map_err(account_db_error)?;
     txn.commit().await.map_err(account_db_error)?;
+    crate::files::discard_files(&state, adapter.meta(), &[before]).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// One record of a bulk update: the write, conditional on the record still being `before`, and its audit row
+/// if anything changed. Returns the record as it now is and whether it changed.
+pub(crate) async fn bulk_update_one(
+    adapter: &Arc<dyn ModelAdapter>,
+    auth: &Authed,
+    slug: &str,
+    txn: &DatabaseTransaction,
+    id: &str,
+    before: &JsonMap,
+    changes: JsonMap,
+) -> Result<(JsonMap, bool), ApiError> {
+    let expected = caravel_core::etag(before);
+    let after = adapter.update_in(&auth.row_caller(), txn, id, changes, true, Some(&expected)).await?;
+    if after == *before {
+        return Ok((after, false));
+    }
+    let detail = json!({ "bulk": true, "changes": audit::diff(before, &after) });
+    audit::try_record(txn, actor(&auth.user), "update", Some(slug), record_id(&after, adapter), Some(detail))
+        .await
+        .map_err(account_db_error)?;
+    Ok((after, true))
+}
+
+/// As [`bulk_update_one`], for deletion.
+pub(crate) async fn bulk_delete_one(
+    adapter: &Arc<dyn ModelAdapter>,
+    auth: &Authed,
+    slug: &str,
+    txn: &DatabaseTransaction,
+    id: &str,
+    before: &JsonMap,
+) -> Result<(), ApiError> {
+    adapter.delete_in(&auth.row_caller(), txn, id, Some(&caravel_core::etag(before))).await?;
+    let detail = json!({ "bulk": true, "before": audit::clip_record(before) });
+    audit::try_record(txn, actor(&auth.user), "delete", Some(slug), record_id(before, adapter), Some(detail))
+        .await
+        .map_err(account_db_error)
 }
 
 async fn bulk_update_records(
@@ -603,22 +681,9 @@ async fn bulk_update_records(
         if caravel_core::etag(&before) != expected {
             return Err(ApiError::PreconditionFailed);
         }
-        let after =
-            adapter.update_in(&caller, &txn, &id, body.changes.clone(), true, Some(&expected)).await?;
-        if after != before {
-            let detail = json!({ "bulk": true, "changes": audit::diff(&before, &after) });
-            audit::try_record(
-                &txn,
-                actor(&auth.user),
-                "update",
-                Some(&slug),
-                record_id(&after, adapter),
-                Some(detail),
-            )
-            .await
-            .map_err(account_db_error)?;
-            updated += 1;
-        }
+        let (after, changed) =
+            bulk_update_one(adapter, &auth, &slug, &txn, &id, &before, body.changes.clone()).await?;
+        updated += usize::from(changed);
         records.push(after);
     }
     txn.commit().await.map_err(account_db_error)?;
@@ -634,6 +699,7 @@ async fn bulk_delete_records(
     let adapter = model(&state, &auth, &slug, Action::Delete)?;
     let targets = bulk_targets(body.items)?;
     let count = targets.len();
+    let mut deleted = Vec::with_capacity(count);
     let caller = auth.row_caller();
     let txn = state.db.begin().await.map_err(account_db_error)?;
     for (id, expected) in targets {
@@ -641,24 +707,15 @@ async fn bulk_delete_records(
         if caravel_core::etag(&before) != expected {
             return Err(ApiError::PreconditionFailed);
         }
-        adapter.delete_in(&caller, &txn, &id, Some(&expected)).await?;
-        let detail = json!({ "bulk": true, "before": audit::clip_record(&before) });
-        audit::try_record(
-            &txn,
-            actor(&auth.user),
-            "delete",
-            Some(&slug),
-            record_id(&before, adapter),
-            Some(detail),
-        )
-        .await
-        .map_err(account_db_error)?;
+        bulk_delete_one(adapter, &auth, &slug, &txn, &id, &before).await?;
+        deleted.push(before);
     }
     txn.commit().await.map_err(account_db_error)?;
+    crate::files::discard_files(&state, adapter.meta(), &deleted).await;
     Ok(Json(json!({ "deleted": count })))
 }
 
-fn account_db_error(error: sea_orm::DbErr) -> ApiError {
+pub(crate) fn account_db_error(error: sea_orm::DbErr) -> ApiError {
     tracing::error!(%error, "model transaction or audit failed");
     ApiError::Internal
 }
@@ -681,17 +738,14 @@ async fn audit_log(
     if !auth.perms.is_superuser() {
         return Err(ApiError::Forbidden("Only superusers can read the audit log."));
     }
-    let q = parse_list_query(pairs)?;
-    if q.sort.is_some() || q.search.is_some() || !q.filters.is_empty() {
-        return Err(ApiError::BadRequest("The audit log supports only page and per_page.".into()));
-    }
-    if q.page == 0 || q.per_page == 0 || q.per_page > caravel_core::MAX_PER_PAGE {
-        return Err(ApiError::BadRequest("page/per_page out of range".into()));
-    }
-    let (rows, total) = audit::list(&state.db, q.page, q.per_page).await.map_err(|e| {
-        tracing::error!(error = %e, "audit log query failed");
-        ApiError::Internal
-    })?;
+    let q = audit::Query::parse(pairs).map_err(ApiError::BadRequest)?;
+    let (rows, total) = audit::list(&state.db, &q)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "audit log query failed");
+            ApiError::Internal
+        })?
+        .ok_or_else(|| ApiError::BadRequest("page out of range".into()))?;
     let entries: Vec<_> = rows
         .into_iter()
         .map(|r| {

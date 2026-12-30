@@ -280,7 +280,7 @@ fn type_matches(field: &FieldMeta, column: &ColumnSchema) -> bool {
         .and_then(|(_, rest)| rest.trim_end_matches(')').split(',').next()?.trim().parse::<usize>().ok());
     match field.kind {
         FieldKind::Integer => base.contains("int"),
-        FieldKind::String => {
+        FieldKind::String | FieldKind::File | FieldKind::Image => {
             (base.contains("char") || base.contains("text") || base.contains("string"))
                 && declared_len == field.max_length
         }
@@ -405,7 +405,7 @@ fn column(field: &FieldMeta) -> Result<String, CliError> {
     let mut out = format!("ColumnDef::new(Alias::new({:?}))", field.name);
     match field.kind {
         FieldKind::Integer => out.push_str(".integer()"),
-        FieldKind::String => {
+        FieldKind::String | FieldKind::File | FieldKind::Image => {
             let _ = write!(out, ".string_len({})", field.max_length.expect("string has max_length"));
         }
         FieldKind::Text => out.push_str(".text()"),

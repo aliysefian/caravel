@@ -30,8 +30,11 @@ pub const FRAMEWORK_TABLES: &[&str] = &[
     "admin_sessions",
     "admin_user_groups",
     "admin_users",
+    "auth_login_challenges",
     "auth_password_resets",
     "auth_tokens",
+    "auth_totp",
+    "auth_totp_recovery_codes",
 ];
 
 /// Why a fixture was not loaded. Whatever the reason, nothing of it is in the database.
@@ -90,9 +93,30 @@ fn describe(errors: &ValidationErrors) -> String {
 
 /// Loads rows from a JSON file into explicitly registered models, for tests and local demo data.
 ///
-/// ```ignore
+/// ```no_run
+/// # mod author {
+/// #     use sea_orm::entity::prelude::*;
+/// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel, caravel_orm::AdminModel)]
+/// #     #[sea_orm(table_name = "authors")]
+/// #     #[admin(name = "Author", slug = "authors")]
+/// #     pub struct Model { #[sea_orm(primary_key)] pub id: i32, #[admin(max_length = 200)] pub title: String }
+/// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
+/// #     impl ActiveModelBehavior for ActiveModel {}
+/// # }
+/// # mod book {
+/// #     use sea_orm::entity::prelude::*;
+/// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel, caravel_orm::AdminModel)]
+/// #     #[sea_orm(table_name = "books")]
+/// #     #[admin(name = "Book", slug = "books")]
+/// #     pub struct Model { #[sea_orm(primary_key)] pub id: i32, #[admin(max_length = 200)] pub title: String }
+/// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
+/// #     impl ActiveModelBehavior for ActiveModel {}
+/// # }
+/// # use caravel_orm::testing::Fixtures;
+/// # async fn load(db: sea_orm::DatabaseConnection) -> Result<(), Box<dyn std::error::Error>> {
 /// let fixtures = Fixtures::new().register::<author::Model>()?.register::<book::Model>()?;
 /// fixtures.load_file(&db, "tests/fixtures/library.json").await?;
+/// # Ok(()) }
 /// ```
 ///
 /// ```json

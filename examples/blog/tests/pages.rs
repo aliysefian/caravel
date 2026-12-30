@@ -364,7 +364,8 @@ async fn malformed_requests_get_an_error_page_with_all_headers() {
 async fn head_answers_like_get_without_a_body() {
     let app = TestApp::new().await;
     let id = app.add_post("Hello", "World", true).await;
-    for uri in ["/", &format!("/posts/{id}"), "/posts/999999", "/static/blog.css"] {
+    let css = stylesheet_url(app.get("/", None).await.html());
+    for uri in ["/", &format!("/posts/{id}"), "/posts/999999", &css] {
         let get = app.get(uri, None).await;
         let head = app.send(Method::HEAD, uri, None, None, &[]).await;
         assert_eq!(head.status, get.status, "{uri}");
@@ -373,8 +374,44 @@ async fn head_answers_like_get_without_a_body() {
             assert_eq!(head.headers[h], get.headers[h], "{uri} {h}");
         }
     }
-    let css = app.get("/static/blog.css", None).await;
-    assert_eq!(css.headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+}
+
+/// The address of the stylesheet in a page of the blog.
+fn stylesheet_url(html: &str) -> String {
+    let (_, rest) = html.split_once("<link rel=\"stylesheet\" href=\"").unwrap();
+    rest.split_once('"').unwrap().0.to_owned()
+}
+
+#[tokio::test]
+async fn static_files_are_cached_by_content_and_leave_the_policy_alone() {
+    let app = TestApp::new().await;
+    let page = app.get("/", None).await;
+    let css = stylesheet_url(page.html());
+    assert!(
+        css.starts_with("/static/blog.") && css.ends_with(".css") && css.len() > "/static/blog.css".len()
+    );
+    let r = app.get(&css, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+    assert_eq!(r.headers[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+    for h in ["content-security-policy", "x-content-type-options", "x-frame-options"] {
+        assert_eq!(r.headers[h], page.headers[h], "{h}");
+    }
+    let etag = r.headers[header::ETAG].to_str().unwrap();
+    let again = app.send(Method::GET, &css, None, None, &[("if-none-match", etag)]).await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    let plain = app.get("/static/blog.css", None).await;
+    assert_eq!(
+        (plain.status, &plain.headers[header::CACHE_CONTROL]),
+        (StatusCode::OK, &"no-cache".parse().unwrap())
+    );
+    let icon = app.get("/static/icon.svg", None).await;
+    assert_eq!(icon.headers[header::CONTENT_DISPOSITION], "attachment");
+    assert_eq!(app.get("/static/", None).await.status, StatusCode::NOT_FOUND);
+    for uri in ["/static/blog.0123456789ab.css", "/static/..%2fsrc%2flib.rs"] {
+        assert_page(&app.get(uri, None).await, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(app.send(Method::POST, &css, None, None, &[]).await.status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
 #[tokio::test]
@@ -430,7 +467,7 @@ async fn a_template_that_fails_to_render_is_a_generic_500() {
         "{{ csrf_input }}{% for p in posts %}{{ p.tilte }}{% endfor %}",
     )])
     .unwrap();
-    let site = blog::admin_site(app.db.clone(), AdminConfig::default());
+    let site = <blog::Blog as caravel_cli::Project>::admin_site(app.db.clone(), AdminConfig::default());
     let web = Web::new(templates, Arc::new(site.authenticator()), vec![]);
     let limiter = Arc::new(RateLimiter::new(1, Duration::from_secs(1)));
     app.router = caravel_http::apply_base_layers(blog::pages::router(app.db.clone(), web, limiter));
@@ -502,11 +539,11 @@ async fn pages_admin_and_rest_share_connections() {
     }
 }
 
-/// `BLOG_RELOAD_TEMPLATES`: a debug build renders the templates of the source tree (`scripts/smoke.sh` checks that a
+/// `BLOG_RELOAD_TEMPLATES`: a debug build uses the templates and static files of the source tree (`scripts/smoke.sh` checks that a
 /// release build refuses the setting).
 #[cfg(debug_assertions)]
 #[tokio::test]
-async fn the_reload_setting_serves_the_templates_on_disk() {
+async fn the_reload_setting_serves_the_files_on_disk() {
     let mut app = TestApp::new().await;
     app.add_post("Hello", "World", true).await;
     let settings = blog::settings::BlogSettings::loader().environment([("BLOG_RELOAD_TEMPLATES", "true")]);
@@ -514,4 +551,6 @@ async fn the_reload_setting_serves_the_templates_on_disk() {
     let r = app.get("/", None).await;
     assert_page(&r, StatusCode::OK);
     assert!(r.html().contains("Hello"));
+    let css = app.get(&stylesheet_url(r.html()), None).await;
+    assert_eq!(css.html(), include_str!("../static/blog.css"));
 }

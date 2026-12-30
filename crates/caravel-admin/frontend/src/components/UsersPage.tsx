@@ -2,6 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { api, type AdminUser, type ModelMeta } from '@/api'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -33,12 +37,13 @@ export function UsersPage({ models, currentUser }: { models: ModelMeta[]; curren
       {users.isError && <Alert variant="destructive" role="alert"><AlertDescription>{users.error.message}</AlertDescription></Alert>}
       <div className="overflow-x-auto rounded-md border">
         <Table>
-          <TableHeader><TableRow><TableHead>Username</TableHead><TableHead>Status</TableHead><TableHead>Role</TableHead><TableHead>Grants</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Username</TableHead><TableHead>Status</TableHead><TableHead>Role</TableHead><TableHead>Two-factor</TableHead><TableHead>Grants</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
           <TableBody>
-            {users.isPending && <TableRow><TableCell colSpan={5}>Loading users…</TableCell></TableRow>}
+            {users.isPending && <TableRow><TableCell colSpan={6}>Loading users…</TableCell></TableRow>}
             {users.data?.results.map((u) => <TableRow key={u.id}>
               <TableCell>{u.username}</TableCell><TableCell>{u.is_active ? 'Active' : 'Inactive'}</TableCell>
               <TableCell>{u.is_superuser ? 'Superuser' : 'User'}</TableCell>
+              <TableCell>{u.totp_enabled ? 'On' : 'Off'}</TableCell>
               <TableCell>{u.grants.length}</TableCell>
               <TableCell><Button variant="outline" size="sm" onClick={() => setSelected(u.id)} aria-label={`Manage ${u.username}`}>Manage</Button></TableCell>
             </TableRow>)}
@@ -84,6 +89,12 @@ function ManageUser({ id, models, currentUser, onClose, onSaved }: {
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['user', id] }); setPassword(''); onSaved(); onClose() },
     onError: (e: Error) => setError(e.message),
   })
+  const resetTotp = useMutation({
+    mutationFn: async () => { if (query.data) await api.resetTotp(id, query.data.etag) },
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['user', id] }); onSaved(); onClose() },
+    onError: (e: Error) => setError(e.message),
+  })
+  const [confirmingTotp, setConfirmingTotp] = useState(false)
   const toggle = (model: string, action: string, checked: boolean) => {
     if (!u) return
     setDraft({ ...u, grants: checked ? [...u.grants, { model, action }]
@@ -110,6 +121,17 @@ function ManageUser({ id, models, currentUser, onClose, onSaved }: {
             onChange={(e) => setPassword(e.target.value)} required />
           <Button type="submit" variant="outline" disabled={reset.isPending}>Set new password</Button>
         </form>
+        {u.totp_enabled && u.username !== currentUser && <div className="grid gap-2 border-t pt-4">
+          <Button variant="outline" onClick={() => setConfirmingTotp(true)} disabled={resetTotp.isPending}>Reset two-factor login</Button>
+          <AlertDialog open={confirmingTotp} onOpenChange={setConfirmingTotp}>
+            <AlertDialogContent>
+              <AlertDialogHeader><AlertDialogTitle>Reset two-factor login of {u.username}?</AlertDialogTitle>
+                <AlertDialogDescription>The account is signed out everywhere, and its password alone is then enough to sign in.</AlertDialogDescription></AlertDialogHeader>
+              <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={() => resetTotp.mutate()}>Reset</AlertDialogAction></AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>}
       </div>}
     </DialogContent>
   </Dialog>

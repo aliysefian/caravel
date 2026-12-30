@@ -29,6 +29,8 @@ pub enum ApiError {
     PreconditionRequired,
     PayloadTooLarge,
     UnsupportedMediaType,
+    /// 415 of an upload endpoint.
+    ExpectedMultipart,
     Internal,
 }
 
@@ -94,6 +96,12 @@ impl IntoResponse for ApiError {
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "unsupported_media_type",
                 "Expected Content-Type: application/json.".into(),
+                None,
+            ),
+            ApiError::ExpectedMultipart => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "Expected Content-Type: multipart/form-data.".into(),
                 None,
             ),
             ApiError::Internal => {

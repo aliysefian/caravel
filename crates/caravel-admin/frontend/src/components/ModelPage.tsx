@@ -1,12 +1,13 @@
-import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiRequestError, type FieldMeta, type ModelMeta, type RecordData } from '@/api'
-import { BulkDeleteDialog, BulkUpdateDialog } from '@/components/BulkActions'
+import { BulkDeleteDialog, BulkUpdateDialog, type BulkSelection } from '@/components/BulkActions'
 import { ColumnChooser } from '@/components/ColumnChooser'
 import { DeleteDialog } from '@/components/DeleteDialog'
 import { RecordDialog } from '@/components/RecordDialog'
+import { FileLink } from '@/components/FileFields'
 import { recordLabel } from '@/components/RelatedField'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -16,6 +17,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { isFile } from '@/lib/recordForm'
 import { useDebounced } from '@/hooks/useDebounced'
 
 const PER_PAGE = 25
@@ -44,9 +46,16 @@ function initialColumns(model: ModelMeta) {
   return selected
 }
 
-function CellValue({ field, value, related }: { field: FieldMeta; value: unknown; related?: string }) {
+function CellValue({ field, value, related, slug, id }: {
+  field: FieldMeta
+  value: unknown
+  related?: string
+  slug: string
+  id: unknown
+}) {
   if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>
   if (field.kind === 'boolean') return <Badge variant={value ? 'default' : 'secondary'}>{value ? 'Yes' : 'No'}</Badge>
+  if (isFile(field)) return <FileLink slug={slug} id={id} field={field} value={value} />
   const text = related ? `${related} (#${String(value)})` : String(value)
   return (
     <span className={field.kind === 'text' ? 'block max-w-md truncate' : undefined} title={field.kind === 'text' ? text : undefined}>
@@ -73,6 +82,8 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
   const [editing, setEditing] = useState<'new' | null>(null)
   const [deleting, setDeleting] = useState<RecordData | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  /** Every match is selected: the query it was counted for, and the server's count. */
+  const [matching, setMatching] = useState<{ key: string; count: number } | null>(null)
   const [bulkAction, setBulkAction] = useState<'update' | 'delete' | null>(null)
   const [exportNote, setExportNote] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -116,8 +127,31 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
     const visible = new Set(pageIds ? pageIds.split('\0') : [])
     setSelectedIds((current) => new Set([...current].filter((id) => visible.has(id))))
   }, [pageIds])
-  const selectedRows = (data?.results ?? []).filter((record) => selectedIds.has(String(record[pk.name])))
+  const matchQuery = { search, filters, ranges }
+  const matchKey = JSON.stringify(matchQuery)
+  // Another search or filter is another set: the selection does not carry over.
+  const everyMatch = matching?.key === matchKey ? matching : null
+  const selectMatching = useMutation({
+    mutationFn: async () => ({ key: matchKey, count: (await api.matching(model.slug, matchQuery)).count }),
+    onSuccess: setMatching,
+  })
+  const { reset: resetSelectMatching } = selectMatching
+  useEffect(() => {
+    setMatching(null)
+    resetSelectMatching()
+  }, [matchKey, resetSelectMatching])
+  const isSelected = (id: string) => everyMatch !== null || selectedIds.has(id)
+  const selectedRows = (data?.results ?? []).filter((record) => isSelected(String(record[pk.name])))
   const allSelected = Boolean(data?.results.length) && selectedRows.length === data?.results.length
+  const selection: BulkSelection = everyMatch
+    ? { kind: 'matching', query: matchQuery }
+    : { kind: 'rows', rows: selectedRows }
+  const selectRows = (ids: string[]) => {
+    setMatching(null)
+    resetSelectMatching()
+    setSelectedIds(new Set(ids))
+  }
+  const bulkOpen = bulkAction !== null && (everyMatch !== null || selectedRows.length > 0)
   const references = visibleFields.filter((f) => f.foreign_key && models.data?.models.some((m) => m.slug === f.foreign_key?.model))
   const relatedQueries = useQueries({
     queries: references.map((f) => {
@@ -162,9 +196,11 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
         id: f.name,
         accessorFn: (row: RecordData) => row[f.name],
         header: f.label,
-        cell: (ctx: { getValue: () => unknown }) => <CellValue field={f} value={ctx.getValue()} />,
+        cell: (ctx: { getValue: () => unknown; row: { original: RecordData } }) => (
+          <CellValue field={f} value={ctx.getValue()} slug={model.slug} id={ctx.row.original[pk.name]} />
+        ),
       })) as ColumnDef<typeof features, RecordData>[],
-    [visibleFields],
+    [visibleFields, model.slug, pk.name],
   )
 
   const table = useTable<typeof features, RecordData>({
@@ -187,9 +223,18 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
           {model.verbose_name_plural}
         </h2>
         {data && <Badge variant="secondary">{data.total}</Badge>}
-        {selectedRows.length > 0 && (
-          <div className="flex items-center gap-2" role="toolbar" aria-label="Selected records">
-            <span className="text-sm text-muted-foreground">{selectedRows.length} selected</span>
+        {(everyMatch !== null || selectedRows.length > 0) && (
+          <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Selected records">
+            <span className="text-sm text-muted-foreground" aria-live="polite">
+              {everyMatch ? `All ${everyMatch.count} matching selected` : `${selectedRows.length} selected`}
+            </span>
+            {!everyMatch && allSelected && data && data.total > data.results.length && (
+              <Button variant="link" size="sm" disabled={selectMatching.isPending || query.isPlaceholderData}
+                onClick={() => selectMatching.mutate()}>
+                Select all {data.total} matching
+              </Button>
+            )}
+            {everyMatch && <Button variant="link" size="sm" onClick={() => selectRows([])}>Clear selection</Button>}
             {can('change') && <Button variant="outline" size="sm" onClick={() => setBulkAction('update')}>Update selected</Button>}
             {can('delete') && <Button variant="destructive" size="sm" onClick={() => setBulkAction('delete')}>Delete selected</Button>}
           </div>
@@ -304,6 +349,12 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
         </Alert>
       )}
 
+      {selectMatching.isError && (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{selectMatching.error.message}</AlertDescription>
+        </Alert>
+      )}
+
       {exportNote && (
         <Alert role="alert">
           <AlertDescription>{exportNote}</AlertDescription>
@@ -320,9 +371,7 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
                     aria-label="Select all records on this page"
                     checked={allSelected ? true : selectedRows.length > 0 ? 'indeterminate' : false}
                     onCheckedChange={(checked) => {
-                      setSelectedIds(checked === true
-                        ? new Set((data?.results ?? []).map((record) => String(record[pk.name])))
-                        : new Set())
+                      selectRows(checked === true ? (data?.results ?? []).map((record) => String(record[pk.name])) : [])
                     }}
                   />
                 </TableHead>
@@ -373,18 +422,16 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
               </TableRow>
             ) : (
               table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id} data-testid={`row-${row.id}`} data-state={selectedIds.has(row.id) ? 'selected' : undefined}>
+                <TableRow key={row.id} data-testid={`row-${row.id}`} data-state={isSelected(row.id) ? 'selected' : undefined}>
                   {selectable && (
                     <TableCell>
                       <Checkbox
                         aria-label={`Select ${model.verbose_name} ${row.id}`}
-                        checked={selectedIds.has(row.id)}
-                        onCheckedChange={(checked) => setSelectedIds((current) => {
-                          const next = new Set(current)
-                          if (checked === true) next.add(row.id)
-                          else next.delete(row.id)
-                          return next
-                        })}
+                        checked={isSelected(row.id)}
+                        onCheckedChange={(checked) => {
+                          const others = selectedRows.map((record) => String(record[pk.name])).filter((id) => id !== row.id)
+                          selectRows(checked === true ? [...others, row.id] : others)
+                        }}
                       />
                     </TableCell>
                   )}
@@ -393,6 +440,8 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
                       <CellValue
                         field={fieldByName(cell.column.id)}
                         value={row.original[cell.column.id]}
+                        slug={model.slug}
+                        id={row.id}
                         related={relatedLabels.get(cell.column.id)?.get(String(row.original[cell.column.id]))}
                       />
                     </TableCell>
@@ -452,26 +501,28 @@ export function ModelPage({ model, actions, recordId, navigateRecord }: {
           }}
         />
       )}
-      {bulkAction === 'update' && selectedRows.length > 0 && (
+      {bulkOpen && bulkAction === 'update' && (
         <BulkUpdateDialog
           model={model}
-          rows={selectedRows}
+          selection={selection}
           onClose={(updated) => {
             setBulkAction(null)
-            if (updated) setSelectedIds(new Set())
+            if (!updated) return
+            selectRows([])
+            if (everyMatch) setPage(1)
           }}
         />
       )}
-      {bulkAction === 'delete' && selectedRows.length > 0 && (
+      {bulkOpen && bulkAction === 'delete' && (
         <BulkDeleteDialog
           model={model}
-          rows={selectedRows}
+          selection={selection}
           onClose={(deleted) => {
             setBulkAction(null)
-            if (deleted) {
-              setSelectedIds(new Set())
-              if (data && data.results.length === selectedRows.length && page > 1) setPage(page - 1)
-            }
+            if (!deleted) return
+            selectRows([])
+            if (everyMatch) setPage(1)
+            else if (data && data.results.length === selectedRows.length && page > 1) setPage(page - 1)
           }}
         />
       )}

@@ -91,5 +91,15 @@ assert!(problems.is_empty(), "{problems:#?}");
 ```
 
 Run it after applying all migrations on both supported database backends. It checks columns, compatible types,
-length/precision, nullability, primary keys, declared foreign keys and unique indexes. It does not inspect `CHECK`
-constraints, triggers, `ON DELETE`/`ON UPDATE`, or partial/expression indexes.
+length/precision, nullability, primary keys, declared foreign keys and unique indexes. It does not inspect
+`ON DELETE`/`ON UPDATE` or partial/expression indexes.
+
+Rules that metadata does not know, `CHECK` constraints and triggers, have a check of their own: declare what you expect and
+`check_table_rules` reports what is missing or undeclared:
+
+```rust,ignore
+let problems = caravel_orm::check_table_rules::<post::Model>(&db, &["body_not_empty"]).await?;
+assert!(problems.is_empty(), "{problems:#?}");
+```
+
+Give every `CHECK` a name: one without is always reported.

@@ -5,6 +5,7 @@ pub mod cache;
 mod conditional;
 mod error;
 mod layers;
+pub mod media;
 mod origin;
 mod rate_limit;
 mod redis_connection;
@@ -15,7 +16,10 @@ mod token;
 
 pub use conditional::if_none_match;
 pub use error::{ApiError, ApiJson};
-pub use layers::{BODY_LIMIT_BYTES, REQUEST_TIMEOUT, apply_base_layers, security_headers};
+pub use layers::{
+    BODY_LIMIT_BYTES, REQUEST_TIMEOUT, UPLOAD_TIMEOUT, UploadRoutes, apply_base_layers,
+    apply_base_layers_with_uploads, security_headers,
+};
 pub use origin::{is_cross_site, origin_allowed};
 pub use rate_limit::{RateLimit, RateLimiter};
 pub use redis_limiter::RedisRateLimiter;

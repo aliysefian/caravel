@@ -8,6 +8,7 @@
 use caravel_core::{FieldKind, FieldMeta, MAX_BULK_ITEMS, MAX_EXPORT_ROWS, MAX_PER_PAGE, ModelMeta};
 use serde_json::{Map, Value, json};
 
+use crate::audit;
 use crate::permissions::{Action, Permissions};
 use crate::session::COOKIE_NAME;
 
@@ -33,6 +34,10 @@ fn field_schema(f: &FieldMeta) -> Value {
         }),
         FieldKind::Uuid => json!({ "type": "string", "format": "uuid" }),
         FieldKind::Json => json!({}),
+        FieldKind::File | FieldKind::Image => json!({
+            "type": "string",
+            "description": "The key of the uploaded file; `null` without one. Changed by the upload operations only.",
+        }),
         // `FieldKind` is `#[non_exhaustive]`: document an unknown kind permissively; server-side
         // validation stays the authority.
         _ => json!({}),
@@ -377,6 +382,10 @@ fn model_paths(
         }
         let mut list_params = vec![param_ref("Page"), param_ref("PerPage")];
         list_params.extend(common.iter().cloned());
+        paths.insert(
+            format!("/models/{slug}/records/bulk/matching"),
+            matching_path(meta, &name, &can, &common),
+        );
         collection.insert(
             "get".into(),
             json!({
@@ -470,6 +479,12 @@ fn model_paths(
         paths.insert(format!("/models/{slug}/records/{{id}}"), Value::Object(item));
     }
 
+    for field in meta.fields.iter().filter(|f| f.kind.is_file()) {
+        if let Some(path) = file_path(meta, field, &can, &record_response) {
+            paths.insert(format!("/models/{slug}/records/{{id}}/files/{}", field.name), path);
+        }
+    }
+
     let mut bulk = Map::new();
     if can(Action::Change) {
         bulk.insert(
@@ -506,6 +521,140 @@ fn model_paths(
     }
 }
 
+/// Download, upload and removal of one file field.
+fn file_path(
+    meta: &ModelMeta,
+    f: &FieldMeta,
+    can: &impl Fn(Action) -> bool,
+    record: &impl Fn(&str) -> Value,
+) -> Option<Value> {
+    let (slug, tag, label) = (meta.slug, meta.verbose_name_plural, f.label.to_lowercase());
+    let binary = json!({ "type": "string", "format": "binary" });
+    let mut path = Map::new();
+    if can(Action::View) {
+        let types: Map<String, Value> = f
+            .accept
+            .iter()
+            .map(|e| {
+                let essence = caravel_http::media::content_type(e).split(';').next().unwrap_or_default();
+                (essence.to_owned(), json!({ "schema": binary }))
+            })
+            .collect();
+        path.insert("get".into(), json!({
+            "tags": [tag], "operationId": format!("{slug}_{}_download", f.name),
+            "summary": format!("Download the {label} of a {}", meta.verbose_name),
+            "security": security(), "parameters": [id_parameter(meta), param_ref("IfNoneMatch")],
+            "responses": { "200": { "description": "The file", "content": types,
+                    "headers": { "ETag": { "$ref": "#/components/headers/ETag" } } },
+                "304": { "description": "Not modified", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } } },
+                "401": r("Unauthorized"), "404": r("NotFound") },
+        }));
+    }
+    if can(Action::Change) {
+        let params = json!([id_parameter(meta), param_ref("CsrfToken"), param_ref("IfMatch")]);
+        path.insert("put".into(), json!({
+            "tags": [tag], "operationId": format!("{slug}_{}_upload", f.name),
+            "summary": format!("Upload the {label} of a {}", meta.verbose_name),
+            "description": format!(
+                "Replaces the current file. At most {} bytes; allowed: {}. `If-Match` is the record's ETag.",
+                f.max_bytes.unwrap_or(0), f.accept.join(", ")),
+            "security": security(), "parameters": params,
+            "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": {
+                "type": "object", "required": ["file"], "properties": { "file": binary } } } } },
+            "responses": { "200": record("The updated record"), "400": r("BadRequest"), "401": r("Unauthorized"),
+                "403": r("Forbidden"), "404": r("NotFound"), "412": r("PreconditionFailed"),
+                "413": { "description": "The file is too large." }, "415": { "description": "Not multipart/form-data." },
+                "422": r("ValidationFailed"), "428": r("PreconditionRequired") },
+        }));
+        path.insert("delete".into(), json!({
+            "tags": [tag], "operationId": format!("{slug}_{}_remove", f.name),
+            "summary": format!("Remove the {label} of a {}", meta.verbose_name),
+            "security": security(), "parameters": params,
+            "responses": { "200": record("The updated record"), "401": r("Unauthorized"), "403": r("Forbidden"),
+                "404": r("NotFound"), "412": r("PreconditionFailed"), "428": r("PreconditionRequired") },
+        }));
+    }
+    (!path.is_empty()).then(|| Value::Object(path))
+}
+
+/// Bulk operations on every record matching a list query. `list_params` are the list's own sort, search and
+/// filter parameters; all but `sort` apply. Every operation needs the view grant.
+fn matching_path(
+    meta: &ModelMeta,
+    name: &str,
+    can: &impl Fn(Action) -> bool,
+    list_params: &[Value],
+) -> Value {
+    let (slug, tag) = (meta.slug, meta.verbose_name_plural);
+    let filters: Vec<Value> = list_params.iter().filter(|p| p["name"] != "sort").cloned().collect();
+    let write_params: Vec<Value> =
+        filters.iter().cloned().chain([param_ref("CsrfToken"), param_ref("IfMatchSet")]).collect();
+    let schema = |schema: Value| json!({ "application/json": { "schema": schema } });
+    let result = |name: String| schema(json!({ "$ref": format!("#/components/schemas/{name}") }));
+    let mut path = Map::new();
+    path.insert("get".into(), json!({
+        "tags": [tag], "operationId": format!("{slug}_matching_count"),
+        "summary": format!("Count the {} a bulk operation would cover", meta.verbose_name_plural),
+        "description": format!("The set is every record matching the filters and search. More than {MAX_BULK_ITEMS} matches are refused (400). The `ETag` changes when a record enters or leaves the set or is edited; send it back as `If-Match`."),
+        "security": security(), "parameters": filters,
+        "responses": { "200": { "description": "The number of matches",
+                "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+                "content": schema(json!({ "type": "object", "required": ["count"], "properties": {
+                    "count": { "type": "integer", "minimum": 0, "maximum": MAX_BULK_ITEMS } } })) },
+            "400": r("BadRequest"), "401": r("Unauthorized"), "404": r("NotFound") },
+    }));
+    if can(Action::Change) {
+        path.insert("patch".into(), json!({
+            "tags": [tag], "operationId": format!("{slug}_matching_update"),
+            "summary": format!("Update every matching {}", meta.verbose_name),
+            "description": format!("Atomically applies one partial update to all 1–{MAX_BULK_ITEMS} matches. Nothing is written if the set is no longer the one `If-Match` names."),
+            "security": security(), "parameters": write_params,
+            "requestBody": { "required": true, "content": schema(json!({
+                "type": "object", "additionalProperties": false, "required": ["changes"],
+                "properties": { "changes": { "$ref": format!("#/components/schemas/{name}Patch") } } })) },
+            "responses": { "200": { "description": "Updated records", "content": result(format!("{name}BulkUpdateResult")) },
+                "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden"), "404": r("NotFound"),
+                "412": r("PreconditionFailed"), "415": r("UnsupportedMediaType"), "422": r("ValidationFailed"),
+                "428": r("PreconditionRequired") },
+        }));
+    }
+    if can(Action::Delete) {
+        path.insert("delete".into(), json!({
+            "tags": [tag], "operationId": format!("{slug}_matching_delete"),
+            "summary": format!("Delete every matching {}", meta.verbose_name),
+            "description": format!("Atomically deletes all 1–{MAX_BULK_ITEMS} matches. Nothing is deleted if the set is no longer the one `If-Match` names."),
+            "security": security(), "parameters": write_params,
+            "responses": { "200": { "description": "Deleted count", "content": result(format!("{name}BulkDeleteResult")) },
+                "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden"), "404": r("NotFound"),
+                "412": r("PreconditionFailed"), "422": r("ValidationFailed"), "428": r("PreconditionRequired") },
+        }));
+    }
+    Value::Object(path)
+}
+
+/// The filters of the audit log.
+fn audit_parameters() -> Vec<Value> {
+    let text = |name: &str, max: usize, what: &str| {
+        json!({ "name": name, "in": "query", "required": false,
+            "description": format!("Only entries with exactly this {what} (case-sensitive)."),
+            "schema": { "type": "string", "minLength": 1, "maxLength": max } })
+    };
+    let time = |name: &str, what: &str| {
+        json!({ "name": name, "in": "query", "required": false,
+            "description": format!("Only entries {what} this time, inclusive. RFC 3339 with an offset."),
+            "schema": { "type": "string", "format": "date-time" } })
+    };
+    vec![
+        param_ref("Page"),
+        param_ref("PerPage"),
+        text("username", audit::MAX_USERNAME_CHARS, "username"),
+        text("model", audit::MAX_MODEL_CHARS, "model slug"),
+        text("event", audit::MAX_EVENT_CHARS, "event"),
+        time("from", "at or after"),
+        time("to", "at or before"),
+    ]
+}
+
 /// Build the document for one caller. `is_superuser` additionally documents the audit log.
 pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Value {
     let mut paths = Map::new();
@@ -520,10 +669,66 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
                 "type": "object", "required": ["username", "password"],
                 "properties": { "username": { "type": "string" }, "password": { "type": "string", "format": "password" } } } } } },
             "responses": { "200": { "description": "Signed in", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
+                           "202": { "description": "The password is right, but the account has two-factor login: nobody is signed in yet. Continue with `POST /login/totp`.",
+                                    "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginChallenge" } } } },
                            "401": { "description": "Invalid username or password (one generic answer for every cause)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
                            "403": r("Forbidden"), "415": r("UnsupportedMediaType"), "429": { "description": "Too many attempts; see `Retry-After`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } },
         } }),
     );
+    let too_many = json!({ "description": "Too many attempts; see `Retry-After`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } });
+    let code_fields = json!({
+        "code": { "type": "string", "description": "Six digits from the authenticator app. Each code works once." },
+        "recovery_code": { "type": "string", "description": "A recovery code, instead of `code`. Each works once." },
+    });
+    let mut second_step = json!({ "type": "object", "required": ["challenge"], "additionalProperties": false, "properties": code_fields.clone() });
+    second_step["properties"]["challenge"] =
+        json!({ "type": "string", "description": "From the 202 answer of `POST /login`." });
+    let mut disable = json!({ "type": "object", "required": ["current_password"], "additionalProperties": false, "properties": code_fields });
+    disable["properties"]["current_password"] = json!({ "type": "string", "format": "password" });
+    paths.insert(
+        "/login/totp".into(),
+        json!({ "post": {
+            "tags": ["Authentication"], "operationId": "login_totp", "summary": "Finish signing in with a code",
+            "description": "Second step for accounts with two-factor login. Send exactly one of `code` and `recovery_code`. Rate limited per account and per address.",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": second_step } } },
+            "responses": { "200": { "description": "Signed in", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
+                           "400": r("BadRequest"),
+                           "401": { "description": "The challenge is unknown, expired or used, or the account changed: sign in again", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+                           "403": { "description": "The code is wrong or was used before (the challenge stays usable), or the Origin check failed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+                           "415": r("UnsupportedMediaType"), "429": too_many.clone() },
+        } }),
+    );
+    let totp_status = json!({ "description": "Two-factor status", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TotpStatus" } } } });
+    paths.insert("/account/totp".into(), json!({
+        "get": { "tags": ["Authentication"], "operationId": "totp_status", "summary": "Your two-factor login",
+            "security": security(), "responses": { "200": totp_status, "401": r("Unauthorized"), "403": r("Forbidden") } },
+        "post": { "tags": ["Authentication"], "operationId": "totp_enrol", "summary": "Start setting up two-factor login",
+            "description": "Returns a new secret, once. Nothing changes until it is confirmed with `PUT`, within ten minutes.",
+            "security": security(), "parameters": [param_ref("CsrfToken")],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["current_password"], "additionalProperties": false,
+                "properties": { "current_password": { "type": "string", "format": "password" } } } } } },
+            "responses": { "201": { "description": "The secret, and the ETag to confirm it with", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+                               "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TotpEnrolment" } } } },
+                           "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden"), "429": too_many.clone() } },
+        "put": { "tags": ["Authentication"], "operationId": "totp_confirm", "summary": "Enable two-factor login with a first code",
+            "description": "Returns ten recovery codes, once. Your other sessions end.",
+            "security": security(), "parameters": [param_ref("CsrfToken"), param_ref("IfMatch")],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["code"], "additionalProperties": false,
+                "properties": { "code": { "type": "string" } } } } } },
+            "responses": { "200": { "description": "Enabled", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+                               "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/TotpStatus" },
+                                   { "type": "object", "properties": { "recovery_codes": { "type": "array", "items": { "type": "string" } } } }] } } } },
+                           "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden"), "404": r("NotFound"),
+                           "412": r("PreconditionFailed"), "428": r("PreconditionRequired"), "429": too_many.clone() } },
+        "delete": { "tags": ["Authentication"], "operationId": "totp_disable", "summary": "Disable your two-factor login",
+            "description": "Needs the current password and exactly one of `code` and `recovery_code`.",
+            "security": security(), "parameters": [param_ref("CsrfToken"), param_ref("IfMatch")],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": disable } } },
+            "responses": { "204": { "description": "Disabled; the secret and the recovery codes are deleted" },
+                           "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden"), "404": r("NotFound"),
+                           "412": r("PreconditionFailed"), "428": r("PreconditionRequired"), "429": too_many } },
+    }));
     paths.insert(
         "/logout".into(),
         json!({ "post": { "tags": ["Authentication"], "operationId": "logout", "summary": "Sign out",
@@ -588,6 +793,8 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
         paths.insert("/users/{id}/password".into(),json!({"put":{"tags":["Accounts"],"operationId":"users_reset_password","summary":"Reset account password","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["new_password"],"properties":{"new_password":{"type":"string","format":"password"}}}}}},
             "responses":{"204":{"description":"Password reset; target sessions revoked"},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}}));
+        paths.insert("/users/{id}/totp".into(), json!({"delete":{"tags":["Accounts"],"operationId":"users_reset_totp","summary":"Remove another account's two-factor login","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
+            "responses":{"204":{"description":"Removed; target sessions revoked"},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}}));
         paths.insert("/groups".into(), json!({
             "get": {"tags":["Groups"],"operationId":"groups_list","summary":"List groups with grants and members","security":security(),
                 "responses":{"200":{"description":"Groups","content":{"application/json":{"schema":{"type":"object","properties":{"results":{"type":"array","items":{"$ref":"#/components/schemas/Group"}}}}}}},"401":r("Unauthorized"),"403":r("Forbidden")}},
@@ -621,7 +828,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "/audit".into(),
             json!({ "get": { "tags": ["Audit"], "operationId": "audit_list", "summary": "Audit log (superusers)",
                 "security": security(),
-                "parameters": [param_ref("Page"), param_ref("PerPage")],
+                "parameters": audit_parameters(),
                 "responses": { "200": { "description": "Newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditPage" } } } },
                                "400": r("BadRequest"), "401": r("Unauthorized"), "403": r("Forbidden") } } }),
         );
@@ -644,11 +851,24 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "csrf_token": { "type": "string", "description": "Send as `X-CSRF-Token` on every non-GET request." },
             "permissions": { "type": "object", "properties": { "is_superuser": { "type": "boolean" },
                 "models": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string", "enum": ["view", "add", "change", "delete"] } } } } } } }));
+    all_schemas.insert("LoginChallenge".into(), json!({ "type": "object", "required": ["totp_required", "challenge", "expires_in"], "properties": {
+        "totp_required": { "type": "boolean", "enum": [true] },
+        "challenge": { "type": "string", "description": "Proof of the verified password for `POST /login/totp`; not a session." },
+        "expires_in": { "type": "integer", "description": "Seconds" } } }));
+    all_schemas.insert("TotpStatus".into(), json!({ "type": "object", "required": ["enabled", "enabled_at", "recovery_codes_remaining"], "properties": {
+        "enabled": { "type": "boolean" }, "enabled_at": { "type": "integer", "nullable": true, "description": "Unix seconds (UTC)" },
+        "recovery_codes_remaining": { "type": "integer" } } }));
+    all_schemas.insert("TotpEnrolment".into(), json!({ "type": "object", "required": ["secret", "otpauth_uri", "qr", "expires_at"], "properties": {
+        "secret": { "type": "string", "description": "Base32, to type into an authenticator app" },
+        "otpauth_uri": { "type": "string" },
+        "qr": { "type": "object", "nullable": true, "description": "The URI as a QR code: an SVG path of dark modules in a `size` × `size` square",
+                "properties": { "size": { "type": "integer" }, "path": { "type": "string" } } },
+        "expires_at": { "type": "integer", "description": "Confirm before this time (Unix seconds, UTC)" } } }));
     all_schemas.insert("Grant".into(),json!({"type":"object","required":["model","action"],"properties":{"model":{"type":"string"},"action":{"type":"string","enum":["view","add","change","delete"]}}}));
     all_schemas.insert("Group".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}},"members":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"}}}}}}));
     all_schemas.insert("Token".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"user_id":{"type":"integer"},"name":{"type":"string"},"prefix":{"type":"string","description":"First 8 characters of the secret: a lookup hint, not a credential"},"created_at":{"type":"integer"},"expires_at":{"type":"integer"},"last_used_at":{"type":"integer","nullable":true},"revoked_at":{"type":"integer","nullable":true}}}));
     all_schemas.insert("UserSession".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"created_at":{"type":"integer"},"last_seen_at":{"type":"integer"},"expires_at":{"type":"integer"},"current":{"type":"boolean","description":"True for the session the calling request authenticated with"}}}));
-    all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
+    all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"totp_enabled":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
     let mut model_meta_schema = json!({
         "type": "object", "properties": {
             "name": { "type": "string" }, "slug": { "type": "string" }, "verbose_name": { "type": "string" }, "verbose_name_plural": { "type": "string" },
@@ -706,6 +926,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
                 "ExportFormat": { "name": "format", "in": "query", "required": false, "description": "Output format of the export.", "schema": { "type": "string", "enum": ["csv", "json"], "default": "csv" } },
                 "CsrfToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "description": "From `GET /session` or the login response.", "schema": { "type": "string" } },
                 "IfMatch": { "name": "If-Match", "in": "header", "required": true, "description": "The quoted `ETag` of the version you are changing, e.g. `\"69d5…\"`.", "schema": { "type": "string" } },
+                "IfMatchSet": { "name": "If-Match", "in": "header", "required": true, "description": "The quoted `ETag` of the set as counted by `GET` with the same filters and search.", "schema": { "type": "string" } },
                 "IfNoneMatch": { "name": "If-None-Match", "in": "header", "required": false, "description": "Return 304 without a body when this validator still matches.", "schema": { "type": "string" } },
             },
             "responses": {
@@ -748,6 +969,8 @@ mod tests {
             searchable: false,
             foreign_key: None,
             unique: false,
+            max_bytes: None,
+            accept: &[],
         }
     }
 

@@ -1,17 +1,33 @@
 //! This application's own settings (`docs/settings.md`): `blog.toml` and `BLOG_*` variables.
 
+use std::path::PathBuf;
+
 use caravel_cli::settings::{Problems, SettingsError, SettingsLoader};
 use caravel_rest::{DocsAccess, DocsConfig};
 use serde::Deserialize;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct BlogSettings {
     /// Who may read the API documentation (`BLOG_API_DOCS`).
     #[serde(default)]
     pub api_docs: ApiDocs,
-    /// Read the page templates from the source tree for every page (`BLOG_RELOAD_TEMPLATES`). Debug builds only.
+    /// Read the page templates and static files from the source tree for every request (`BLOG_RELOAD_TEMPLATES`).
+    /// Debug builds only.
     #[serde(default)]
     pub reload_templates: bool,
+    /// The directory for uploaded files (`BLOG_MEDIA_DIR`), created by the first upload.
+    #[serde(default = "default_media_dir")]
+    pub media_dir: PathBuf,
+}
+
+fn default_media_dir() -> PathBuf {
+    "media".into()
+}
+
+impl Default for BlogSettings {
+    fn default() -> Self {
+        Self { api_docs: ApiDocs::default(), reload_templates: false, media_dir: default_media_dir() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]

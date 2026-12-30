@@ -167,23 +167,9 @@ parameters on those operations.
 ## Add a public route of your own
 
 The admin is for staff. Newsroom also needs a **public** endpoint that lists published articles. This is ordinary Axum code
-that lives next to the admin. First the dependencies; add the three highlighted lines:
+that lives next to the admin. The generated `Cargo.toml` already has every dependency it needs.
 
-```toml title="mysite/Cargo.toml" ins={4,7,10}
-[dependencies]
-caravel-admin = { path = "/path/to/caravel/crates/caravel-admin" }
-caravel-cli = { path = "/path/to/caravel/crates/caravel-cli" }
-caravel-http = { path = "/path/to/caravel/crates/caravel-http" }
-caravel-orm = { path = "/path/to/caravel/crates/caravel-orm" }
-async-trait = "0.1"
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
-sea-orm = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros"] }
-sea-orm-migration = { version = "2.0", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }
-serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-```
-
-Replace `/path/to/caravel` with your clone. The handler returns articles as JSON, so give the article model `Serialize`:
+The handler returns articles as JSON, so give the article model `Serialize`:
 
 ```rust title="mysite/src/article.rs" ins={5} del={4}
 use caravel_orm::AdminModel;
@@ -198,47 +184,30 @@ pub struct Model {
 }
 ```
 
-Now override `router` in `lib.rs`. By default a project's router is just the admin; here we add a route and merge it in:
+Now add a route in `lib.rs`. The generated `router` function already merges the admin, the REST API and the public page; one more
+router goes at the end:
 
-```rust title="mysite/src/lib.rs" ins={6-9,13,31-38,41-51} del={12}
-pub mod article;
-pub mod migrator;
-pub mod note;
-pub mod topic;
-
+```rust title="mysite/src/lib.rs (excerpt)" ins={1-4,13-17,20,23-34} del={19}
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::get;
-use axum::{Json, Router};
-use caravel_admin::{AdminConfig, AdminSite};
-use caravel_orm::SeaAdapter;
-use sea_orm::DatabaseConnection;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use axum::{Json, routing::get};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
-pub struct App;
-
-impl caravel_cli::Project for App {
-    type Migrator = migrator::Migrator;
-
-    fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
-        // Only models registered here appear in the admin.
-        AdminSite::new(db.clone(), config)
-            .register(SeaAdapter::<note::Model>::new(db.clone()))
-            .expect("unique slugs")
-            .register(SeaAdapter::<topic::Model>::new(db.clone()))
-            .expect("unique slugs")
-            .register(SeaAdapter::<article::Model>::new(db))
-            .expect("unique slugs")
-    }
-
-    fn router(db: DatabaseConnection, config: AdminConfig) -> Router {
-        // Your own routes. Wrapping them in the base layers gives them the same security
-        // headers, body limit and timeout as the admin.
-        let public = caravel_http::apply_base_layers(
-            Router::new().route("/api/articles", get(published_articles)).with_state(db.clone()),
-        );
-        Self::admin_site(db, config).router().merge(public)
-    }
+pub fn router(db: DatabaseConnection, mut config: AdminConfig, settings: &Settings) -> Router {
+    config.session_cookie_path = "/".into();
+    let trusted_origins = config.trusted_origins.clone();
+    let site = admin_site(db.clone(), config);
+    let rest = rest_api(&site).router;
+    let files = pages::static_files();
+    let web = Web::new(pages::templates(&files), Arc::new(site.authenticator()), trusted_origins);
+    // Your own routes. Wrapping them in the base layers gives them the same security
+    // headers, body limit and timeout as the admin.
+    let public = caravel_http::apply_base_layers(
+        Router::new().route("/api/articles", get(published_articles)).with_state(db.clone()),
+    );
+    let pages = pages::router(db, web, &settings.title, &files);
+    site.router().merge(rest).merge(pages)
+    site.router().merge(rest).merge(pages).merge(public)
 }
 
 /// Public and read-only: the 20 newest published articles.

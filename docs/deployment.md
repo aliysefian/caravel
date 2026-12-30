@@ -108,6 +108,9 @@ Migrations are additive and never destructive on their own, but a backup first i
 * **Several instances:** sessions are in the database, so they are shared. Login rate limits are per process *unless* you pass
   `--redis-url` (then they are shared). See [production setup](production.md) for PostgreSQL, Redis and the worker.
 * **SQLite** serialises writes. Fine for admin workloads; use PostgreSQL ([production setup](production.md)) when you need more.
+  Each write waits for the disk once. The SQLite that is compiled in uses `fsync`; on Linux, building with
+  `LIBSQLITE3_FLAGS=-DHAVE_FDATASYNC=1 cargo build --release` makes it use `fdatasync`, as Linux distributions' own SQLite does.
+  It is as durable and, depending on the disk, much faster ([measurements](../bench/README.md)).
 * **Logs** go to stdout/stderr in `tracing` format; collect them with journald or your log shipper. They never
   contain passwords or tokens.
 * **Health check:** `GET /admin/` returns 200 with the UI (no authentication needed) and is cheap.

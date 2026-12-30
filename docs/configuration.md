@@ -27,10 +27,11 @@ Passed to `AdminSite::new(db, config)`; the CLI builds it from the flags above a
 | `trusted_origins: Vec<String>` | `[]` | Extra `Origin` values accepted for login and state-changing requests |
 | `session_idle_timeout: Duration` | 2 h | Session ends after this much inactivity |
 | `session_max_age: Duration` | 12 h | Session ends this long after login regardless |
-| `login_attempts_per_ip: usize` | 20 | per `login_window`, keyed by peer address |
-| `login_attempts_per_user: usize` | 5 | per `login_window`, keyed by lower-cased username (first 150 chars) |
+| `login_attempts_per_ip: usize` | 20 | per `login_window`, keyed by peer address. The same number of two-factor codes per address |
+| `login_attempts_per_user: usize` | 5 | per `login_window`, keyed by lower-cased username (first 150 chars). The same number of two-factor codes per account |
 | `login_window: Duration` | 15 min | sliding window for both limits |
 | `redis_url: Option<String>` | `None` | share the login limits between instances through Redis (falls back to per-process if unreachable) |
+| `totp_issuer: String` | `"Caravel"` | the name authenticator apps show for this site's two-factor codes |
 | `redis_prefix: String` | `"caravel"` | namespace for this app's Redis keys |
 | `queue_namespace: String` | `"caravel"` | queue-name prefix the jobs dashboard reads (`runserver --queue-namespace`); must be the namespace the workers use |
 
@@ -94,4 +95,4 @@ Passed to `RestRouter::build`. Full guide: [rest-framework.md](rest-framework.md
 
 Per resource (`ModelResource`): `permission`, `scope`, `object_permission`, `query_spec`, `pagination` (default 25, max 100 per page).
 Per ViewSet: `operations(...)`, `if_match(IfMatch::Required | Optional)`. The blog example additionally reads `BLOG_API_DOCS=off|public|authenticated|admin`
-(or `api_docs` in `blog.toml`) and, in debug builds, `BLOG_RELOAD_TEMPLATES=true` ([web.md](web.md)); any other value stops the server at startup.
+(or `api_docs` in `blog.toml`) and, in debug builds, `BLOG_RELOAD_TEMPLATES=true` (templates and static files, [web.md](web.md)); any other value stops the server at startup. `BLOG_MEDIA_DIR` is the directory for uploaded files ([media.md](media.md)).

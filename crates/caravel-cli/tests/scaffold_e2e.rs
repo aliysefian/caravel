@@ -1,5 +1,6 @@
 //! Slow: generates a project with `caravel new`, adds an app with `caravel startapp`, applies the printed
-//! wiring edits, compiles it against this checkout, migrates, serves it and calls the generated REST API.
+//! wiring edits, compiles it against this checkout, runs its own test, migrates, serves it, calls the generated REST API,
+//! opens the public page, and lets `runserver --reload` pick up an edit.
 //! Run with `cargo test -p caravel-cli -- --ignored` (needs `curl`).
 
 use std::io::Write;
@@ -70,13 +71,20 @@ fn generated_project_builds_migrates_and_serves_rest() {
         .status()
         .unwrap();
     assert!(build.success(), "generated project failed to compile");
+    let own = run(Command::new("cargo")
+        .current_dir(&project)
+        .env("CARGO_TARGET_DIR", &target)
+        .args(["test", "--quiet"]));
+    let printed = String::from_utf8_lossy(&own.stdout).to_string();
+    assert!(own.status.success(), "{printed}{}", String::from_utf8_lossy(&own.stderr));
+    assert!(printed.contains("1 passed"), "{printed}");
 
     let bin = target.join("debug/demo-site");
     let db = format!("sqlite://{}?mode=rwc", tmp.path().join("demo.sqlite3").display());
     let migrate = Command::new(&bin).env("DATABASE_URL", &db).arg("migrate").output().unwrap();
     assert!(migrate.status.success(), "{}", String::from_utf8_lossy(&migrate.stderr));
     assert!(
-        String::from_utf8_lossy(&migrate.stdout).contains("Applied 8 migration(s)"),
+        String::from_utf8_lossy(&migrate.stdout).contains("Applied 9 migration(s)"),
         "{}",
         String::from_utf8_lossy(&migrate.stdout)
     );
@@ -162,8 +170,74 @@ fn generated_project_builds_migrates_and_serves_rest() {
         assert!(admin.contains("first ticket"), "{admin}");
         // Swagger UI is embedded.
         assert!(curl(&[&format!("{base}/docs/")]).contains("swagger-ui"));
+        // The public page, signed in, and its stylesheet.
+        let page = curl(&["-b", jar.to_str().unwrap(), &format!("{base}/")]);
+        assert!(page.contains("<h1>demo-site</h1>") && page.contains("Signed in as root."), "{page}");
+        let css = curl(&["-i", &format!("{base}{}", stylesheet(&page))]).to_lowercase();
+        assert!(css.starts_with("http/1.1 200") && css.contains("max-age=31536000, immutable"), "{css}");
+        assert!(css.contains("content-type: text/css") && css.contains("content-security-policy:"), "{css}");
     });
     let _ = server.kill();
     let _ = server.wait();
     result.unwrap();
+
+    #[cfg(unix)]
+    reload(&project, &target, &db);
+}
+
+fn stylesheet(page: &str) -> &str {
+    let (_, link) = page.split_once("<link rel=\"stylesheet\" href=\"").expect("a stylesheet");
+    link.split_once('"').unwrap().0
+}
+
+/// `caravel runserver --reload` with the generated project: settings, an edited template, a new static file.
+#[cfg(unix)]
+fn reload(project: &Path, target: &Path, db: &str) {
+    let log = project.join("reload.log");
+    let start = |addr: &str| {
+        Command::new(env!("CARGO_BIN_EXE_caravel"))
+            .current_dir(project)
+            .env("CARGO_TARGET_DIR", target)
+            .env("DATABASE_URL", db)
+            .env("DEMO_SITE_TITLE", "From the environment")
+            .args(["runserver", "--reload", "--addr", addr])
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log).unwrap())
+            .spawn()
+            .unwrap()
+    };
+    let output = || std::fs::read_to_string(&log).unwrap();
+    let wait_until = |what: &str, done: &dyn Fn() -> bool| {
+        let started = std::time::Instant::now();
+        while !done() {
+            assert!(started.elapsed().as_secs() < 180, "timed out waiting for {what}: {}", output());
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+    let stop = |mut watcher: std::process::Child| {
+        assert!(Command::new("kill").arg(watcher.id().to_string()).status().unwrap().success());
+        assert!(watcher.wait().unwrap().success(), "{}", output());
+    };
+
+    // The bind policy is the project's, and holds.
+    let watcher = start("0.0.0.0:18997");
+    wait_until("the refusal", &|| output().contains("the server stopped (exit status: 1)"));
+    assert!(output().contains("non-loopback"), "{}", output());
+    stop(watcher);
+
+    let addr = "127.0.0.1:18995";
+    let watcher = start(addr);
+    let get = |path: &str| {
+        let out = Command::new("curl").args(["-s", "-m", "10", &format!("http://{addr}{path}")]).output();
+        String::from_utf8_lossy(&out.unwrap().stdout).to_string()
+    };
+    wait_until("the page", &|| get("/").contains("<h1>From the environment</h1>"));
+    std::fs::write(project.join("static/new.css"), "h1 { color: teal }").unwrap();
+    let template = project.join("templates/index.html");
+    let text = std::fs::read_to_string(&template).unwrap();
+    std::fs::write(&template, text.replace("site.css", "new.css").replace("<h1>", "<h1>Edited: ")).unwrap();
+    wait_until("the edited page", &|| get("/").contains("<h1>Edited: From the environment</h1>"));
+    assert_eq!(get(stylesheet(&get("/"))), "h1 { color: teal }");
+    stop(watcher);
+    std::net::TcpListener::bind(addr).expect("the server is gone");
 }

@@ -15,6 +15,13 @@ pub struct Model {
     pub content: String,
     #[admin(filterable)]
     pub published: bool,
+    /// Shown on the post's page, so it is also readable at `/media/...` (see `crate::router`).
+    #[admin(image)]
+    pub cover: Option<String>,
+    /// Not public, unlike the rest: `/api/posts` and the templates never see it.
+    #[admin(file, accept = "pdf, txt, zip", max_bytes = 10_485_760)]
+    #[serde(skip_serializing)]
+    pub attachment: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

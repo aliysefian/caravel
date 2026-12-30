@@ -41,11 +41,24 @@ pub trait Project: 'static {
     /// (purging dead sessions, pruning the audit log) plus [`Project::schedules`]. Override it to run
     /// your own apalis workers beside them:
     ///
-    /// ```ignore
+    /// ```
+    /// # use caravel_cli::{TaskError, WorkerRuntime};
+    /// # struct App;
+    /// # struct Migrator;
+    /// # impl sea_orm_migration::MigratorTrait for Migrator {
+    /// #     fn migrations() -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> { vec![] }
+    /// # }
+    /// # async fn my_email_worker(_: &WorkerRuntime) -> Result<(), TaskError> { Ok(()) }
+    /// # impl caravel_cli::Project for App {
+    /// #     type Migrator = Migrator;
+    /// #     fn admin_site(db: sea_orm::DatabaseConnection, config: caravel_admin::AdminConfig) -> caravel_admin::AdminSite {
+    /// #         caravel_admin::AdminSite::new(db, config)
+    /// #     }
     /// async fn run_workers(rt: WorkerRuntime) -> Result<(), TaskError> {
     ///     tokio::try_join!(rt.run_maintenance(), rt.run_schedules(), my_email_worker(&rt))?;
     ///     Ok(())
     /// }
+    /// # }
     /// ```
     fn run_workers(rt: WorkerRuntime) -> impl std::future::Future<Output = Result<(), TaskError>> + Send {
         async move {
@@ -78,11 +91,27 @@ pub trait Project: 'static {
     /// database. Load the application's settings here and move them into what needs them; an error stops
     /// the command with that message. The default uses [`Project::router`] and [`Project::run_workers`].
     ///
-    /// ```ignore
+    /// ```
+    /// # use caravel_admin::AdminConfig;
+    /// # use caravel_cli::{CliError, Startup, settings::SettingsLoader};
+    /// # use sea_orm::DatabaseConnection;
+    /// # type Settings = std::collections::BTreeMap<String, String>;
+    /// # struct App;
+    /// # struct Migrator;
+    /// # impl sea_orm_migration::MigratorTrait for Migrator {
+    /// #     fn migrations() -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> { vec![] }
+    /// # }
+    /// # fn router(_: DatabaseConnection, _: AdminConfig, _: &Settings) -> axum::Router { axum::Router::new() }
+    /// # impl caravel_cli::Project for App {
+    /// #     type Migrator = Migrator;
+    /// #     fn admin_site(db: sea_orm::DatabaseConnection, config: caravel_admin::AdminConfig) -> caravel_admin::AdminSite {
+    /// #         caravel_admin::AdminSite::new(db, config)
+    /// #     }
     /// fn startup() -> Result<Startup, CliError> {
     ///     let settings: Settings = SettingsLoader::new("SHOP").optional_file("shop.toml").load()?;
     ///     Ok(Startup::of::<Self>().with_router(move |db, config| router(db, config, &settings)))
     /// }
+    /// # }
     /// ```
     fn startup() -> Result<Startup, CliError>
     where
@@ -275,6 +304,13 @@ pub enum Command {
     /// and signs out every session. Issuing supersedes the account's
     /// outstanding tokens.
     Resetpassword {
+        #[arg(long)]
+        username: String,
+    },
+    /// Remove a user's second factor (two-factor login) and sign them out
+    /// everywhere, for an owner who lost both the device and the recovery
+    /// codes. The password alone is then enough to sign in.
+    Resettotp {
         #[arg(long)]
         username: String,
     },

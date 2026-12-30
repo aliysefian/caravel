@@ -15,7 +15,7 @@
 * **Job delivery is at-least-once**; declared cron schedules give one enqueue per tick across instances (Redis lock),
   but missed ticks are not replayed. The jobs dashboard reads apalis-redis 1.x's key layout and lists only queues with a
   registered worker; cancelling is API-only (no UI control yet) (ADR-0013; ADR-0023).
-* **PostgreSQL 17 runs in CI; PostgreSQL 16 passed the local M2 workspace suite**; sequence gaps and non-ASCII case-insensitive search differ from SQLite
+* **PostgreSQL 16, 17 and 18 are tested; older versions are not.** The browser and smoke tests use 17. Sequence gaps and non-ASCII case-insensitive search differ from SQLite
   (ADR-0011).
 * **OpenAPI.** The admin's document (3.0.3, `/admin/api/openapi.json`) describes the admin API only; the REST framework publishes its own 3.1
   document (`/openapi.json`, ADR-0015). Swagger UI cannot set the HttpOnly session cookie, so you must sign in at `/admin/` first
@@ -30,7 +30,7 @@
   ([ADR-0021](adr/0021-auth-crate.md)); `caravel-admin` consumes it and re-exports the modules, and migration names
   moved unchanged. REST still reaches identity only through the `Authenticator`/`AuditSink` traits (ADR-0015), so it
   depends on neither `admin` nor `auth`. Bearer tokens joined the auth crate in M4-04 and password-reset tokens in
-  M4-07; TOTP (M4-06) is deferred.
+  M4-07, two-factor login in M4-06.
 * **ID model.** Admin models support one auto-increment integer or framework-generated UUID primary key. Composite and
   application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
   integer `record_id` column is null.
@@ -68,9 +68,12 @@
   bm25 via a JOIN on the FTS table, PostgreSQL: `ts_rank`), unless the client asks for an explicit `sort`, which wins.
   Exports keep the deterministic query order — ranking is a list concern. Models without the option retain case-insensitive
   substring search. Admin filters support repeated exact values and inclusive ranges, but not arbitrary contains/regex operators.
-* The UI sends `PUT` with all editable fields on edit; a dirty-form warning protects closing the form, but there is no automatic merge after a conflict (the user reloads the latest version and re-applies their change).
-* Bulk update/delete is intentionally bounded to 100 unique targets and all-or-nothing. The admin UI selects records on
-  the current page and updates one field per operation; there is no cross-page "select all matching" action.
+* After a conflict the edit form compares both versions and merges per whole field: two changes inside one text field need a choice
+  or a manual edit. A date-time that was edited in the form is saved without seconds.
+* Bulk update/delete is intentionally bounded to 100 targets and all-or-nothing, also with *Select all matching*: more matches are
+  refused, not truncated. One match the caller may read but not write (a row policy) makes the whole operation a 404. The UI
+  updates one field per operation.
+* Audit filters compare exact values, have no index of their own (a large log is scanned) and are not kept in the page address.
 * **Export is capped and streams, but holds a pool slot for the body's life.** `GET /models/{slug}/export` streams the row set
   from the database (sea-orm's `stream` feature; one record per body chunk, pulled as the connection drains) up to
   `MAX_EXPORT_ROWS` (10 000); neither the row set nor the file is buffered whole. Truncation is signalled with
@@ -82,6 +85,19 @@
   is faster again (40 vs 36 req/s) and uses far less memory (43 vs 205 MB). Raise the pool for export-heavy deployments.
 * Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are managed by the CLI and by the superuser-only admin API/UI; the user screens show direct grants only, not the grants a user receives through groups (the CLI's `permissions --username` shows provenance). Row-level rules are application-supplied (`RowPolicy`). On create, the policy's `on_create` hook sees the caller and the validated editable values and may override them or reject the request; it cannot set primary-key or read-only fields, and on REST it runs only when the resource returns the policy from `ModelResource::row_policy` (scoping stays in `scope`).
 * **`is_staff` is a creation-time decision (ADR-0021).** A non-staff account (the `createuser` default) gets 403 on every `/admin/` route even with a valid session; accounts created through the admin UI or with `createuser --staff` are staff. There is no UI screen or CLI command to flip the flag afterwards — promoting an account means touching the database directly (`UPDATE admin_users SET is_staff = TRUE`), which is deliberately out of band until the identity work of M4 settles. The REST API is unaffected by the flag: `IsAdmin` still means superuser, and `ModelPermissions` still means grants.
+* **Two-factor login (M4-06) is optional and has gaps.** The secrets are stored in plaintext, because the server needs them and the
+  framework manages no keys. It cannot be made mandatory. Only staff can turn it on, since the screens are in the admin. New
+  recovery codes need turning it off and on again. Bearer tokens need no code. Someone who knows the password can use up the
+  account's attempts and so block its codes until the window ends. No passkeys.
+* **Uploaded files (ADR-0028).** Files are held in memory whole while they are read or written (at most 32 MiB each), without
+  range requests. Images are not resized and keep their metadata, including a photo's location. Files published with
+  `media::public_router` are readable by anyone who has the address, and caches keep them for a day after deletion. Files of
+  rows removed by `ON DELETE CASCADE`, by SQL or by a crash in the middle of an upload stay in the storage; nothing collects them.
+* **`caravel runserver --reload` (M5-12)** is not available on Windows. It rebuilds for every change, templates included, and does not
+  watch path dependencies outside the project. A server that writes into its own project folder is restarted each time,
+  except for `media/`, databases and logs.
+* **Static files (M5-04)** are sent uncompressed. An address with an old hash is a 404, so in a rolling deployment a page of one
+  version can miss its stylesheet when the other version answers.
 * **Password recovery (M4-07) has no UI surface yet.** Reset tokens are issued over the admin API (superusers) and the CLI (`resetpassword`); the exchange endpoint (`POST /admin/api/reset-password`) is public by design. The token is not emailed (accounts have no email address, M5-13): it travels out of band. A token issued while an account is active stays redeemable after deactivation (the account still cannot sign in).
 * **Email (`caravel_core::mail`, M5-05).** SMTP is tested against an in-process server only. No attachments, custom headers, DKIM or
   connection reuse; addresses are ASCII only. A `Timeout` leaves the outcome unknown, so a retry can deliver twice. An application
@@ -104,8 +120,10 @@
   name; GitHub reports such a file as a zero-job *failure* run named after the file path. The commits in that window were
   verified locally only; CI has been green since the fix. `python3 scripts/check-workflows.py` parses the workflows strictly
   and must run before pushing a workflow change.
-* Two `ignore`d doctest snippets (illustrative code in `AdminSite` and `migrations()` docs).
 * `/tmp` temp directories from earlier E2E runs (before the cleanup fix) may linger on the dev machine.
+
+* `cargo audit` warns that `chrono` is unmaintained (RUSTSEC-2026-0543, 2026-09-14; no vulnerability). SeaORM and Caravel's date
+  fields depend on it.
 
 ## REST framework (`caravel-rest`, ADR-0015)
 
@@ -132,7 +150,8 @@
   query with different integer widths (`int4` vs `int8`) fails on PostgreSQL. Admin and REST both bind ids as `i64`; SeaORM's no-op
   `update()` re-select binds `i32`, which is why empty PATCHes no longer call it. Any new code path that binds ids must use the same width.
 * **Benchmark scope:** authenticated list/retrieve/create have short Caravel-only SQLite samples;
-  PostgreSQL and sustained write workloads have not been benchmarked (see `bench/README.md`).
+  the admin has lists and creates on SQLite and PostgreSQL next to a Django admin. Sustained workloads have not been measured.
+  In a normal build creates on SQLite are slower than Django's (`fsync` instead of `fdatasync`; [deployment.md](deployment.md) has the build flag).
 
 ## HTML pages and forms (`caravel-web`)
 

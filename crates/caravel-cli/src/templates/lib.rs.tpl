@@ -1,13 +1,21 @@
 pub mod migrator;
 pub mod note;
+pub mod pages;
+pub mod settings;
 // `caravel startapp` prints what replaces the next comment line.
 // startapp:mod
 
+use std::sync::Arc;
+
 use axum::Router;
 use caravel_admin::{AdminConfig, AdminSite};
+use caravel_cli::{CliError, Startup};
 use caravel_orm::SeaAdapter;
 use caravel_rest::{DocsConfig, RestApi, RestConfig, RestRouter};
+use caravel_web::Web;
 use sea_orm::DatabaseConnection;
+
+use settings::Settings;
 
 pub struct App;
 
@@ -22,9 +30,13 @@ pub fn rest_router(db: DatabaseConnection) -> RestRouter {
 /// The REST API: `/api/v1/...`, OpenAPI at `/openapi.json`, Swagger UI at `/docs` (sign in to the admin
 /// first; the document is closed to anonymous callers). Swap `DocsConfig` to change that or to disable it.
 pub fn rest_api(site: &AdminSite) -> RestApi {
-    let config = RestConfig { title: "{{name}} API".into(), docs: DocsConfig::default(), ..RestConfig::default() };
+    let config = RestConfig {
+        title: "{{name}} API".into(),
+        docs: DocsConfig::default(),
+        ..RestConfig::default()
+    };
     rest_router(site.database())
-        .build(&config, std::sync::Arc::new(site.authenticator()), std::sync::Arc::new(site.audit_sink()))
+        .build(&config, Arc::new(site.authenticator()), Arc::new(site.audit_sink()))
         .unwrap_or_else(|errors| panic!("invalid REST configuration: {errors:?}"))
 }
 
@@ -37,6 +49,19 @@ pub fn admin_site(db: DatabaseConnection, config: AdminConfig) -> AdminSite {
     site
 }
 
+/// Everything the server answers: the admin, the REST API, the public pages and their static files.
+pub fn router(db: DatabaseConnection, mut config: AdminConfig, settings: &Settings) -> Router {
+    // The REST API and the pages accept the admin's session, so its cookie must reach them, not only `/admin`.
+    config.session_cookie_path = "/".into();
+    let trusted_origins = config.trusted_origins.clone();
+    let site = admin_site(db.clone(), config);
+    let rest = rest_api(&site).router;
+    let files = pages::static_files();
+    let web = Web::new(pages::templates(&files), Arc::new(site.authenticator()), trusted_origins);
+    let pages = pages::router(db, web, &settings.title, &files);
+    site.router().merge(rest).merge(pages)
+}
+
 impl caravel_cli::Project for App {
     type Migrator = migrator::Migrator;
 
@@ -44,12 +69,10 @@ impl caravel_cli::Project for App {
         admin_site(db, config)
     }
 
-    fn router(db: DatabaseConnection, mut config: AdminConfig) -> Router {
-        // The REST API accepts the admin's session, so the session cookie must reach `/api`, not only `/admin`.
-        config.session_cookie_path = "/".into();
-        let site = admin_site(db, config);
-        let rest = rest_api(&site).router;
-        site.router().merge(rest)
+    /// Loads the settings once and hands them to the router. A mistake in them stops `runserver` with the reason.
+    fn startup() -> Result<Startup, CliError> {
+        let settings = Settings::load()?;
+        Ok(Startup::of::<Self>().with_router(move |db, config| router(db, config, &settings)))
     }
 
     fn openapi() -> Option<caravel_cli::serde_json::Value> {

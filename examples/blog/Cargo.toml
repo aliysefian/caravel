@@ -30,3 +30,5 @@ openapiv3 = "2"
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"
 tempfile = "3"
+totp-rs = { version = "6", default-features = false, features = ["alloc"] }
+tracing-subscriber = { workspace = true }

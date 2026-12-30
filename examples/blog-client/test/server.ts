@@ -20,7 +20,7 @@ async function freePort(): Promise<number> {
 /** A migrated blog on a fresh SQLite file, with a superuser's token and one of an account without grants. */
 export async function startBlog() {
   const dir = mkdtempSync(join(tmpdir(), 'caravel-client-'))
-  const env = { ...process.env, DATABASE_URL: `sqlite://${dir}/blog.sqlite3?mode=rwc` }
+  const env = { ...process.env, DATABASE_URL: `sqlite://${dir}/blog.sqlite3?mode=rwc`, BLOG_MEDIA_DIR: join(dir, 'media') }
   const cli = (args: string[], input = '') => {
     const r = spawnSync(BLOG_BIN, args, { env, input, encoding: 'utf8' })
     if (r.status !== 0) throw new Error(`blog ${args[0]} failed: ${r.error ?? r.stderr}`)

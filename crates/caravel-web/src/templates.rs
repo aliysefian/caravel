@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use minijinja::{AutoEscape, Environment, UndefinedBehavior, Value};
+use minijinja::{AutoEscape, Environment, Error, ErrorKind, UndefinedBehavior, Value};
 use rust_embed::RustEmbed;
+
+use crate::{StaticFileError, StaticFiles};
 
 /// Why a set of templates could not be loaded. A startup error: it may quote the template, never a value.
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +31,7 @@ pub struct Templates(Arc<Inner>);
 
 struct Inner {
     env: Environment<'static>,
+    static_files: Option<StaticFiles>,
     #[cfg(debug_assertions)]
     reload_from: Option<std::path::PathBuf>,
 }
@@ -39,13 +42,15 @@ pub(crate) struct RenderFailed;
 impl Templates {
     /// The files a `RustEmbed` type embeds at build time, named by their path below its folder.
     ///
-    /// ```ignore
+    /// ```
+    /// # use caravel_web::Templates;
     /// #[derive(caravel_web::rust_embed::RustEmbed)]
     /// #[crate_path = "caravel_web::rust_embed"]
-    /// #[folder = "templates/"]
+    /// #[folder = "tests/templates/"] // "templates/" in your project
     /// struct Html;
     ///
     /// let templates = Templates::embedded::<Html>()?;
+    /// # Ok::<(), caravel_web::TemplateError>(())
     /// ```
     pub fn embedded<E: RustEmbed>() -> Result<Self, TemplateError> {
         let mut sources = vec![];
@@ -65,6 +70,19 @@ impl Templates {
         Self::build(sources.into_iter().map(|(n, s)| (Cow::Borrowed(n), Cow::Borrowed(s))))
     }
 
+    /// Give the templates a function `static`: `{{ static("css/site.css") }}` is the URL of that file with its content
+    /// hash. A name that does not exist fails the render, like an undefined variable.
+    pub fn with_static(self, files: &StaticFiles) -> Self {
+        let mut env = self.0.env.clone();
+        add_static(&mut env, files);
+        Self(Arc::new(Inner {
+            env,
+            static_files: Some(files.clone()),
+            #[cfg(debug_assertions)]
+            reload_from: self.0.reload_from.clone(),
+        }))
+    }
+
     /// Development only: read the templates from `dir` again for every page, so edits show without a rebuild.
     ///
     /// Only the names already loaded are read, so a new file still needs a rebuild and no other file can be reached.
@@ -75,7 +93,8 @@ impl Templates {
         {
             let dir = dir.into();
             let env = self.read_from(&dir)?;
-            Ok(Self(Arc::new(Inner { env, reload_from: Some(dir) })))
+            let static_files = self.0.static_files.clone();
+            Ok(Self(Arc::new(Inner { env, static_files, reload_from: Some(dir) })))
         }
         #[cfg(not(debug_assertions))]
         {
@@ -89,6 +108,7 @@ impl Templates {
     ) -> Result<Self, TemplateError> {
         Ok(Self(Arc::new(Inner {
             env: environment(sources)?,
+            static_files: None,
             #[cfg(debug_assertions)]
             reload_from: None,
         })))
@@ -102,7 +122,11 @@ impl Templates {
                 .map_err(|e| TemplateError::Read { name: name.to_owned(), reason: e.to_string() })?;
             sources.push((Cow::Owned(name.to_owned()), Cow::Owned(source)));
         }
-        environment(sources)
+        let mut env = environment(sources)?;
+        if let Some(files) = &self.0.static_files {
+            add_static(&mut env, files);
+        }
+        Ok(env)
     }
 
     pub(crate) fn render(&self, name: &str, context: Value) -> Result<String, RenderFailed> {
@@ -135,6 +159,15 @@ fn environment(
     Ok(env)
 }
 
+fn add_static(env: &mut Environment<'static>, files: &StaticFiles) {
+    let files = files.clone();
+    env.add_function("static", move |name: &str| match files.url(name) {
+        // Percent-encoded, so there is nothing left to escape.
+        Ok(url) => Ok(Value::from_safe_string(url)),
+        Err(e) => Err(Error::new(ErrorKind::InvalidOperation, "no such static file").with_source(e)),
+    });
+}
+
 fn render(env: &Environment<'_>, name: &str, context: Value) -> Result<String, RenderFailed> {
     env.get_template(name).and_then(|t| t.render(context)).map_err(|error| {
         // Only the kind and the place. MiniJinja's own message, `Debug` output and error chain can quote values
@@ -143,11 +176,12 @@ fn render(env: &Environment<'_>, name: &str, context: Value) -> Result<String, R
         while let Some(inner) = std::error::Error::source(cause).and_then(|s| s.downcast_ref()) {
             cause = inner;
         }
+        let no_file = std::error::Error::source(cause).is_some_and(|s| s.is::<StaticFileError>());
         tracing::error!(
             template = name,
             failed_in = cause.name(),
             line = cause.line(),
-            reason = %cause.kind(),
+            reason = if no_file { "no such static file".to_owned() } else { cause.kind().to_string() },
             "template failed to render"
         );
         RenderFailed

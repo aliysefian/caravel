@@ -3,19 +3,34 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, EntityName, Statem
 
 use crate::AdminModel;
 
-/// Compare a model's admin metadata with the actual SQLite table and return one
+/// Compare a model's admin metadata with the actual table and return one
 /// message per disagreement (empty = consistent). Intended for application test
 /// suites, run after migrations:
 ///
-/// ```ignore
-/// assert_eq!(caravel_orm::check_schema::<post::Model>(&db).await.unwrap(), Vec::<String>::new());
+/// ```
+/// # mod post {
+/// #     use sea_orm::entity::prelude::*;
+/// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel, caravel_orm::AdminModel)]
+/// #     #[sea_orm(table_name = "posts")]
+/// #     #[admin(name = "Post", slug = "posts")]
+/// #     pub struct Model { #[sea_orm(primary_key)] pub id: i32, #[admin(max_length = 200)] pub title: String }
+/// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
+/// #     impl ActiveModelBehavior for ActiveModel {}
+/// # }
+/// # #[tokio::main(flavor = "current_thread")] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let test = caravel_orm::testing::TestDatabase::new().await; let db = &test.db;
+/// # use sea_orm::ConnectionTrait;
+/// # db.execute_unprepared("CREATE TABLE posts (id INTEGER PRIMARY KEY, title VARCHAR(200) NOT NULL)").await?;
+/// let problems = caravel_orm::check_schema::<post::Model>(db).await?;
+/// assert_eq!(problems, Vec::<String>::new());
+/// # Ok(()) }
 /// ```
 ///
 /// Checked: the table exists; every field has a column and vice versa; the
 /// declared type fits the field kind; `max_length` equals the declared
 /// `VARCHAR(n)` (SQLite does not enforce it, so the declaration is the only
 /// place the intent is recorded); nullability; primary key; declared foreign
-/// keys and unique indexes. It cannot see `CHECK` constraints or triggers.
+/// keys and unique indexes. For `CHECK` constraints and triggers see [`check_table_rules`].
 pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<String>, sea_orm::DbErr> {
     let table = M::Entity::default().table_name().to_owned();
     let Some(schema) = inspect_table(db, &table).await? else {
@@ -45,7 +60,7 @@ pub async fn check_schema<M: AdminModel>(db: &DatabaseConnection) -> Result<Vec<
             FieldKind::Text if !base.contains("text") => {
                 problems.push(format!("{at}: text field but column type is '{}'", c.declared_type));
             }
-            FieldKind::String => {
+            FieldKind::String | FieldKind::File | FieldKind::Image => {
                 if !(base.contains("char") || base.contains("text") || base.contains("string")) {
                     problems.push(format!("{at}: string field but column type is '{}'", c.declared_type));
                 } else if declared_len != f.max_length {
@@ -333,6 +348,275 @@ async fn introspect_columns(
                 });
             }
             Ok(cols)
+        }
+    }
+}
+
+/// A rule the database enforces by itself and the model's metadata does not describe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TableRule {
+    pub kind: TableRuleKind,
+    /// `None` for a `CHECK` without a name (SQLite; PostgreSQL names every constraint).
+    pub name: Option<String>,
+    /// The condition of a `CHECK`, or the statement that creates the trigger, as the database reports it.
+    pub definition: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TableRuleKind {
+    Check,
+    Trigger,
+}
+
+/// The `CHECK` constraints and triggers of one table in the current schema, sorted by kind and name.
+pub async fn inspect_table_rules(
+    db: &DatabaseConnection,
+    table: &str,
+) -> Result<Vec<TableRule>, sea_orm::DbErr> {
+    let mut rules = Vec::new();
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            let sql = "SELECT 'c' AS kind, c.conname::text AS name, \
+                  pg_get_expr(c.conbin, c.conrelid) AS definition \
+                FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid \
+                JOIN pg_namespace n ON n.oid = t.relnamespace \
+                WHERE t.relname = $1 AND n.nspname = current_schema() AND c.contype = 'c' \
+                UNION ALL \
+                SELECT 't', g.tgname::text, pg_get_triggerdef(g.oid) \
+                FROM pg_trigger g JOIN pg_class t ON t.oid = g.tgrelid \
+                JOIN pg_namespace n ON n.oid = t.relnamespace \
+                WHERE t.relname = $1 AND n.nspname = current_schema() AND NOT g.tgisinternal";
+            let query = Statement::from_sql_and_values(DbBackend::Postgres, sql, [table.into()]);
+            for row in db.query_all_raw(query).await? {
+                let kind = match row.try_get::<String>("", "kind")?.as_str() {
+                    "c" => TableRuleKind::Check,
+                    _ => TableRuleKind::Trigger,
+                };
+                rules.push(TableRule {
+                    kind,
+                    name: Some(row.try_get("", "name")?),
+                    definition: row.try_get("", "definition")?,
+                });
+            }
+        }
+        _ => {
+            // SQLite has no catalogue of CHECK constraints, only the statement that created the table (which it
+            // keeps up to date when columns are added). Table names are compared without regard to case.
+            let sql = "SELECT type, name, sql FROM sqlite_master \
+                WHERE tbl_name = ? COLLATE NOCASE AND type IN ('table', 'trigger')";
+            let query = Statement::from_sql_and_values(DbBackend::Sqlite, sql, [table.into()]);
+            for row in db.query_all_raw(query).await? {
+                let sql: String = row.try_get("", "sql")?;
+                if row.try_get::<String>("", "type")? == "trigger" {
+                    let name = Some(row.try_get("", "name")?);
+                    rules.push(TableRule { kind: TableRuleKind::Trigger, name, definition: sql });
+                } else {
+                    rules.extend(sqlite_checks(&sql));
+                }
+            }
+        }
+    }
+    rules.sort_by(|a, b| (a.kind as u8, &a.name, &a.definition).cmp(&(b.kind as u8, &b.name, &b.definition)));
+    Ok(rules)
+}
+
+/// Compare the `CHECK` constraints and triggers of a model's table with the ones the application knows about, and
+/// return one message per disagreement (empty = consistent). For application test suites, next to [`check_schema`].
+///
+/// These rules act outside the framework: a `CHECK` that the model's own validation does not repeat turns a client's
+/// mistake into a server error, and a trigger can change rows behind the admin's back. The metadata cannot express
+/// them, so list the ones you have accounted for, by name:
+///
+/// ```
+/// # use sea_orm::entity::prelude::*;
+/// # mod post {
+/// #     use sea_orm::entity::prelude::*;
+/// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel, caravel_orm::AdminModel)]
+/// #     #[sea_orm(table_name = "posts")]
+/// #     #[admin(name = "Post", slug = "posts")]
+/// #     pub struct Model { #[sea_orm(primary_key)] pub id: i32, #[admin(text)] pub body: String }
+/// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
+/// #     impl ActiveModelBehavior for ActiveModel {}
+/// # }
+/// # #[tokio::main(flavor = "current_thread")] async fn main() {
+/// # let test = caravel_orm::testing::TestDatabase::new().await; let db = &test.db;
+/// # let sql = "CREATE TABLE posts (id INTEGER PRIMARY KEY, body TEXT NOT NULL, \
+/// #     CONSTRAINT body_not_empty CHECK (body <> ''))";
+/// # db.execute_unprepared(sql).await.unwrap();
+/// let problems = caravel_orm::check_table_rules::<post::Model>(db, &["body_not_empty"]).await.unwrap();
+/// assert_eq!(problems, Vec::<String>::new());
+/// # }
+/// ```
+///
+/// A `CHECK` without a name is always reported: name it in the migration. Conditions are not compared with
+/// `min`, `max`, `choices` or other field rules.
+pub async fn check_table_rules<M: AdminModel>(
+    db: &DatabaseConnection,
+    known: &[&str],
+) -> Result<Vec<String>, sea_orm::DbErr> {
+    let entity = M::Entity::default();
+    let table = entity.table_name();
+    if introspect_columns(db, table).await?.is_empty() {
+        return Ok(vec![format!("table '{table}' does not exist")]);
+    }
+    let rules = inspect_table_rules(db, table).await?;
+    let model = M::META.name;
+    let mut problems = Vec::new();
+    for rule in &rules {
+        let what = match rule.kind {
+            TableRuleKind::Check => "CHECK constraint",
+            TableRuleKind::Trigger => "trigger",
+        };
+        match &rule.name {
+            Some(name) if known.contains(&name.as_str()) => {}
+            Some(name) => problems.push(format!("{model}: unknown {what} '{name}': {}", rule.definition)),
+            None => problems.push(format!("{model}: {what} without a name: {}", rule.definition)),
+        }
+    }
+    for name in known {
+        if !rules.iter().any(|r| r.name.as_deref() == Some(*name)) {
+            problems.push(format!("{model}: expected a CHECK constraint or trigger named '{name}'"));
+        }
+    }
+    Ok(problems)
+}
+
+/// One piece of a `CREATE TABLE` statement.
+#[derive(Debug, PartialEq)]
+enum Token<'a> {
+    /// Keyword, number or unquoted name.
+    Word(&'a str),
+    /// `"name"`, `[name]`, `` `name` `` or `'text'`, unquoted.
+    Quoted(String),
+    Symbol(char),
+}
+
+/// Tokens with their byte ranges. Comments and white space are dropped.
+fn sql_tokens(sql: &str) -> Vec<(Token<'_>, std::ops::Range<usize>)> {
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while let Some(c) = sql[at..].chars().next() {
+        let rest = &sql[at..];
+        let len = if c.is_whitespace() {
+            c.len_utf8()
+        } else if rest.starts_with("--") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            rest.find("*/").map_or(rest.len(), |end| end + 2)
+        } else if let Some(close) = match c {
+            '\'' | '"' | '`' => Some(c),
+            '[' => Some(']'),
+            _ => None,
+        } {
+            let mut text = String::new();
+            let mut len = 1;
+            while let Some(c) = rest[len..].chars().next() {
+                len += c.len_utf8();
+                if c == close {
+                    // A doubled quote stands for itself; brackets have no such escape.
+                    if close == ']' || !rest[len..].starts_with(close) {
+                        break;
+                    }
+                    len += close.len_utf8();
+                }
+                text.push(c);
+            }
+            tokens.push((Token::Quoted(text), at..at + len));
+            len
+        } else if c.is_alphanumeric() || c == '_' {
+            let len =
+                rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')).unwrap_or(rest.len());
+            tokens.push((Token::Word(&rest[..len]), at..at + len));
+            len
+        } else {
+            tokens.push((Token::Symbol(c), at..at + c.len_utf8()));
+            c.len_utf8()
+        };
+        at += len;
+    }
+    tokens
+}
+
+/// The `CHECK (...)` clauses of a `CREATE TABLE` statement that SQLite has accepted. `CHECK` and `CONSTRAINT` are
+/// reserved there, so an unquoted one is never a column's name.
+fn sqlite_checks(sql: &str) -> Vec<TableRule> {
+    let tokens = sql_tokens(sql);
+    let keyword =
+        |i: usize, word: &str| matches!(&tokens[i].0, Token::Word(w) if w.eq_ignore_ascii_case(word));
+    let mut rules = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if !keyword(i, "CHECK") || tokens.get(i + 1).is_none_or(|t| t.0 != Token::Symbol('(')) {
+            i += 1;
+            continue;
+        }
+        let name = match i.checked_sub(2) {
+            Some(before) if keyword(before, "CONSTRAINT") => match &tokens[i - 1].0 {
+                Token::Word(name) => Some((*name).to_owned()),
+                Token::Quoted(name) => Some(name.clone()),
+                Token::Symbol(_) => None,
+            },
+            _ => None,
+        };
+        let start = tokens[i + 1].1.end;
+        let mut depth = 0;
+        i += 1;
+        while i < tokens.len() {
+            match tokens[i].0 {
+                Token::Symbol('(') => depth += 1,
+                Token::Symbol(')') => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+            i += 1;
+        }
+        let end = tokens.get(i).map_or(sql.len(), |t| t.1.start);
+        let definition = sql[start..end].trim().to_owned();
+        rules.push(TableRule { kind: TableRuleKind::Check, name, definition });
+    }
+    rules
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checks(sql: &str) -> Vec<(Option<String>, String)> {
+        sqlite_checks(sql).into_iter().map(|r| (r.name, r.definition)).collect()
+    }
+
+    #[test]
+    fn check_clauses_are_found_wherever_sqlite_allows_them() {
+        let sql = r#"CREATE TABLE "a" (
+            id INTEGER PRIMARY KEY, -- CHECK (in a comment)
+            n INT CHECK(n > (1 + 2) * 3),
+            "check" TEXT DEFAULT 'CHECK (x)' /* CHECK (no) */ CONSTRAINT "it""s" check ("check" <> ')('),
+            kind TEXT CONSTRAINT [the kind] CHECK (kind IN ('a', 'it''s')),
+            checked INT, recheck INT,
+            CONSTRAINT é_rule CHECK (n < 10 OR kind = 'é')
+        )"#;
+        let name = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            checks(sql),
+            [
+                (None, "n > (1 + 2) * 3".into()),
+                (name("it\"s"), "\"check\" <> ')('".into()),
+                (name("the kind"), "kind IN ('a', 'it''s')".into()),
+                (name("é_rule"), "n < 10 OR kind = 'é'".into()),
+            ]
+        );
+        assert!(checks("CREATE TABLE t (id INTEGER)").is_empty());
+    }
+
+    #[test]
+    fn unfinished_statements_do_not_panic() {
+        let sql = "CREATE TABLE t (a INT CONSTRAINT x CHECK (a > 'é' AND (b)), \"q\"\"\" TEXT /* é */)";
+        for end in (0..=sql.len()).filter(|i| sql.is_char_boundary(*i)) {
+            let _ = checks(&sql[..end]);
         }
     }
 }

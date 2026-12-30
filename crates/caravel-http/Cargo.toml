@@ -8,7 +8,9 @@ license.workspace = true
 
 [dependencies]
 caravel-core = { workspace = true }
-axum = { workspace = true }
+axum = { workspace = true, features = ["multipart"] }
+chrono = { workspace = true }
+http-body-util = "0.1"
 tower = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
@@ -25,4 +27,4 @@ redis = { version = "1", default-features = false, features = ["tokio-comp", "co
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util"] }
 tower = { workspace = true, features = ["util"] }
-http-body-util = "0.1"
+tempfile = "3"

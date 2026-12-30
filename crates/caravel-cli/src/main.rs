@@ -4,7 +4,10 @@
 //! belong to the project binary (it alone knows the project's migrations and
 //! models), so here they are forwarded to `cargo run` in the current directory.
 
-use std::path::PathBuf;
+#[cfg(unix)]
+mod reload;
+
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::{Parser, Subcommand};
@@ -46,7 +49,8 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Forwarded to the project: start the server.
+    /// Forwarded to the project: start the server. With `--reload` (development only), rebuild and restart it
+    /// whenever a file of the project changes.
     #[command(disable_help_flag = true)]
     Runserver {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -154,12 +158,18 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Forwarded to the project: remove a user's second factor.
+    #[command(disable_help_flag = true)]
+    Resettotp {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
     match Args::parse().command {
         Cmd::New { name, framework_path } => {
-            match caravel_cli::new_project(std::path::Path::new("."), &name, framework_path.as_deref()) {
+            match caravel_cli::new_project(Path::new("."), &name, framework_path.as_deref()) {
                 Ok(dir) => {
                     println!(
                         "Created {}.\nNext:\n  cd {name}\n  caravel migrate\n  caravel createsuperuser --username admin\n  caravel runserver",
@@ -174,7 +184,7 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Startapp { name, model } => {
-            match caravel_cli::start_app(std::path::Path::new("."), &name, model.as_deref()) {
+            match caravel_cli::start_app(Path::new("."), &name, model.as_deref()) {
                 Ok(app) => {
                     println!("{}", app.instructions());
                     ExitCode::SUCCESS
@@ -187,7 +197,7 @@ fn main() -> ExitCode {
         }
         Cmd::Migrate { args } => forward("migrate", args),
         Cmd::Makemigrations { args } => forward("makemigrations", args),
-        Cmd::Runserver { args } => forward("runserver", args),
+        Cmd::Runserver { args } => runserver(args),
         Cmd::Createsuperuser { args } => forward("createsuperuser", args),
         Cmd::Openapi { args } => forward("openapi", args),
         Cmd::Worker { args } => forward("worker", args),
@@ -205,12 +215,39 @@ fn main() -> ExitCode {
         Cmd::Revoketoken { args } => forward("revoketoken", args),
         Cmd::Tokens { args } => forward("tokens", args),
         Cmd::Resetpassword { args } => forward("resetpassword", args),
+        Cmd::Resettotp { args } => forward("resettotp", args),
     }
 }
 
-fn forward(command: &str, args: Vec<String>) -> ExitCode {
-    if !std::path::Path::new("Cargo.toml").is_file() {
+/// `--reload` is this tool's own flag: the project binary does not know it and never sees it.
+fn runserver(mut args: Vec<String>) -> ExitCode {
+    let given = args.len();
+    args.retain(|arg| arg != "--reload");
+    if args.len() == given {
+        return forward("runserver", args);
+    }
+    if !in_project() {
+        return ExitCode::FAILURE;
+    }
+    #[cfg(unix)]
+    return reload::run(Path::new("."), &args);
+    #[cfg(not(unix))]
+    {
+        eprintln!("error: --reload is only available on Unix systems");
+        ExitCode::FAILURE
+    }
+}
+
+fn in_project() -> bool {
+    let found = Path::new("Cargo.toml").is_file();
+    if !found {
         eprintln!("error: no Cargo.toml in the current directory; run this from a Caravel project");
+    }
+    found
+}
+
+fn forward(command: &str, args: Vec<String>) -> ExitCode {
+    if !in_project() {
         return ExitCode::FAILURE;
     }
     match Command::new("cargo").args(["run", "--quiet", "--", command]).args(args).status() {

@@ -18,6 +18,17 @@ pub enum FieldKind {
     Enum,
     Uuid,
     Json,
+    /// An uploaded file. The column holds a storage key, written only by the upload endpoints (ADR-0028).
+    File,
+    /// An uploaded image, checked by its content. Otherwise like [`FieldKind::File`].
+    Image,
+}
+
+impl FieldKind {
+    /// Whether the value is the storage key of an uploaded file.
+    pub fn is_file(self) -> bool {
+        matches!(self, Self::File | Self::Image)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -59,6 +70,10 @@ pub struct FieldMeta {
     pub foreign_key: Option<ForeignKeyMeta>,
     /// Expected database uniqueness (useful for one-to-one relations).
     pub unique: bool,
+    /// Largest upload in bytes. Present only for file and image fields.
+    pub max_bytes: Option<usize>,
+    /// File name extensions accepted for uploads, in lower case. Empty unless this is a file or image field.
+    pub accept: &'static [&'static str],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

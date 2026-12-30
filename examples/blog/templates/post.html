@@ -7,7 +7,8 @@
 {% block main %}
 <article>
 <h1>{{ post.title }}</h1>
-<div class="text">{{ post.content }}</div>
+{% if post.cover %}<img class="cover" src="/media/{{ post.cover }}" alt="">
+{% endif %}<div class="text">{{ post.content }}</div>
 </article>
 
 <section id="comments" aria-labelledby="comments-heading">
