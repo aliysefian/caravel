@@ -2,8 +2,9 @@
 
 ## To run a built binary
 
-* Linux (tested locally on aarch64; CI on x86_64) and macOS (CI: the SQLite and Redis suite on macOS 15). Windows: a CI job for the SQLite suite and the release binary exists
-  since 2026-12-29 and has not run yet; treat Windows as untested until it is green.
+* Linux (tested locally on aarch64; CI on x86_64) and macOS (CI: the SQLite and Redis suite on macOS 15). Windows (CI, since 2026-12-30):
+  the SQLite suite, and the release binary migrates, serves the admin and accepts a login. Not tested on Windows: PostgreSQL, Redis, the
+  background worker, building a project made with `caravel new`. `runserver --reload` does not exist there.
 * Nothing else. SQLite is linked in; the admin UI (and Swagger UI) is embedded. **No Node.js, no Python.**
 * *Optional:* a **PostgreSQL** server (tested on 16, 17 and 18), and a **Redis** server (for shared login limits and `worker`). See [production setup](production.md).
 * Write access to the directory holding the SQLite file (WAL creates `-wal` and `-shm` files next to it).

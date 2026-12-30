@@ -141,8 +141,8 @@ can be picked up at any time.
 | B-03 | ✅ Audit page: filter by actor, model, action, time range | allowlisted; both databases |
 | B-04 | ✅ Admin "select all matching" across pages for bulk operations (still bounded) | bound enforced server-side; e2e |
 | B-05 | ✅ Merge assistance after an `If-Match` conflict in the UI | e2e `x-conflicts.spec.ts` extended |
-| B-06 | 🔧 (in CI, first run pending) PostgreSQL 16 and 18 legs in CI | matrix green |
-| B-07 | 🔧 (in CI, first run pending) Windows build and smoke | `requirements.md` updated |
+| B-06 | ✅ (2026-12-30) PostgreSQL 16 and 18 legs in CI | matrix green |
+| B-07 | ✅ (2026-12-30) Windows build and smoke | `requirements.md` updated |
 
 ## Cross-cutting, every milestone
 
