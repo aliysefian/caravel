@@ -71,6 +71,10 @@ fn watch(args: &[&str], prepare: impl FnOnce(&Path)) -> Watcher {
         .current_dir(&project)
         .env("RECORD", dir.path().join("record"))
         .env("CARGO_TARGET_DIR", project.join("target"))
+        // CI sets these for the workspace: they would refuse the unreachable code below and colour the messages.
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env("CARGO_TERM_COLOR", "never")
         .args(["runserver", "--addr", &addr, "--reload"])
         .args(args)
         .stdin(Stdio::null())

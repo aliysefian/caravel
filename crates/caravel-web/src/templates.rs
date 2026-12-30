@@ -31,6 +31,8 @@ pub struct Templates(Arc<Inner>);
 
 struct Inner {
     env: Environment<'static>,
+    /// To add `static` again when the templates are read again.
+    #[cfg(debug_assertions)]
     static_files: Option<StaticFiles>,
     #[cfg(debug_assertions)]
     reload_from: Option<std::path::PathBuf>,
@@ -77,6 +79,7 @@ impl Templates {
         add_static(&mut env, files);
         Self(Arc::new(Inner {
             env,
+            #[cfg(debug_assertions)]
             static_files: Some(files.clone()),
             #[cfg(debug_assertions)]
             reload_from: self.0.reload_from.clone(),
@@ -108,6 +111,7 @@ impl Templates {
     ) -> Result<Self, TemplateError> {
         Ok(Self(Arc::new(Inner {
             env: environment(sources)?,
+            #[cfg(debug_assertions)]
             static_files: None,
             #[cfg(debug_assertions)]
             reload_from: None,

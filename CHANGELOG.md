@@ -8,6 +8,11 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Fixed (2026-12-30)
+
+* `caravel new` on Windows wrote the framework's path with backslashes into `Cargo.toml`, which Cargo cannot read.
+* `caravel_web` compiles without a warning in release builds, and `TestDatabase` opens its SQLite file on Windows.
+
 ### Added — files, images and uploads (2026-12-29)
 
 * `#[admin(image)]` and `#[admin(file, accept = "…")]` on `Option<String>` fields (ADR-0028). The admin form and the REST API get

@@ -78,7 +78,7 @@ impl TestDatabase {
 
     pub async fn sqlite() -> Self {
         let path = std::env::temp_dir().join(format!("{}.sqlite3", unique_name()));
-        let url = format!("sqlite://{}?mode=rwc", path.display());
+        let url = sqlite_url(&path);
         let db = crate::connect(&url).await.expect("create SQLite test database");
         Self { db, url, cleanup: Some(Cleanup::SqliteFile(path)) }
     }
@@ -94,6 +94,13 @@ impl TestDatabase {
         let db = crate::connect(&url).await.expect("connect to PostgreSQL test database");
         Self { db, url, cleanup: Some(Cleanup::Postgres { admin_url: admin_url.to_owned(), name }) }
     }
+}
+
+/// A URL has no backslashes: `C:\Temp\a.sqlite3` is `sqlite://C:/Temp/a.sqlite3`, which Windows opens all the same.
+fn sqlite_url(path: &std::path::Path) -> String {
+    let path = path.display().to_string();
+    let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
+    format!("sqlite://{path}?mode=rwc")
 }
 
 /// `postgres://u:p@host:port/db?opts` with the database name swapped.

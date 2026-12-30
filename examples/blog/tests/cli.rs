@@ -617,7 +617,7 @@ async fn worker_refuses_a_malformed_redis_url_and_pending_migrations() {
 async fn openapi_export_is_offline_and_matches_the_served_document() {
     let dir = tempfile::tempdir().unwrap();
     let db_file = dir.path().join("never-created.sqlite3");
-    let url = format!("sqlite://{}?mode=rwc", db_file.display());
+    let url = format!("sqlite://{}?mode=rwc", db_file.display()).replace('\\', "/");
     let out = dir.path().join("openapi.json");
     let code = run_with::<Blog>(args(&url, &["openapi", "export", "--output", out.to_str().unwrap()])).await;
     assert_eq!(code, ExitCode::SUCCESS);

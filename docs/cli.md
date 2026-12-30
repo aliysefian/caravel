@@ -14,7 +14,7 @@ Two binaries exist (ADR-0008). The commands named in the task brief map as follo
 
 | Option | Default | Notes |
 |---|---|---|
-| `--database-url <URL>` / `DATABASE_URL` | `sqlite://db.sqlite3?mode=rwc` | SQLite (`mode=rwc` creates the file; `sqlite::memory:` loses data on exit) or PostgreSQL (`postgres://user:pass@host:5432/db`, database must exist). |
+| `--database-url <URL>` / `DATABASE_URL` | `sqlite://db.sqlite3?mode=rwc` | SQLite (`mode=rwc` creates the file; `sqlite::memory:` loses data on exit) or PostgreSQL (`postgres://user:pass@host:5432/db`, database must exist). On Windows write an absolute path with forward slashes: `sqlite://C:/data/db.sqlite3?mode=rwc`. |
 | `--db-max-connections <N>` / `CARAVEL_DB_MAX_CONNECTIONS` | SeaORM's default: **1** for SQLite files, 10 for PostgreSQL | Pool size (1–200). A SQLite file with a single connection serializes all queries; raise it for concurrent load (see `bench/README.md`). In-memory SQLite always uses 1. |
 
 Logging: `RUST_LOG` (tracing `EnvFilter` syntax), default `info,sqlx=warn`.

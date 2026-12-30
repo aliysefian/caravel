@@ -80,7 +80,7 @@ fn generated_project_builds_migrates_and_serves_rest() {
     assert!(printed.contains("1 passed"), "{printed}");
 
     let bin = target.join("debug/demo-site");
-    let db = format!("sqlite://{}?mode=rwc", tmp.path().join("demo.sqlite3").display());
+    let db = format!("sqlite://{}?mode=rwc", tmp.path().join("demo.sqlite3").display()).replace('\\', "/");
     let migrate = Command::new(&bin).env("DATABASE_URL", &db).arg("migrate").output().unwrap();
     assert!(migrate.status.success(), "{}", String::from_utf8_lossy(&migrate.stderr));
     assert!(

@@ -59,7 +59,14 @@ export CARAVEL_TEST_REDIS_URL=redis://127.0.0.1:16379/0
 cargo test --workspace --locked          # every test gets its own fresh PostgreSQL database
 ```
 
-Without those variables the suite runs on SQLite and the Redis tests print `SKIPPED`. `scripts/smoke.sh` and the Playwright
+CI treats every warning as an error, in the release build too. To see what it sees, set the same variables:
+
+```bash
+export RUSTFLAGS="-D warnings" CARGO_TERM_COLOR=always
+cargo build --release --locked -p blog -p caravel-cli
+```
+
+Without the two `CARAVEL_TEST_…` variables the suite runs on SQLite and the Redis tests print `SKIPPED`. `scripts/smoke.sh` and the Playwright
 run accept `SMOKE_DATABASE_URL` / `SMOKE_REDIS_URL` / `E2E_DATABASE_URL` for the same purpose. Remove the containers with
 `docker rm -f caravel-test-pg caravel-test-redis`.
 

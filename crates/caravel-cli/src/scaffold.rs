@@ -49,11 +49,13 @@ pub fn new_project(
     }
     let crate_name = name.replace('-', "_");
     let prefix = settings_prefix(name);
+    let framework = framework.display().to_string();
+    let framework = if cfg!(windows) { portable_path(&framework) } else { framework };
     let render = |tpl: &str| {
         tpl.replace("{{name}}", name)
             .replace("{{PREFIX}}", &prefix)
             .replace("{{crate_name}}", &crate_name)
-            .replace("{{framework_path}}", &framework.display().to_string())
+            .replace("{{framework_path}}", &framework)
     };
     let files: [(&str, &str); 13] = [
         ("Cargo.toml", include_str!("templates/Cargo.toml.tpl")),
@@ -78,6 +80,16 @@ pub fn new_project(
         std::fs::write(path, render(tpl))?;
     }
     Ok(dest)
+}
+
+/// A Windows path for `Cargo.toml`, where a backslash starts an escape sequence: `\\?\C:\caravel`, as `canonicalize`
+/// returns it, is `C:/caravel`.
+fn portable_path(path: &str) -> String {
+    let path = match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    };
+    path.replace('\\', "/")
 }
 
 /// The project's prefix for environment variables: `my-site` is `MY_SITE`. Where such variables belong to somebody else
@@ -220,7 +232,7 @@ mod tests {
         let dest = new_project(tmp.path(), "my-site", None).unwrap();
         let cargo = std::fs::read_to_string(dest.join("Cargo.toml")).unwrap();
         assert!(cargo.contains("name = \"my-site\""));
-        assert!(!cargo.contains("{{"));
+        assert!(!cargo.contains("{{") && !cargo.contains('\\'), "{cargo}");
         let read = |file: &str| std::fs::read_to_string(dest.join(file)).unwrap();
         assert!(read("src/main.rs").contains("my_site::App"));
         assert!(dest.join("src/migrator/m0001_create_note.rs").is_file());
@@ -235,6 +247,17 @@ mod tests {
         // An app may not take the name of a module that the project already has.
         for taken in ["pages", "settings", "main"] {
             assert!(matches!(start_app(&dest, taken, None), Err(ScaffoldError::Exists(_))), "{taken}");
+        }
+    }
+
+    #[test]
+    fn windows_paths_need_no_escaping() {
+        for (path, expected) in [
+            (r"\\?\C:\src\caravel", "C:/src/caravel"),
+            (r"D:\caravel", "D:/caravel"),
+            (r"\\?\UNC\server\share\caravel", "//server/share/caravel"),
+        ] {
+            assert_eq!(portable_path(path), expected);
         }
     }
 
