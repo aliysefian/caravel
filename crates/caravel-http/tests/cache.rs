@@ -538,12 +538,16 @@ async fn an_unreachable_redis_is_a_fast_miss() {
     let start = Instant::now();
     let first = cache.try_get::<u32>(&k).await.unwrap_err();
     assert!(matches!(first, CacheError::Backend(_)), "{first:?}");
+    let suspended = Instant::now();
     assert!(matches!(cache.try_get::<u32>(&k).await, Err(CacheError::Suspended)));
     assert_eq!(cache.get::<u32>(&k).await, None);
     assert_eq!(cache.get_or_compute(&k, MINUTE, || async { Ok::<_, ()>(5) }).await, Ok(5));
+    assert!(suspended.elapsed() < Duration::from_millis(400), "{:?}", suspended.elapsed());
     // Deletes are attempted even now, so that they are not skipped needlessly.
     assert!(matches!(cache.delete(&k).await, Err(CacheError::Backend(_))));
-    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    // Windows tries a refused port again for about 2 s, so both attempts there end at the limit of 1.5 s.
+    let limit = Duration::from_secs(if cfg!(windows) { 4 } else { 2 });
+    assert!(start.elapsed() < limit, "{:?}", start.elapsed());
 }
 
 #[tokio::test]

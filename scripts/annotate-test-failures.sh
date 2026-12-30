@@ -19,5 +19,8 @@ annotate() { # title; message on stdin
 # The names cargo lists at the end of each failing test binary, and binaries that died without a list.
 { sed -n '/^failures:$/,/^test result/p' "$LOG" | grep -E '^(    |test result)' | sort -u || true
   grep -E '^error: |process didn.t exit successfully|SIG[A-Z]+' "$LOG" || true; } | annotate 'Failed tests'
-# Includes panics that a passing test expects.
-{ grep -A3 'panicked at' "$LOG" || true; } | annotate 'Panics'
+# Without the panics that say a passing test expects them; others that a passing test catches are still included.
+awk '/panicked at/ { head = $0; left = 3; next }
+     head != ""    { if (/^expected by this test/) left = 0; else print head; head = "" }
+     left > 0      { print; left-- }
+     END           { if (head != "") print head }' "$LOG" | annotate 'Panics'
