@@ -24,6 +24,7 @@ pub(crate) fn router() -> Router<AdminState> {
     Router::new()
         .route("/account", get(self_account))
         .route("/account/password", axum::routing::put(change_password))
+        .route("/account/email", axum::routing::put(change_email))
         .route("/users", get(users).post(create))
         .route("/users/{id}", get(get_user).put(update_user))
         .route("/users/{id}/password", axum::routing::put(reset_password))
@@ -56,7 +57,7 @@ async fn details(db: &impl sea_orm::ConnectionTrait, u: &user::Model) -> Result<
         .map_err(internal)?;
     let grants: Vec<_> = rows.into_iter().map(|r| json!({"model":r.model_slug,"action":r.action})).collect();
     let totp = crate::totp::find_active(db, u.id).await.map_err(internal)?;
-    Ok(json!({"id":u.id,"username":u.username,"is_active":u.is_active,
+    Ok(json!({"id":u.id,"username":u.username,"email":u.email,"is_active":u.is_active,
         "is_staff":u.is_staff,"is_superuser":u.is_superuser,"totp_enabled":totp.is_some(),
         "created_at":u.created_at,"grants":grants}))
 }
@@ -116,6 +117,7 @@ async fn get_user(
 struct NewUser {
     username: String,
     password: String,
+    email: Option<String>,
 }
 
 async fn create(
@@ -147,6 +149,8 @@ async fn create(
         }
         _ => internal(e),
     })?;
+    let email = auth::set_email(&txn, u.id, body.email.as_deref()).await.map_err(invalid)?;
+    let u = user::Model { email, ..u };
     audit::try_record(
         &txn,
         actor(&auth),
@@ -165,7 +169,11 @@ async fn create(
 }
 
 fn invalid(e: auth::AuthError) -> ApiError {
-    ApiError::BadRequest(e.to_string())
+    match e {
+        auth::AuthError::Db(e) => internal(e),
+        auth::AuthError::Hash => internal("hashing failed"),
+        e => ApiError::BadRequest(e.to_string()),
+    }
 }
 
 async fn hash(password: String) -> Result<String, ApiError> {
@@ -193,6 +201,14 @@ struct Grant {
 struct UserEdit {
     is_active: bool,
     grants: Vec<Grant>,
+    /// Left out: unchanged. `null`: removed.
+    #[serde(default, deserialize_with = "present")]
+    email: Option<Option<String>>,
+}
+
+/// `Some(None)` for a `null`, so that it differs from a field that is not there.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(d).map(Some)
 }
 
 async fn update_user(
@@ -222,7 +238,12 @@ async fn update_user(
     }
     let mut active = u.clone().into_active_model();
     active.is_active = Set(body.is_active);
-    let updated = active.update(&txn).await.map_err(internal)?;
+    let mut updated = active.update(&txn).await.map_err(internal)?;
+    if let Some(email) = body.email
+        && email != updated.email
+    {
+        updated.email = auth::set_email(&txn, id, email.as_deref()).await.map_err(invalid)?;
+    }
     if !body.is_active {
         // Refused while inactive anyway; this keeps an unfinished login from working after a quick reactivation.
         crate::totp::end_challenges(&txn, id).await.map_err(internal)?;
@@ -269,6 +290,14 @@ struct PasswordChange {
 struct PasswordReset {
     new_password: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmailChange {
+    current_password: String,
+    /// `null` removes it.
+    #[serde(deserialize_with = "Option::deserialize")]
+    email: Option<String>,
+}
 
 /// Check the signed-in account's password again, before a change that a session alone must not make.
 ///
@@ -298,6 +327,31 @@ async fn change_password(
     let expected = if_match(&headers)?;
     confirm_password(&state, &auth, body.current_password).await?;
     change_secret(&state, &auth, auth.user.id, expected, body.new_password, "password_changed").await
+}
+
+/// The account's own address. It needs the password: reset links go there, so with a session alone an intruder could
+/// turn a stolen session into the account.
+async fn change_email(
+    State(state): State<AdminState>,
+    auth: Authed,
+    headers: HeaderMap,
+    ApiJson(body): ApiJson<EmailChange>,
+) -> Result<StatusCode, ApiError> {
+    let expected = if_match(&headers)?;
+    confirm_password(&state, &auth, body.current_password).await?;
+    let id = auth.user.id;
+    let txn = state.db.begin().await.map_err(internal)?;
+    let u = user::Entity::find_by_id(id).one(&txn).await.map_err(internal)?.ok_or(ApiError::NotFound)?;
+    if current_version(&txn, &u).await? != expected {
+        return Err(ApiError::PreconditionFailed);
+    }
+    let email = auth::set_email(&txn, id, body.email.as_deref()).await.map_err(invalid)?;
+    let detail = json!({"before": u.email, "after": email});
+    audit::try_record(&txn, actor(&auth), "email_changed", None, Some(i64::from(id)), Some(detail))
+        .await
+        .map_err(internal)?;
+    txn.commit().await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn reset_password(
@@ -335,6 +389,7 @@ async fn change_secret(
     let mut update = u.into_active_model();
     update.password_hash = Set(hashed);
     update.update(&txn).await.map_err(internal)?;
+    crate::resets::revoke_outstanding(&txn, id).await.map_err(internal)?;
     let mut sessions = session::Entity::delete_many().filter(session::Column::UserId.eq(id));
     if id == auth.user.id && event == "password_changed" {
         sessions = sessions.filter(session::Column::TokenHash.ne(&auth.token_hash));

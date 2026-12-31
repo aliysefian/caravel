@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "accounts/fields.html" import errors, described %}
+{% block title %}Enter your code{% endblock %}
+{% block main %}
+<section class="account" aria-labelledby="heading">
+<h1 id="heading">Enter your code</h1>
+{% if form.errors %}<p class="error" role="alert">{{ form.errors|join(" ") }}</p>{% endif %}
+{% set code = form.fields.code %}
+<form method="post" action="/accounts/code">
+{{ csrf_input }}
+<input type="hidden" name="pending" value="{{ form.fields.pending.value }}">
+<input type="hidden" name="next" value="{{ form.fields.next.value }}">
+<label for="code">Code from your authenticator app, or a recovery code</label>
+<input id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required{{ described("code-error", code.errors) }}>
+{{ errors("code-error", code.errors) }}
+<button>Sign in</button>
+</form>
+</section>
+{% endblock %}

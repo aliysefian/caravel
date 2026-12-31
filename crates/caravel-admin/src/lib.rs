@@ -20,6 +20,7 @@ mod group_api;
 mod maintenance;
 mod matching;
 pub mod openapi;
+mod public_accounts;
 mod reset_api;
 mod session;
 mod session_api;
@@ -33,5 +34,6 @@ pub use caravel_auth::{auth, groups, migrations, permissions, resets, tokens, to
 pub use caravel_core::JsonMap;
 pub use config::AdminConfig;
 pub use maintenance::{prune_audit_log, purge_expired_sessions};
+pub use public_accounts::{AccountsError, AdminAccounts, PasswordResetMail};
 pub use session::{AdminAuditSink, Authed, CompositeAuthenticator, SessionAuthenticator};
 pub use site::{AdminSite, AdminState, RegisterError, RegisteredModel};

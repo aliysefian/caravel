@@ -13,6 +13,7 @@ Status values: **Done** (implemented and covered by the listed tests), **Partial
 | Integer and UUID foreign keys in the admin | Done | model metadata, permission-checked selector and labels, schema checks and relation fixtures on both databases |
 | Nested relation writes | Done | `#[admin(nested = "child_slug")]` (repeatable); create-only, depth-1, bounded, FK injected server-side, one transaction and one audit row per record; `blog/tests/{api,security,openapi}.rs` on both databases |
 | `max_length`, `text`, `blank`, `read_only`, `label` | Done | `docs/models.md` |
+| Composite and application-assigned primary keys | Not supported, by decision | ADR-0026; use a framework key and a unique column ([models.md](models.md#primary-keys)). Refused at compile time: `orm/tests/ui/fail_composite_pk.rs` |
 | Single-field and composite uniqueness validation/schema checks | Done | transaction-aware preflight plus database constraints; `validators.rs` on both databases |
 | Ranges, regex, custom field validators and model clean hooks | Done | derive-time rule checks; shared admin/REST model-write pipeline; `core`, trybuild, ORM and REST tests |
 | Explicit migrations (`migrate`, `--status`) | Done | ADR-0005; `blog/tests/migrations.rs` |
@@ -72,7 +73,8 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 | PostgreSQL | Done | the whole suite on PostgreSQL 17, repeated several times while debugging (this found two real bugs; ADR-0015) |
 | CLI: `startapp`, `openapi export` | Done | `scaffold_e2e` (generated app compiles, serves REST), `blog/tests/cli.rs` |
 | Bearer / API-key authentication | Done | `caravel-auth` `tokens` (`BearerAuthenticator`, hashed at rest, expiring, revocable, rate-limited issuance); `blog/tests/tokens.rs` on SQLite + PostgreSQL; admin UI and CLI management (M4-05): `blog/tests/cli.rs`, Playwright `m4-tokens.spec.ts`; declared in the OpenAPI document when the authenticator accepts it (`every_documented_operation_accepts_the_documented_bearer_scheme`). OAuth is still open |
-| Account recovery: admin-issued single-use reset tokens | Done | `caravel-auth` `resets` (hashed at rest, one-hour server-fixed TTL, atomic single-use claim, supersede on issuance); admin API issue/exchange (`blog/tests/resets.rs`) and CLI `resetpassword` (`blog/tests/cli.rs`) on SQLite + PostgreSQL. Email delivery is M5-13; no UI surface yet |
+| Account recovery: admin-issued single-use reset tokens | Done | `caravel-auth` `resets` (hashed at rest, one-hour server-fixed TTL, atomic single-use claim, supersede on issuance); admin API issue/exchange (`blog/tests/resets.rs`) and CLI `resetpassword` (`blog/tests/cli.rs`) on SQLite + PostgreSQL. No screen in the admin to issue one |
+| Sign-in, sign-out and password recovery by mail on public pages; optional email address per account | Done | ADR-0029 (M5-13, M5-14): `AccountPages`, `AdminSite::accounts()`, also for accounts without `is_staff`; two-factor login included; no account enumeration; `blog/tests/{accounts,accounts_logging}.rs` on both databases, Playwright `x-accounts.spec.ts`. Mail is opt-in, addresses are not verified |
 | CORS, per-endpoint rate limiting | Done (opt-in) | explicit origins; `RouteLimit` per method/path via process-local or Redis `RateLimit`; SQLite + PostgreSQL tests |
 | `HEAD`, `OPTIONS` (`Allow`) and `Accept` negotiation (406) | Done | M4-33: `negotiation::tests`, `options_lists_the_served_methods_without_authentication`, `head_answers_like_get_without_a_body`, `unsupported_accept_is_406_before_anything_happens`; blog `options_and_refused_accept_headers_cost_no_query_and_reveal_no_draft`. JSON is the only built-in representation |
 | Limit/offset and primary-key cursor pagination | Done | bounded inputs, followable links, hostile boundary tests and matching OpenAPI parameters |
@@ -86,7 +88,7 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 
 | Feature | Status | Notes / evidence |
 |---|---|---|
-| Email: `Mailer` trait, in-memory and SMTP backends | Done (opt-in) | `caravel_core::mail`, SMTP behind the `smtp` feature; hostile input in `caravel-core/tests/mail.rs`; dialogue, TLS verification, missing STARTTLS, timeouts and redaction in `mail_smtp.rs` (in-process server, never a real one). The framework itself sends no email. [email.md](email.md) |
+| Email: `Mailer` trait, in-memory and SMTP backends | Done (opt-in) | `caravel_core::mail`, SMTP behind the `smtp` feature; hostile input in `caravel-core/tests/mail.rs`; dialogue, TLS verification, missing STARTTLS, timeouts and redaction in `mail_smtp.rs` (in-process server, never a real one). The framework itself mails password reset links only. [email.md](email.md) |
 | Cache: in-memory and Redis, explicit keys and TTLs, `get_or_compute` | Done (opt-in) | `caravel_http::cache`; one behaviour suite on memory, `redis://` and `rediss://` in `caravel-http/tests/cache.rs`; never used by the framework itself. [cache.md](cache.md) |
 | Typed application settings (TOML file + environment), checked before the database opens | Done | `caravel_core::settings`, `Project::startup`; `core/tests/settings.rs`, and the real binary in `blog/tests/cli.rs`. [settings.md](settings.md) |
 | HTML templates, pages and urlencoded forms outside the admin | Done | `caravel-web` (ADR-0024): escaping by default, CSRF, field errors and re-display; `caravel-web/tests/{web,logging}.rs`, `blog/tests/pages.rs`, Playwright `public.spec.ts`. [web.md](web.md) |
@@ -124,12 +126,12 @@ Evidence paths: `crates/caravel-rest/tests/{viewset,listing,routing,openapi}.rs`
 |---|---|---|
 | Argon2id password hashing | Done | library default parameters |
 | Hashed server-side sessions, idle + absolute expiry | Done | `sessions_expire_server_side` |
-| HttpOnly / SameSite=Strict cookies, `Secure` behind TLS | Done | `login_logout_and_session_cookie_attributes` |
+| HttpOnly / SameSite=Lax cookies, `Secure` behind TLS | Done | `login_logout_and_session_cookie_attributes` |
 | CSRF token + Origin check; JSON-only content type | Done | `csrf_is_required_for_every_state_changing_request` |
 | Login rate limiting (per user, per IP) | Done | per process by default; **shared across instances with Redis** (ADR-0012; atomic, tested with two instances and 60 concurrent attempts). Redis connections can be TLS (`rediss://`, verified against the system trust store) |
 | No default credentials | Done | `account_creation_rules` |
 | Per-model permissions, superusers | Done | ADR-0010; `blog/tests/permissions.rs` |
-| Staff accounts gate `/admin/` | Done | ADR-0021 (M4-03): a valid session of a non-staff account is 403 on every admin route; `is_staff` defaults false for `createuser` (`--staff` to open the admin), existing accounts are backfilled to staff by migration `m20260104_000000_caravel_admin_is_staff`; REST policies unaffected |
+| Staff accounts gate `/admin/` | Done | ADR-0021 (M4-03): a valid session of a non-staff account is 403 on every admin route but logout; `is_staff` defaults false for `createuser` (`--staff` to open the admin), existing accounts are backfilled to staff by migration `m20260104_000000_caravel_admin_is_staff`; REST policies unaffected |
 | Audit log | Partial | model CRUD and account writes atomic; login/logout and CLI best-effort, not tamper-proof. **Retention** via `worker --audit-retention-days` (ADR-0013) |
 | Background jobs (Redis-backed, retried, at-least-once) | Done | ADR-0013: apalis + `caravel worker`; built-in session purge and audit pruning; your own jobs through `Project::run_workers`. Declared cron schedules (`Project::schedules`, ADR-0023): one enqueue per tick across instances. Jobs dashboard in the admin (superusers; ADR-0023, M4-22): queues/runs/schedules, retry/cancel mutations (`If-Match`, rate-limited, audited best-effort) |
 | Security headers (CSP, nosniff, frame-ancestors none…) | Done | `security_headers_on_every_response` |

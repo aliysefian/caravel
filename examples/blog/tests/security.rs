@@ -131,11 +131,13 @@ async fn non_staff_sessions_are_locked_out_of_the_admin_surface() {
             .status,
         StatusCode::FORBIDDEN
     );
-    // Even logout is gated: the session simply expires server-side.
-    assert_eq!(
-        app.send(Method::POST, "/admin/api/logout", None, Some(&outsider), &[]).await.status,
-        StatusCode::FORBIDDEN
-    );
+    // The one exception (ADR-0029): everyone can end their own session, with the CSRF token as always.
+    let no_token = app.send_cookie_only(Method::POST, "/admin/api/logout", None, &outsider.cookie, &[]).await;
+    assert_eq!(no_token.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get("/admin/api/session", Some(&outsider)).await.status, StatusCode::FORBIDDEN, "alive");
+    let r = app.send(Method::POST, "/admin/api/logout", None, Some(&outsider), &[]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.get("/admin/api/session", Some(&outsider)).await.status, StatusCode::UNAUTHORIZED, "gone");
     // Nothing was written through the refused requests.
     assert_eq!(blog::post::Entity::find().count(&app.db).await.unwrap(), 0);
     // The lockout is per-account, not global.
@@ -458,7 +460,7 @@ async fn login_logout_and_session_cookie_attributes() {
     assert_eq!(r.status, StatusCode::OK);
     let cookie = r.headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().to_owned();
     // The blog widens the cookie to `/` so the REST API (/api/v1) accepts the same session; the framework default is /admin.
-    for attr in ["HttpOnly", "SameSite=Strict", "Path=/;", "Max-Age="] {
+    for attr in ["HttpOnly", "SameSite=Lax", "Path=/;", "Max-Age="] {
         assert!(cookie.contains(attr), "{cookie}");
     }
     assert!(!cookie.contains("Secure"), "plain-HTTP localhost default");

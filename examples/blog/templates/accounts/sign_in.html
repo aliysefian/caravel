@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "accounts/fields.html" import errors, described %}
+{% block title %}Sign in{% endblock %}
+{% block main %}
+<section class="account" aria-labelledby="heading">
+<h1 id="heading">Sign in</h1>
+{% if password_changed %}<p role="status">Your password was changed. Sign in with the new one.</p>{% endif %}
+{% if form.errors %}<p class="error" role="alert">{{ form.errors|join(" ") }}</p>{% endif %}
+{% set username = form.fields.username %}
+{% set password = form.fields.password %}
+<form method="post" action="/accounts/sign-in">
+{{ csrf_input }}
+<input type="hidden" name="next" value="{{ form.fields.next.value }}">
+<label for="username">Username</label>
+<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required value="{{ username.value }}"{{ described("username-error", username.errors) }}>
+{{ errors("username-error", username.errors) }}
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required{{ described("password-error", password.errors) }}>
+{{ errors("password-error", password.errors) }}
+<button>Sign in</button>
+</form>
+{% if can_reset %}<p><a href="/accounts/forgot-password">Forgot your password?</a></p>{% endif %}
+</section>
+{% endblock %}

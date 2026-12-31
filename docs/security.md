@@ -17,7 +17,7 @@ implemented and covered by the tests named; the limitations are real.
 | Control | Test |
 |---|---|
 | Argon2id password hashes, no plaintext, 12-char minimum | `security.rs::passwords_are_stored_as_argon2id`, `account_creation_rules` |
-| Session tokens hashed at rest; HttpOnly/SameSite=Strict cookies; server-side idle + absolute expiry; logout/deactivation | `login_logout_and_session_cookie_attributes`, `sessions_expire_server_side`, `bad_credentials_get_one_generic_answer` |
+| Session tokens hashed at rest; HttpOnly/SameSite=Lax cookies; server-side idle + absolute expiry; logout/deactivation | `login_logout_and_session_cookie_attributes`, `sessions_expire_server_side`, `bad_credentials_get_one_generic_answer` |
 | Every admin endpoint requires a session **and** a staff account (ADR-0021) | `unauthenticated_requests_are_rejected_everywhere` (+ forged cookies), `non_staff_sessions_are_locked_out_of_the_admin_surface` |
 | CSRF token on every unsafe method; Origin check; JSON-only content type | `csrf_is_required_for_every_state_changing_request`, `cross_origin_requests_are_rejected` |
 | Login rate limiting per user and per IP; bounded key memory; fail-closed | `login_is_rate_limited_per_user_and_per_ip`, `huge_usernames_cannot_bloat_the_rate_limiter`, `rate_limit::tests` |
@@ -85,6 +85,24 @@ What it does not do:
 | Redirects after a form stay on the site | `page.rs::redirects_stay_on_this_site` |
 | Security headers on every page and error, 408 and 413 of the base layers included | `pages.rs::malformed_requests_get_an_error_page_with_all_headers` (408: by layer order, not tested) |
 | Templates come from the binary; reading them from disk is opt-in, by known name, and absent from release builds | `web.rs::reloading_reads_known_templates_only`, `a_release_build_cannot_read_templates_from_disk` (needs `--release`) |
+
+### Accounts on public pages (ADR-0029)
+
+`examples/blog/tests/accounts.rs` runs on SQLite and PostgreSQL; the browser flow is `x-accounts.spec.ts`.
+
+| Control | Test |
+|---|---|
+| Unknown, inactive and wrong get one answer; the pages and the admin share one budget of attempts | `unknown_inactive_and_wrong_answers_are_the_same`, `the_pages_and_the_admin_share_one_budget` |
+| No other site can send any of the forms, sign-out included, although the cookie is `SameSite=Lax` | `another_site_cannot_post_any_of_the_forms` |
+| `next` never leads to another site | `sign_in_never_leads_to_another_site` |
+| Two-factor login asks for its code here too, and after a password reset | `two_factor_login_needs_its_code_here_too`, `a_link_does_not_bypass_two_factor_login` |
+| Asking for a link does not tell who has an account; the limits count unknown addresses too | `asking_for_a_link_does_not_tell_who_has_an_account`, `a_mailbox_cannot_be_flooded_and_the_limit_tells_nothing` |
+| Links use the configured address and not the `Host` header, work once, and end with a new password or address | `a_mailed_link_sets_a_new_password_once`, `a_strangers_request_does_not_disable_a_link_but_a_new_password_does`, `two_links_used_together_have_one_winner`, `links_need_an_unambiguous_and_encrypted_base` |
+| Changing the own address needs the password and `If-Match`, and is audited | `the_own_address_needs_the_password_and_the_current_version` |
+| Passwords, tokens and addresses stay out of the log | `accounts_logging.rs` |
+
+`SameSite=Lax` means the cookie arrives with a link from another site. Nothing may therefore change on a `GET`; keep it that way in your
+own routes. Addresses are **not verified**: a wrong one lets a stranger take over the account, so check it before you set it.
 
 ### REST API controls (ADR-0015)
 

@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+caravel-core = { workspace = true, features = ["smtp"] }
 caravel-admin = { workspace = true }
 caravel-cli = { workspace = true }
 caravel-orm = { workspace = true }

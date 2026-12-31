@@ -14,7 +14,7 @@ const NO_FILTERS = { username: '', model: '', event: '', from: '', to: '' }
 /** The framework's events, as suggestions only: applications add their own. */
 const EVENTS = [
   'login', 'login_failed', 'logout', 'create', 'update', 'delete', 'user_created', 'user_updated', 'superuser_created',
-  'permission_granted', 'permission_revoked', 'password_changed', 'password_reset', 'reset_token_created', 'group_created', 'group_updated', 'group_deleted',
+  'permission_granted', 'permission_revoked', 'password_changed', 'password_reset', 'reset_token_created', 'reset_token_requested', 'email_changed', 'group_created', 'group_updated', 'group_deleted',
   'group_permission_granted', 'group_permission_revoked', 'group_joined', 'group_left', 'token_created',
   'token_revoked', 'token_expired_use', 'session_revoked', 'job_retry', 'job_cancel', 'audit_pruned',
 ]

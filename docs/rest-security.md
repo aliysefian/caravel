@@ -34,7 +34,7 @@ the admin's own routes ignore `Authorization` headers (`Authed` stays session-on
 ### The session cookie path
 The admin sets `Path=/admin`, so a browser would never send it to `/api/v1`. To use REST from a browser with the admin session, set
 `AdminConfig::session_cookie_path` to a prefix that covers both (the blog uses `/`). That is an opt-in widening: the cookie
-(`HttpOnly`, `SameSite=Strict`, `Secure` behind a TLS proxy) is then sent on every route of the application, and CSRF protection
+(`HttpOnly`, `SameSite=Lax`, `Secure` behind a TLS proxy) is then sent on every route of the application, and CSRF protection
 for those routes comes from the authenticator, not from path scoping. Non-browser clients do not care about cookie paths.
 
 ## Permission policies
@@ -78,6 +78,6 @@ Write your own by implementing `Permission { allows(&Access) -> bool; describe()
 
 ## What is not protected
 
-Per-endpoint rate limits and explicit-origin CORS are opt-in. The session cookie stays `SameSite=Strict`, so CORS alone
-does not enable cross-site browser credentials. Request size/time limits come from the base layers (1 MiB body is refused
+Per-endpoint rate limits and explicit-origin CORS are opt-in. The session cookie is `SameSite=Lax`, which browsers do not send with
+another site's scripts, so CORS alone does not enable cross-site browser credentials. Request size/time limits come from the base layers (1 MiB body is refused
 with 413; see `caravel_http::BODY_LIMIT_BYTES`).

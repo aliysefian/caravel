@@ -1,6 +1,7 @@
 # ADR-0027: Plugin points with explicit registration
 
-**Status:** Proposed (2026-12-24). Gates task M6-05 in [docs/tasks.md](../tasks.md).
+**Status:** Proposed (2026-12-24). Gates task M6-05 in [docs/tasks.md](../tasks.md). The maintainer decided on 2026-12-31 to wait
+until someone needs plugins, so this authorizes nothing.
 
 ## Context
 

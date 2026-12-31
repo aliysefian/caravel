@@ -576,6 +576,7 @@ dependencies = [
  "axum",
  "caravel-admin",
  "caravel-cli",
+ "caravel-core",
  "caravel-http",
  "caravel-orm",
  "caravel-rest",

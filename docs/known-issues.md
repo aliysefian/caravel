@@ -32,7 +32,7 @@
   depends on neither `admin` nor `auth`. Bearer tokens joined the auth crate in M4-04 and password-reset tokens in
   M4-07, two-factor login in M4-06.
 * **ID model.** Admin models support one auto-increment integer or framework-generated UUID primary key. Composite and
-  application-assigned primary keys are not supported. UUID audit events retain the record in `detail`, but the legacy
+  application-assigned primary keys are not supported, by decision (ADR-0026); [models.md](models.md#primary-keys) has the workaround. UUID audit events retain the record in `detail`, but the legacy
   integer `record_id` column is null.
 * **Feature coverage of fields:** dates, times, UTC date-times, precision-bounded decimals, explicit enums, UUIDs and JSON are
   implemented and pass SQLite and PostgreSQL fixtures. Declarative ranges/regex, custom field validators, model clean hooks and
@@ -84,7 +84,7 @@
   (measured 29 → 23 req/s at 64 connections) while cutting peak RSS 86 → 27 MB; with `CARAVEL_DB_MAX_CONNECTIONS=8` streaming
   is faster again (40 vs 36 req/s) and uses far less memory (43 vs 205 MB). Raise the pool for export-heavy deployments.
 * Account grants are per model and action; the superuser-only UI handles creation, deactivation and grants, while CLI management remains available. Groups (ADR-0020) are managed by the CLI and by the superuser-only admin API/UI; the user screens show direct grants only, not the grants a user receives through groups (the CLI's `permissions --username` shows provenance). Row-level rules are application-supplied (`RowPolicy`). On create, the policy's `on_create` hook sees the caller and the validated editable values and may override them or reject the request; it cannot set primary-key or read-only fields, and on REST it runs only when the resource returns the policy from `ModelResource::row_policy` (scoping stays in `scope`).
-* **`is_staff` is a creation-time decision (ADR-0021).** A non-staff account (the `createuser` default) gets 403 on every `/admin/` route even with a valid session; accounts created through the admin UI or with `createuser --staff` are staff. There is no UI screen or CLI command to flip the flag afterwards — promoting an account means touching the database directly (`UPDATE admin_users SET is_staff = TRUE`), which is deliberately out of band until the identity work of M4 settles. The REST API is unaffected by the flag: `IsAdmin` still means superuser, and `ModelPermissions` still means grants.
+* **`is_staff` is a creation-time decision (ADR-0021).** A non-staff account (the `createuser` default) gets 403 on every `/admin/` route but logout, even with a valid session; accounts created through the admin UI or with `createuser --staff` are staff. There is no UI screen or CLI command to flip the flag afterwards — promoting an account means touching the database directly (`UPDATE admin_users SET is_staff = TRUE`), which is deliberately out of band until the identity work of M4 settles. The REST API is unaffected by the flag: `IsAdmin` still means superuser, and `ModelPermissions` still means grants.
 * **Two-factor login (M4-06) is optional and has gaps.** The secrets are stored in plaintext, because the server needs them and the
   framework manages no keys. It cannot be made mandatory. Only staff can turn it on, since the screens are in the admin. New
   recovery codes need turning it off and on again. Bearer tokens need no code. Someone who knows the password can use up the
@@ -98,7 +98,9 @@
   except for `media/`, databases and logs.
 * **Static files (M5-04)** are sent uncompressed. An address with an old hash is a 404, so in a rolling deployment a page of one
   version can miss its stylesheet when the other version answers.
-* **Password recovery (M4-07) has no UI surface yet.** Reset tokens are issued over the admin API (superusers) and the CLI (`resetpassword`); the exchange endpoint (`POST /admin/api/reset-password`) is public by design. The token is not emailed (accounts have no email address, M5-13): it travels out of band. A token issued while an account is active stays redeemable after deactivation (the account still cannot sign in).
+* **Password recovery.** The admin has no screen to issue a reset token: superusers use the API, or `resetpassword` on the command line, and
+  hand it over themselves. By mail it works on public pages only, and only for accounts with an address. A token stays redeemable
+  after its account is deactivated (the account still cannot sign in).
 * **Email (`caravel_core::mail`, M5-05).** SMTP is tested against an in-process server only. No attachments, custom headers, DKIM or
   connection reuse; addresses are ASCII only. A `Timeout` leaves the outcome unknown, so a retry can deliver twice. An application
   that enables `lettre`'s own `tracing` feature logs the SMTP login at debug level.
@@ -128,7 +130,7 @@
 ## REST framework (`caravel-rest`, ADR-0015)
 
 * **Authentication: the admin's session cookie, or a bearer / API token** (M4-04, ADR-0021). OAuth is not implemented; CORS is
-  opt-in with explicit origins but the session cookie is `SameSite=Strict`, so CORS alone cannot enable cross-site session
+  opt-in with explicit origins but the session cookie is `SameSite=Lax`, so CORS alone cannot enable cross-site session
   authentication. Browser use needs the cookie path widened (`AdminConfig::session_cookie_path`), which sends the cookie to
   every route of the application.
 * **No REST rate limits by default** (the admin login keeps its limiter). Applications can set a per-operation
@@ -155,11 +157,9 @@
 
 ## HTML pages and forms (`caravel-web`)
 
-* **Arriving from another site while signed in.** The session cookie is `SameSite=Strict`, so the first page after an external link
-  is shown as anonymous, and a form sent from it is refused (403) because the cookie is sent then. Moving within the site
-  solves it; reloading does not (task M5-14).
-* **Non-staff accounts cannot sign out:** `/admin/api/logout` answers them 403. It matters more now that they can use public pages
-  (task M5-14). Their session ends when it expires.
+* **Account pages (ADR-0029).** Email addresses are not verified. Reset mails wait in memory: a server that stops loses those not yet
+  sent. Their text is fixed and English. Nobody is told by mail that their password or address was changed. The admin's
+  own login has no "forgot password" link; staff can use the public page. There is no registration.
 * The CSRF token is constant for a session. A proxy that compresses pages with forms could leak it (BREACH): do not compress them.
 * Behind a reverse proxy all visitors share one comment budget in the blog, because the limit uses the peer's address.
 * The blog's page writes comments directly, so a cached comment total in the admin can lag until it expires.

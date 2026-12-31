@@ -11,8 +11,16 @@
 <header>
 <a href="/">Blog</a>
 <nav>
-{% if caller %}<span>Signed in as {{ caller.username }}</span>{% endif %}
 <a href="/admin/">Admin</a>
+{% if caller %}
+<span>Signed in as {{ caller.username }}</span>
+<form method="post" action="/accounts/sign-out">
+{{ csrf_input }}
+<button>Sign out</button>
+</form>
+{% else %}
+<a href="/accounts/sign-in">Sign in</a>
+{% endif %}
 </nav>
 </header>
 <main>

@@ -160,6 +160,8 @@ export interface JobRuns {
 export interface AdminUser {
   id: number
   username: string
+  /** Where password reset links are mailed. */
+  email: string | null
   is_active: boolean
   is_superuser: boolean
   totp_enabled: boolean
@@ -451,12 +453,13 @@ export const api = {
       `"${version}"`,
     ),
   users: () => request<{ results: AdminUser[] }>('GET', '/users'),
-  createUser: (username: string, password: string) => request<AdminUser>('POST', '/users', { username, password }),
+  createUser: (username: string, password: string, email: string | null) =>
+    request<AdminUser>('POST', '/users', { username, password, email }),
   async user(id: number): Promise<{ user: AdminUser; etag: string }> {
     const r = await requestRaw<AdminUser>('GET', `/users/${id}`)
     return { user: r.data, etag: r.etag }
   },
-  updateUser: (id: number, user: Pick<AdminUser, 'is_active' | 'grants'>, etag: string) =>
+  updateUser: (id: number, user: Pick<AdminUser, 'is_active' | 'grants' | 'email'>, etag: string) =>
     request<AdminUser>('PUT', `/users/${id}`, user, etag),
   resetPassword: (id: number, new_password: string, etag: string) =>
     request<void>('PUT', `/users/${id}/password`, { new_password }, etag),
@@ -487,9 +490,12 @@ export const api = {
   },
   /** The ETag comes from the single-session GET (the list endpoint carries none). */
   revokeSession: (id: number, etag: string) => request<void>('DELETE', `/sessions/${id}`, undefined, etag),
-  async account(): Promise<string> {
-    return (await requestRaw<AdminUser>('GET', '/account')).etag
+  async account(): Promise<{ user: AdminUser; etag: string }> {
+    const r = await requestRaw<AdminUser>('GET', '/account')
+    return { user: r.data, etag: r.etag }
   },
+  changeEmail: (current_password: string, email: string | null, etag: string) =>
+    request<void>('PUT', '/account/email', { current_password, email }, etag),
   changePassword: (current_password: string, new_password: string, etag: string) =>
     request<void>('PUT', '/account/password', { current_password, new_password }, etag),
   async totp(): Promise<TotpStatus & { etag: string }> {

@@ -1,6 +1,7 @@
 # ADR-0025: Field-level permissions and time-limited grants
 
-**Status:** Proposed (2026-12-24). Gates task M6-03 in [docs/tasks.md](../tasks.md).
+**Status:** Accepted (2026-12-31) as proposed, **to be built after `v0.1.0`**; nothing of it exists yet. Task M6-03 in
+[docs/tasks.md](../tasks.md). The migration names below are taken by now: the new ones get the next free dates.
 
 ## Context
 
@@ -19,7 +20,7 @@ must enforce the same rules; migrations are explicit files with stable names; ev
 PostgreSQL; no global mutable registries; the `Permissions` load path is the one place every enforcement point
 already flows through (ADR-0020), so anything enforced there is inherited by both surfaces for free.
 
-## Decision (proposed)
+## Decision
 
 ### 1. Time-limited grants: an `expires_at` on grant rows, enforced at load
 
@@ -86,6 +87,8 @@ already flows through (ADR-0020), so anything enforced there is inherited by bot
   own ADR amendment.
 
 ## Open questions for the maintainer
+
+Accepted without changes, so the proposal above applies to each: only writing is restricted, groups are included, and memberships can expire.
 
 1. Is write-side-only field enforcement (v1 scope above) the right cut, or is read-side column hiding required for
    M6-03 to be meaningful?

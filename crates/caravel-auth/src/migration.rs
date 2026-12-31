@@ -33,6 +33,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(CreateAuthTokens),
         Box::new(PasswordResets),
         Box::new(Totp),
+        Box::new(AccountEmail),
     ]
 }
 
@@ -614,5 +615,55 @@ impl MigrationTrait for Totp {
         m.drop_table(Table::drop().table(AuthLoginChallenges::Table).to_owned()).await?;
         m.drop_table(Table::drop().table(AuthTotpRecoveryCodes::Table).to_owned()).await?;
         m.drop_table(Table::drop().table(AuthTotp::Table).to_owned()).await
+    }
+}
+
+// ---- 8: email address of an account -----------------------------------------------------
+
+struct AccountEmail;
+
+impl MigrationName for AccountEmail {
+    fn name(&self) -> &str {
+        "m20260108_000000_caravel_auth_account_email"
+    }
+}
+
+#[derive(DeriveIden)]
+enum AdminUsersEmail {
+    #[sea_orm(iden = "admin_users")]
+    Table,
+    Email,
+}
+
+const EMAIL_INDEX: &str = "uq_admin_users_email";
+
+#[async_trait::async_trait]
+impl MigrationTrait for AccountEmail {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(
+            Table::alter()
+                .table(AdminUsersEmail::Table)
+                .add_column(ColumnDef::new(AdminUsersEmail::Email).string_len(254).null())
+                .to_owned(),
+        )
+        .await?;
+        // Both databases allow any number of accounts without an address.
+        m.create_index(
+            Index::create()
+                .name(EMAIL_INDEX)
+                .table(AdminUsersEmail::Table)
+                .col(AdminUsersEmail::Email)
+                .unique()
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_index(Index::drop().name(EMAIL_INDEX).table(AdminUsersEmail::Table).to_owned()).await?;
+        m.alter_table(
+            Table::alter().table(AdminUsersEmail::Table).drop_column(AdminUsersEmail::Email).to_owned(),
+        )
+        .await
     }
 }

@@ -18,7 +18,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::response::Json;
 use axum::routing::get;
-use caravel_admin::{AdminConfig, AdminSite};
+use caravel_admin::{AdminConfig, AdminSite, PasswordResetMail};
 use caravel_cli::{CliError, DeclaredSchedule, Startup, TaskError, WorkerRuntime};
 use caravel_http::media::{self, LocalStorage, Storage};
 use caravel_http::{RateLimit, RateLimiter, RedisRateLimiter};
@@ -26,7 +26,7 @@ use caravel_orm::SeaAdapter;
 use caravel_rest::{DocsConfig, RestConfig};
 use caravel_tasks::apalis::layers::retry::RetryPolicy;
 use caravel_tasks::apalis::prelude::*;
-use caravel_web::Web;
+use caravel_web::{AccountPages, Web};
 use sea_orm::DatabaseConnection;
 
 use settings::{ApiDocs, BlogSettings};
@@ -62,7 +62,13 @@ pub fn rest_api(
         .unwrap_or_else(|errors| panic!("invalid REST configuration: {errors:?}"))
 }
 
-pub fn router(db: DatabaseConnection, mut config: AdminConfig, settings: &BlogSettings) -> Router {
+/// `reset_mail`: how password reset links are sent ([`BlogSettings::reset_mail`]); without it the blog offers none.
+pub fn router(
+    db: DatabaseConnection,
+    mut config: AdminConfig,
+    settings: &BlogSettings,
+    reset_mail: Option<PasswordResetMail>,
+) -> Router {
     config.session_cookie_path = "/".into();
     // The jobs dashboard (ADR-0023) lives under /admin/api/jobs, behind the admin's session auth.
     let jobs = caravel_tasks::jobs::router(&config, <Blog as caravel_cli::Project>::schedules());
@@ -73,6 +79,14 @@ pub fn router(db: DatabaseConnection, mut config: AdminConfig, settings: &BlogSe
     let static_files = pages::static_files(settings.reload_templates);
     let templates = pages::templates(settings.reload_templates).with_static(&static_files);
     let web = Web::new(templates, Arc::new(site.authenticator()), config.trusted_origins.clone());
+    // Sign-in, sign-out and password recovery for every account, on the blog's own pages (ADR-0029).
+    let mut accounts = site.accounts().expect("the session cookie path is /");
+    if let Some(mail) = reset_mail {
+        accounts = accounts.with_password_reset(mail);
+    }
+    let account_pages = AccountPages::new(web.clone(), Arc::new(accounts))
+        .router()
+        .unwrap_or_else(|e| panic!("invalid template: {e}"));
     // The admin router carries the framework's base layers (tracing, limits,
     // security headers); the application's own routes must opt in explicitly.
     let public = caravel_http::apply_base_layers(
@@ -80,6 +94,7 @@ pub fn router(db: DatabaseConnection, mut config: AdminConfig, settings: &BlogSe
             .route("/api/posts", get(published_posts))
             .with_state(db.clone())
             .merge(pages::router(db, web, comment_limiter(&config)))
+            .merge(account_pages)
             .merge(static_files.router())
             // Covers are part of public pages. Attachments are not listed: they need a permission.
             .merge(media::public_router(MEDIA_URL, media.clone(), &[("posts", "cover")])),
@@ -133,7 +148,8 @@ impl caravel_cli::Project for Blog {
     /// has no way to receive them). `runserver` and `worker` stop here, with the reason, when a setting is wrong.
     fn startup() -> Result<Startup, CliError> {
         let settings = BlogSettings::load()?;
-        Ok(Startup::of::<Self>().with_router(move |db, config| router(db, config, &settings)))
+        let mail = settings.reset_mail().map_err(CliError::Input)?;
+        Ok(Startup::of::<Self>().with_router(move |db, config| router(db, config, &settings, mail)))
     }
 
     /// `blog openapi export`: built from the same registrations as the running API, with no database.

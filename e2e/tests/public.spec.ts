@@ -110,7 +110,7 @@ test('a signed-in visitor comments under the username with the CSRF token of the
   await expect(page.getByRole('listitem').filter({ hasText: 'From the admin' })).toContainText('e2e-admin (signed in)')
 
   // Without the hidden field the server refuses.
-  await page.locator('input[name=csrf_token]').evaluate((el) => el.remove())
+  await page.locator('main input[name=csrf_token]').evaluate((el) => el.remove())
   await page.getByRole('textbox', { name: 'Comment' }).fill('Forged')
   await page.getByRole('button', { name: 'Send comment' }).click()
   await expect(page.getByRole('heading', { name: 'Forbidden' })).toBeVisible()

@@ -8,6 +8,20 @@ releases begin.
 
 Nothing has been released. Everything below is on `main`.
 
+### Added — accounts on public pages, password recovery by email (2026-12-31)
+
+* M5-14: `caravel_web::AccountPages` and `AdminSite::accounts()` give an application sign-in and sign-out pages for every account, staff or
+  not, with two-factor login. Attempts share the admin's limits. New trait: `caravel_http::Accounts` (ADR-0029).
+* M5-13: accounts have an optional email address (admin, `PUT /admin/api/account/email`, `--email` and `setemail` on the command
+  line). With a mail server configured, `/accounts/forgot-password` mails a link that works once, for an hour.
+* **Changed:** the session cookie is `SameSite=Lax` instead of `Strict`, so people who arrive through a link stay signed in. Check that no
+  `GET` route of yours changes anything.
+* **Changed:** `POST /admin/api/logout` works for accounts without `is_staff`. A new password or address ends outstanding reset links.
+  The trace span of the base layers no longer contains the query string.
+* Run `migrate` before the new binary (`m20260108_000000_caravel_auth_account_email`).
+* **Blog example:** `router` takes an `Option<PasswordResetMail>`; new settings `BLOG_PUBLIC_URL` and `BLOG_SMTP__*`.
+* M6-04: composite and application-assigned primary keys are documented as not supported, with the workaround (ADR-0026).
+
 ### Fixed (2026-12-30)
 
 * `caravel new` on Windows wrote the framework's path with backslashes into `Cargo.toml`, which Cargo cannot read.

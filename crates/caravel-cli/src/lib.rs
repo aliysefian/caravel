@@ -197,6 +197,9 @@ pub enum Command {
     Createsuperuser {
         #[arg(long)]
         username: String,
+        /// Where password reset links may be mailed.
+        #[arg(long)]
+        email: Option<String>,
     },
     /// Create a restricted account that can do nothing until `grant`ed permissions.
     Createuser {
@@ -205,6 +208,21 @@ pub enum Command {
         /// Allow signing in to `/admin/` (without it the account gets 403 on every admin route).
         #[arg(long)]
         staff: bool,
+        /// Where password reset links may be mailed.
+        #[arg(long)]
+        email: Option<String>,
+    },
+    /// Set or remove an account's email address, where password reset links
+    /// are mailed. Links that were already sent stop working.
+    #[command(group(clap::ArgGroup::new("address").required(true)))]
+    Setemail {
+        #[arg(long)]
+        username: String,
+        #[arg(long, group = "address")]
+        email: Option<String>,
+        /// Remove the address.
+        #[arg(long, group = "address")]
+        clear: bool,
     },
     /// Grant a user actions on a model: `--actions view,add,change,delete` or `all`.
     Grant {

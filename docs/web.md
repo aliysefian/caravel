@@ -298,6 +298,55 @@ characters) is a 400, so it is safe with a `next` parameter.
   `trusted_origins`, or when `Sec-Fetch-Site` says that another site sent it.
 * **Bearer token.** No CSRF check, as in REST: a browser does not add that header by itself.
 
+## Sign-in, sign-out and forgotten passwords
+
+`AccountPages` gives every account, staff or not, these pages. You write the templates; the blog's are in
+`examples/blog/templates/accounts/`. Design: [ADR-0029](adr/0029-accounts-on-public-pages.md).
+
+```rust,ignore
+config.session_cookie_path = "/".into();        // before AdminSite::new: the cookie must reach your pages
+// ... site, web ...
+let accounts = site.accounts()?;                // the admin's accounts, limits and audit log
+let account_pages = AccountPages::new(web.clone(), Arc::new(accounts)).home("/").router()?;
+let public = apply_base_layers(Router::new().merge(pages).merge(account_pages));
+```
+
+| Path | Template | Besides `csrf_input` it gets |
+|---|---|---|
+| `/accounts/sign-in` | `accounts/sign_in.html` | `form` (`username`, `password`, `next`), `password_changed`, `can_reset` |
+| `/accounts/code` | `accounts/code.html` | `form` (`pending`, `code`, `next`): the second step of two-factor login |
+| `/accounts/sign-out` | none | takes only `POST` |
+| `/accounts/forgot-password` | `accounts/forgot_password.html` | `form` (`email`), `sent`; only when mail is set up |
+| `/accounts/reset-password` | `accounts/reset_password.html` | `form` (`token`, `password`, `password_again`) |
+
+Every form is a `POST` to its own path with `{{ csrf_input }}`; send `pending`, `next` and `token` back in hidden fields. A missing
+template stops the server at start-up.
+
+Link to `/accounts/sign-in?next=/posts/3` to bring people back to where they were; anything but a path on this site is ignored. Signing out
+is a form, never a link:
+
+```html
+<form method="post" action="/accounts/sign-out">{{ csrf_input }}<button>Sign out</button></form>
+```
+
+Attempts are limited together with the admin's login, so behind a reverse proxy the limit per address counts all visitors as
+one: raise `AdminConfig::login_attempts_per_ip` and limit at the proxy.
+
+### Forgotten passwords
+
+Accounts may have an email address, set in the admin, by the owner (*Email address* in the admin's sidebar) or with
+`setemail` on the [command line](cli.md). It is **not verified**, and whoever reads mail at that address can take over the account.
+
+```rust,ignore
+let mail = PasswordResetMail::new(mailer, Mailbox::named("Blog", "noreply@example.com")?, "https://www.example.com")?;
+let accounts = site.accounts()?.with_password_reset(mail);      // `mailer`: see email.md
+```
+
+The last argument is the address of your site; links are made from it and never from the request. A link works once, for an hour. The page
+answers the same whether or not an account has the address, and an address can be asked for only as often as a login can fail
+(5 times in 15 minutes by default). A mail that cannot be sent is an error in the server's log and nowhere else, so
+watch for `a password reset mail was not sent`.
+
 ## Public forms
 
 A form that anyone may send needs a limit. The blog calls `caravel_http::RateLimit` with the peer's address before it does
@@ -307,9 +356,10 @@ share the proxy's address and so one budget; limit there instead, or raise it.
 ## Not included
 
 Forms with files (the admin and REST do take uploads: [media.md](media.md)), a derive for forms, CSRF tokens for anonymous visitors, compression and range requests for static files,
-custom template filters, translations. The session cookie is `SameSite=Strict`: a visitor who is signed in and arrives through
-a link on another site sees the page as anonymous on that first request, and a form sent from that page is refused (403)
-because the browser does send the cookie then. Opening the page again from within the site solves it.
+custom template filters, translations, registration.
+
+The session cookie is `SameSite=Lax`: browsers send it when a visitor follows a link from another site, but not with another site's forms
+or scripts. A `GET` handler must therefore never change anything.
 
 The CSRF token is the same for the whole session and appears in the page. If a proxy compresses pages that also repeat
 visitors' input, the token's bytes can leak through the response size (BREACH): do not compress HTML with forms.

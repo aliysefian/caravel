@@ -7,13 +7,15 @@
 //! created it. Tokens are short-lived ([`RESET_TTL_SECS`]), **single use**
 //! (claiming one is an atomic conditional update, so concurrent exchanges of
 //! the same token leave exactly one winner) and superseded by the next
-//! issuance for the same account: only the newest outstanding token is
-//! redeemable.
+//! issuance for the same account by an administrator: only the newest
+//! outstanding token is redeemable. A token mailed on request ([`add_reset`])
+//! supersedes nothing, because anyone can ask for one. A changed password or
+//! email address ends them all ([`revoke_outstanding`]).
 //!
 //! The exchange endpoint (public, rate-limited, CSRF-free because it carries
 //! no ambient credential) lives in `caravel-admin`, which owns the `/admin/`
-//! surface; this crate owns the table and the storage primitives. The
-//! token is not emailed: accounts have no email address (M5-13).
+//! surface, together with the mail (ADR-0029); this crate owns the table and
+//! the storage primitives.
 
 use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
@@ -53,16 +55,26 @@ impl ActiveModelBehavior for ActiveModel {}
 /// supersedes the account's outstanding tokens (unused and unexpired): only
 /// the newest is redeemable, the way Django invalidates older reset tokens.
 pub async fn create_reset(db: &impl ConnectionTrait, user_id: i32) -> Result<(Model, String), ResetError> {
-    let secret = crate::tokens::generate_secret();
-    let presented = format!("cr_{secret}");
-    let t = crate::auth::now();
+    revoke_outstanding(db, user_id).await?;
+    add_reset(db, user_id).await
+}
+
+/// End the account's unused tokens.
+pub async fn revoke_outstanding(db: &impl ConnectionTrait, user_id: i32) -> Result<(), DbErr> {
     Entity::delete_many()
         .filter(Column::UserId.eq(user_id))
         .filter(Column::UsedAt.is_null())
-        .filter(Column::ExpiresAt.gt(t))
         .exec(db)
         .await
-        .map_err(ResetError::Db)?;
+        .map(|_| ())
+}
+
+/// Issue a token without ending the others. For requests that anyone can make: a stranger who asks for a link must not
+/// be able to disable the one the owner is about to use.
+pub async fn add_reset(db: &impl ConnectionTrait, user_id: i32) -> Result<(Model, String), ResetError> {
+    let secret = crate::tokens::generate_secret();
+    let presented = format!("cr_{secret}");
+    let t = crate::auth::now();
     let row = ActiveModel {
         user_id: Set(user_id),
         token_hash: Set(crate::auth::hash_token(&presented)),

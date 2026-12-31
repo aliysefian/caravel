@@ -13,7 +13,7 @@ export function PasswordDialog({ onClose }: { onClose: () => void }) {
   const [pending, setPending] = useState(false)
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setPending(true); setError('')
-    try { await api.changePassword(current, next, await api.account()); onClose() }
+    try { await api.changePassword(current, next, (await api.account()).etag); onClose() }
     catch (err) { setError(err instanceof Error ? err.message : 'Could not change password.') }
     finally { setPending(false) }
   }

@@ -10,7 +10,7 @@
 | `src/post.rs` | `Post` model: `id` (auto-increment), `title` (≤ 200), `content` (text), `published` (bool) |
 | `src/note.rs` | `Note` model: the row-level permissions demo (ADR-0020) — `owner_id` + owner-only `NoteOwnerPolicy` |
 | `src/comment.rs` | `Comment` model: visitors' comments on a post, plain text; in the admin for moderation, not in REST |
-| `src/pages.rs`, `templates/`, `static/`, `build.rs` | the public front end ([web.md](web.md)): index, post page, comment form |
+| `src/pages.rs`, `templates/`, `static/`, `build.rs` | the public front end ([web.md](web.md)): index, post page, comment form, and the account pages' templates (`templates/accounts/`) |
 | `src/migrator/m20260101_000001_create_post.rs` | explicit migration creating `blog_posts` |
 | `src/migrator/m20260104_000000_create_note.rs` | explicit migration creating `blog_notes` |
 | `src/migrator/m20261227_000000_create_comment.rs` | explicit migration creating `blog_comments` (deleted with their post) |
@@ -34,11 +34,13 @@ published posts in the audit log), run by `blog worker` and covered by `tests/jo
 | `GET /` | the 25 newest published posts |
 | `GET /posts/{id}` | a published post, its 100 newest comments and the comment form; anything else is one and the same 404 |
 | `POST /posts/{id}/comments` | stores the comment and redirects (303) to the post; mistakes are a 422 with the form filled in |
+| `/accounts/sign-in`, `/accounts/sign-out`, `/accounts/reset-password` | for every account, staff or not ([web.md](web.md#sign-in-sign-out-and-forgotten-passwords)) |
+| `/accounts/forgot-password` | mails a reset link; exists only with a mail server ([configuration.md](configuration.md)) |
 | `GET /static/...` | the stylesheet and the icon, under names with a content hash ([web.md](web.md#static-files)) |
 
 Anonymous visitors give a name; signed-in ones comment under their username, which the page marks "(signed in)". An address
 may send 10 comments a minute (shared through Redis with `--redis-url`). `BLOG_RELOAD_TEMPLATES=true` re-reads the templates and
-static files from disk in debug builds. Tested by `examples/blog/tests/pages.rs`, `tests/security.rs` and `e2e/tests/public.spec.ts`.
+static files from disk in debug builds. Tested by `examples/blog/tests/pages.rs`, `tests/accounts.rs`, `tests/security.rs`, `e2e/tests/public.spec.ts` and `x-accounts.spec.ts`.
 
 ## The JSON endpoint and the admin API
 
@@ -74,7 +76,7 @@ Laid out like a Django app. Guide: [rest-framework.md](rest-framework.md).
 | `src/rest/views.rs` | `PostResource` (`ModelResource`: explicit mappings, `scope` = published-only unless the caller holds `view`), `NoteResource` (default `ModelPermissions`, owner-only `scope`), the `publish` action, and the function-based `summary` view |
 | `src/rest/urls.rs` | `RestRouter` registration: the ViewSet with its action, and `summary` in a nested router at `/blog` |
 | `src/lib.rs` | `rest_api(site, docs)` builds the API from `site.authenticator()`/`site.audit_sink()`; `router()` merges it next to the admin and sets `session_cookie_path = "/"`; `Project::startup` loads the settings and gives them to `router()` |
-| `src/settings.rs` | `BlogSettings`: `api_docs`, `reload_templates` and `media_dir`, from `BLOG_*` variables or `blog.toml` ([settings.md](settings.md)) |
+| `src/settings.rs` | `BlogSettings`: `api_docs`, `reload_templates`, `media_dir`, `public_url` and `smtp`, from `BLOG_*` variables or `blog.toml` ([settings.md](settings.md)) |
 
 Endpoints (all JSON; errors are Problem Details; writes need the admin session cookie, `X-CSRF-Token` and, for existing objects, `If-Match`):
 

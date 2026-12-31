@@ -1,0 +1,4 @@
+{% macro errors(id, messages) %}
+{% if messages %}<p class="error" id="{{ id }}">{{ messages|join(" ") }}</p>{% endif %}
+{% endmacro %}
+{% macro described(id, messages) %}{% if messages %} aria-invalid="true" aria-describedby="{{ id }}"{% endif %}{% endmacro %}

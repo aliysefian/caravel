@@ -752,6 +752,13 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["current_password","new_password"],"properties":{"current_password":{"type":"string","format":"password"},"new_password":{"type":"string","format":"password"}}}}}},
         "responses": {"204":{"description":"Password changed; other sessions revoked"},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}
     }}));
+    paths.insert("/account/email".into(), json!({ "put": {
+        "tags": ["Authentication"], "operationId": "change_email", "summary": "Set or remove your email address",
+        "description": "Password reset links are mailed to this address, so the change needs the password. Links that were already sent stop working.",
+        "security": security(), "parameters": [param_ref("CsrfToken"),param_ref("IfMatch")],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["current_password","email"],"properties":{"current_password":{"type":"string","format":"password"},"email":{"type":"string","nullable":true,"format":"email"}}}}}},
+        "responses": {"204":{"description":"Address changed"},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}
+    }}));
     paths.insert(
         "/models".into(),
         json!({ "get": { "tags": ["Authentication"], "operationId": "models_list", "summary": "Discover models",
@@ -780,14 +787,14 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
             "get": {"tags":["Accounts"],"operationId":"users_list","summary":"List accounts","security":security(),
                 "responses":{"200":{"description":"Accounts","content":{"application/json":{"schema":{"type":"object","properties":{"results":{"type":"array","items":{"$ref":"#/components/schemas/Account"}}}}}}},"401":r("Unauthorized"),"403":r("Forbidden")}},
             "post": {"tags":["Accounts"],"operationId":"users_create","summary":"Create a restricted account","security":security(),"parameters":[param_ref("CsrfToken")],
-                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["username","password"],"properties":{"username":{"type":"string"},"password":{"type":"string","format":"password"}}}}}},
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["username","password"],"properties":{"username":{"type":"string"},"password":{"type":"string","format":"password"},"email":{"type":"string","nullable":true,"format":"email"}}}}}},
                 "responses":{"201":{"description":"Created account","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Account"}}}},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden")}}
         }));
         paths.insert("/users/{id}".into(), json!({
             "get":{"tags":["Accounts"],"operationId":"users_get","summary":"Get account and ETag","security":security(),"parameters":[param_ref("Id")],
                 "responses":{"200":{"description":"Account","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Account"}}}},"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound")}},
-            "put":{"tags":["Accounts"],"operationId":"users_update","summary":"Set active status and model grants","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
-                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["is_active","grants"],"properties":{"is_active":{"type":"boolean"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}}}},
+            "put":{"tags":["Accounts"],"operationId":"users_update","summary":"Set active status, model grants and email address","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["is_active","grants"],"properties":{"is_active":{"type":"boolean"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}},"email":{"type":"string","nullable":true,"format":"email","description":"Left out: unchanged. `null`: removed."}}}}}},
                 "responses":{"200":{"description":"Updated account","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Account"}}}},"400":r("BadRequest"),"401":r("Unauthorized"),"403":r("Forbidden"),"404":r("NotFound"),"412":r("PreconditionFailed"),"428":r("PreconditionRequired")}}
         }));
         paths.insert("/users/{id}/password".into(),json!({"put":{"tags":["Accounts"],"operationId":"users_reset_password","summary":"Reset account password","security":security(),"parameters":[param_ref("Id"),param_ref("CsrfToken"),param_ref("IfMatch")],
@@ -868,7 +875,7 @@ pub fn document(models: &[&ModelMeta], perms: &Permissions, version: &str) -> Va
     all_schemas.insert("Group".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}},"members":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"}}}}}}));
     all_schemas.insert("Token".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"user_id":{"type":"integer"},"name":{"type":"string"},"prefix":{"type":"string","description":"First 8 characters of the secret: a lookup hint, not a credential"},"created_at":{"type":"integer"},"expires_at":{"type":"integer"},"last_used_at":{"type":"integer","nullable":true},"revoked_at":{"type":"integer","nullable":true}}}));
     all_schemas.insert("UserSession".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"created_at":{"type":"integer"},"last_seen_at":{"type":"integer"},"expires_at":{"type":"integer"},"current":{"type":"boolean","description":"True for the session the calling request authenticated with"}}}));
-    all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"totp_enabled":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
+    all_schemas.insert("Account".into(),json!({"type":"object","properties":{"id":{"type":"integer"},"username":{"type":"string"},"email":{"type":"string","nullable":true,"description":"Where password reset links are mailed"},"is_active":{"type":"boolean"},"is_superuser":{"type":"boolean"},"totp_enabled":{"type":"boolean"},"created_at":{"type":"integer"},"grants":{"type":"array","items":{"$ref":"#/components/schemas/Grant"}}}}));
     let mut model_meta_schema = json!({
         "type": "object", "properties": {
             "name": { "type": "string" }, "slug": { "type": "string" }, "verbose_name": { "type": "string" }, "verbose_name_plural": { "type": "string" },

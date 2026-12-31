@@ -114,8 +114,35 @@ pub(crate) async fn execute<P: Project>(cli: Cli) -> Result<(), CliError> {
             Ok(())
         }
         Command::Openapi { .. } => unreachable!("handled before connecting"),
-        Command::Createsuperuser { username } => create(&db, &username, true, true).await,
-        Command::Createuser { username, staff } => create(&db, &username, false, staff).await,
+        Command::Createsuperuser { username, email } => {
+            create(&db, &username, email.as_deref(), true, true).await
+        }
+        Command::Createuser { username, staff, email } => {
+            create(&db, &username, email.as_deref(), false, staff).await
+        }
+        Command::Setemail { username, email, clear: _ } => {
+            let owner = find_user(&db, &username)
+                .await?
+                .ok_or_else(|| CliError::Input(format!("unknown user '{username}'")))?;
+            let txn = db.begin().await?;
+            let email = auth::set_email(&txn, owner.id, email.as_deref()).await?;
+            txn.commit().await?;
+            let detail = serde_json::json!({ "username": username, "before": owner.email, "after": email });
+            audit::record(
+                &db,
+                Actor { user_id: None, username: "cli" },
+                "email_changed",
+                None,
+                Some(i64::from(owner.id)),
+                Some(detail),
+            )
+            .await;
+            match email {
+                Some(email) => println!("Email address of '{username}' set to {email}."),
+                None => println!("Email address of '{username}' removed."),
+            }
+            Ok(())
+        }
         Command::Grant { username, model, actions } => {
             let actions = parse_actions(&actions)?;
             check_model::<P>(&db, &model)?;
@@ -401,11 +428,20 @@ fn read_password() -> Result<String, CliError> {
 async fn create(
     db: &DatabaseConnection,
     username: &str,
+    email: Option<&str>,
     superuser: bool,
     staff: bool,
 ) -> Result<(), CliError> {
+    // Before the password is asked for.
+    email.map(auth::normalize_email).transpose()?;
     let password = read_password()?;
-    auth::create_user(db, username, &password, superuser, staff).await?;
+    let txn = db.begin().await?;
+    auth::create_user(&txn, username, &password, superuser, staff).await?;
+    if email.is_some() {
+        let owner = find_user(&txn, username).await?.ok_or(auth::AuthError::NoSuchUser)?;
+        auth::set_email(&txn, owner.id, email).await?;
+    }
+    txn.commit().await?;
     let event = if superuser { "superuser_created" } else { "user_created" };
     audit::record(
         db,
@@ -449,7 +485,10 @@ async fn token_audit(db: &DatabaseConnection, event: &str, detail: serde_json::V
 
 /// An existing account, or `None`: the token commands refuse unknown owners,
 /// the same rule the admin API applies server-side.
-async fn find_user(db: &DatabaseConnection, username: &str) -> Result<Option<auth::user::Model>, CliError> {
+async fn find_user(
+    db: &impl sea_orm::ConnectionTrait,
+    username: &str,
+) -> Result<Option<auth::user::Model>, CliError> {
     Ok(auth::user::Entity::find().filter(auth::user::Column::Username.eq(username)).one(db).await?)
 }
 

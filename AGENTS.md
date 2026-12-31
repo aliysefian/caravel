@@ -19,8 +19,8 @@ Guidance for AI agents and human contributors.
 * **Don't claim what isn't tested.** Update `docs/known-issues.md` instead of hiding a limitation. Never publish
   benchmark numbers that weren't measured with `bench/run.sh`, and never claim speedups without that evidence.
 * Don't expand scope beyond the vertical slice without approval (see `docs/roadmap.md`; the task backlog with IDs is
-  `docs/tasks.md`). ADR-0021…0024 and ADR-0028 are Accepted; ADR-0025…0027 are **Proposed**: a Proposed ADR authorizes nothing until its
-  status says Accepted.
+  `docs/tasks.md`). ADR-0021…0026, ADR-0028 and ADR-0029 are Accepted, but ADR-0025 is to be built only after `v0.1.0`; ADR-0027 is **Proposed**: a
+  Proposed ADR authorizes nothing until its status says Accepted.
 
 ## Commands
 

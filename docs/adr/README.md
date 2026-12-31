@@ -29,10 +29,11 @@ Status is one of **Accepted**, **Superseded**, or **Proposed** (not yet implemen
 | [0022](0022-release-and-publication.md) | Release and publication process | Accepted |
 | [0023](0023-scheduler-and-jobs-dashboard.md) | Cron-style schedules and a jobs dashboard | Accepted |
 | [0024](0024-templates-and-forms.md) | Templates and forms outside the admin (`caravel-web`) | Accepted |
-| [0025](0025-field-permissions-and-time-limited-grants.md) | Field-level permissions and time-limited grants | Proposed |
-| [0026](0026-composite-and-app-assigned-primary-keys.md) | Composite and application-assigned primary keys | Proposed |
-| [0027](0027-plugin-points.md) | Plugin points with explicit registration | Proposed |
+| [0025](0025-field-permissions-and-time-limited-grants.md) | Field-level permissions and time-limited grants | Accepted, not built yet (after `v0.1.0`) |
+| [0026](0026-composite-and-app-assigned-primary-keys.md) | Composite and application-assigned primary keys: not supported | Accepted |
+| [0027](0027-plugin-points.md) | Plugin points with explicit registration | Proposed (waits for someone who needs it) |
 | [0028](0028-media-files-and-uploads.md) | Media files, image and file fields, and uploads | Accepted |
+| [0029](0029-accounts-on-public-pages.md) | Accounts on public pages and password recovery by email | Accepted |
 
 Proposed records are preparation for the milestones in [../roadmap.md](../roadmap.md); the tasks they gate are listed in
 [../tasks.md](../tasks.md). A Proposed ADR authorizes nothing: it becomes Accepted only after review and approval.

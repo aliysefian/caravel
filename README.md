@@ -40,7 +40,8 @@ pub struct Model {
   one registration, pluggable pagination with allowlisted filter/order/search and related expansion, RFC 9457 Problem Details, the admin's sessions/grants/audit/ETags,
   embedded Swagger UI at `/docs` (no CDN, no Node)
 * **HTML pages and forms** (`caravel-web`, [guide](docs/web.md)): embedded, autoescaped MiniJinja templates, static files under content-hashed names, hand-written typed forms with the
-  session's CSRF token, field errors and re-display; the blog has a public index, post pages and a comment form
+  session's CSRF token, field errors and re-display; the blog has a public index, post pages and a comment form;
+  ready-made logic for sign-in, sign-out and password recovery by email on your own pages
 * **Files and images** ([guide](docs/media.md)): upload fields in the admin and REST with a file picker in Swagger UI, checked by content and
   size, kept in a media directory or your own storage; optional **two-factor login** for accounts
 * **SQLite and PostgreSQL** (chosen from the URL; tested on PostgreSQL 16, 17 and 18), explicit migrations (`migrate`) and
@@ -51,8 +52,8 @@ pub struct Model {
 The full list, with the test that backs each line, is in [docs/features.md](docs/features.md).
 
 **Not implemented** (proposed or deliberately deferred; see [docs/roadmap.md](docs/roadmap.md) and the task list in
-[docs/tasks.md](docs/tasks.md)): account recovery by email, MySQL,
-translations, a plugin system, and publication to crates.io.
+[docs/tasks.md](docs/tasks.md)): MySQL, translations,
+permissions per field, a plugin system, and publication to crates.io.
 DTO/ViewSet derive macros are rejected for now by ADR-0016. Read [docs/security.md](docs/security.md) and
 [docs/known-issues.md](docs/known-issues.md) before exposing anything.
 

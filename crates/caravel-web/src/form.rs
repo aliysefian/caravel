@@ -127,6 +127,14 @@ impl FormView {
         Self { fields: T::FIELDS.iter().map(|f| (f.name, FieldView::default())).collect(), errors: vec![] }
     }
 
+    /// Fill in a declared field, for example a hidden one or a suggestion. A name the form does not declare is ignored.
+    pub fn with_value(mut self, name: &str, value: impl Into<String>) -> Self {
+        if let Some(field) = self.fields.get_mut(name) {
+            field.value = value.into();
+        }
+        self
+    }
+
     /// Add messages: next to their field if the form declares it, otherwise to `form.errors`.
     pub fn with_errors(mut self, errors: &ValidationErrors) -> Self {
         for name in errors.fields() {

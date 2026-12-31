@@ -1,9 +1,9 @@
 //! Single-use password reset tokens over HTTP (M4-07): a superuser issues a
 //! short-lived credential for an account (`POST /admin/api/password-resets`),
 //! and the account owner redeems it exactly once
-//! (`POST /admin/api/reset-password`). The token is not emailed (accounts
-//! have no email address): it travels out of band (the administrator
-//! tells the owner, e.g. through the CLI output or the admin UI response).
+//! (`POST /admin/api/reset-password`, or a page: [`crate::AdminAccounts`]). A
+//! token issued here travels out of band: the administrator tells the owner.
+//! Tokens that owners request themselves are mailed (`public_accounts`).
 //!
 //! The issuance route sits behind the [`Authed`](crate::Authed) extractor and
 //! the superuser check, like every admin write. The exchange route is public
@@ -11,19 +11,21 @@
 //! `Origin` check (the login handler's precedent) and a per-address rate
 //! limit. CSRF does not apply: an exchange carries no ambient credential.
 //! Every write shares its transaction with its audit row (ADR-0018).
+use std::net::IpAddr;
+
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use caravel_http::{ApiError, ApiJson};
+use caravel_http::{ApiError, ApiJson, PasswordResetError};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect,
     TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::api::ClientIp;
+use crate::api::{ClientIp, check_budget, ip_key};
 use crate::audit::{self, Actor};
 use crate::auth::{self, session, user};
 use crate::resets;
@@ -53,16 +55,6 @@ fn actor(auth: &Authed) -> Actor<'_> {
     Actor { user_id: Some(auth.user.id), username: &auth.user.username }
 }
 
-/// One generic answer for unknown, expired and already-used tokens: the
-/// exchange is not an oracle for which part of a credential failed.
-fn invalid_token() -> ApiError {
-    ApiError::BadRequest("Invalid or expired reset token.".into())
-}
-
-fn invalid(e: auth::AuthError) -> ApiError {
-    ApiError::BadRequest(e.to_string())
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewReset {
@@ -81,12 +73,7 @@ async fn issue(
     ApiJson(body): ApiJson<NewReset>,
 ) -> Result<Response, ApiError> {
     superuser(&auth)?;
-    let ip_key = format!("reset:issue:{}", ip.map_or_else(|| "unknown".to_owned(), |ip| ip.to_string()));
-    state
-        .reset_limiter
-        .check(&ip_key)
-        .await
-        .map_err(|retry| ApiError::TooManyRequests { retry_after_secs: retry.as_secs().max(1) })?;
+    check_budget(&*state.reset_limiter, &ip_key("reset:issue", ip)).await?;
 
     // A reset token is only meaningful for an account that can sign in, so
     // issuance requires an active account (the CLI applies the same rule).
@@ -133,10 +120,6 @@ struct ResetBody {
     new_password: String,
 }
 
-/// Redeem a reset token: the account's password is replaced, every session of
-/// the account is destroyed (the password-change precedent), and the token is
-/// claimed atomically — concurrent exchanges of the same token leave exactly
-/// one winner.
 async fn exchange(
     State(state): State<AdminState>,
     headers: HeaderMap,
@@ -146,40 +129,62 @@ async fn exchange(
     if !caravel_http::origin_allowed(&headers, &state.config.trusted_origins) {
         return Err(ApiError::Forbidden("Cross-origin request rejected."));
     }
-    let ip_key = format!("reset:exchange:{}", ip.map_or_else(|| "unknown".to_owned(), |ip| ip.to_string()));
-    state
-        .reset_limiter
-        .check(&ip_key)
-        .await
-        .map_err(|retry| ApiError::TooManyRequests { retry_after_secs: retry.as_secs().max(1) })?;
+    redeem(&state, ip, &body.token, body.new_password).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Redeem a reset token, for the admin's API and for public pages: the account's
+/// password is replaced, its sessions and its other reset tokens end, and the
+/// token is claimed atomically — concurrent exchanges of the same token leave
+/// exactly one winner. Unknown, expired and used tokens get one answer: this is
+/// not an oracle for which part of a credential failed. The caller has refused
+/// cross-origin requests.
+pub(crate) async fn redeem(
+    state: &AdminState,
+    ip: Option<IpAddr>,
+    token: &str,
+    new_password: String,
+) -> Result<(), PasswordResetError> {
+    let ip_key = ip_key("reset:exchange", ip);
+    check_budget(&*state.reset_limiter, &ip_key).await?;
 
     // The hash comparison is the authority: any malformed or forged token
     // simply finds nothing, with the same generic answer as an expired one.
-    let Some(reset) = resets::find_by_presented(&state.db, &body.token).await.map_err(internal)? else {
-        return Err(invalid_token());
-    };
-    let user_id = reset.user_id;
-    let user = user::Entity::find_by_id(user_id).one(&state.db).await.map_err(internal)?;
-    let Some(user) = user else {
-        return Err(invalid_token());
-    };
-    let username = user.username.clone();
+    let reset = resets::find_by_presented(&state.db, token)
+        .await
+        .map_err(internal)?
+        .ok_or(PasswordResetError::InvalidToken)?;
+    let user = user::Entity::find_by_id(reset.user_id)
+        .one(&state.db)
+        .await
+        .map_err(internal)?
+        .ok_or(PasswordResetError::InvalidToken)?;
     // Server-side validation is the authority, and a rejected password does not
     // consume the token: validate before claiming.
-    auth::validate_new_password(&username, &body.new_password).map_err(invalid)?;
-    let hashed = tokio::task::spawn_blocking(move || auth::hash_password(&body.new_password))
+    auth::validate_new_password(&user.username, &new_password)
+        .map_err(|e| PasswordResetError::Password(e.to_string()))?;
+    let hashed = tokio::task::spawn_blocking(move || auth::hash_password(&new_password))
         .await
         .map_err(internal)?
         .map_err(internal)?;
 
     let txn = state.db.begin().await.map_err(internal)?;
+    // Two tokens of one account wait for each other here rather than on each other's rows (PostgreSQL).
+    let user = user::Entity::find_by_id(user.id)
+        .lock_exclusive()
+        .one(&txn)
+        .await
+        .map_err(internal)?
+        .ok_or(PasswordResetError::InvalidToken)?;
     // The conditional update is the single-use guarantee (both databases).
     if !resets::claim_reset(&txn, reset.id).await.map_err(internal)? {
-        return Err(invalid_token());
+        return Err(PasswordResetError::InvalidToken);
     }
+    let (user_id, username) = (user.id, user.username.clone());
     let mut active = user.into_active_model();
     active.password_hash = Set(hashed);
     active.update(&txn).await.map_err(internal)?;
+    resets::revoke_outstanding(&txn, user_id).await.map_err(internal)?;
     // A password change forces re-login everywhere (the `change_secret` precedent).
     session::Entity::delete_many()
         .filter(session::Column::UserId.eq(user_id))
@@ -199,5 +204,5 @@ async fn exchange(
     txn.commit().await.map_err(internal)?;
 
     state.reset_limiter.reset(&ip_key).await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }

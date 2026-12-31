@@ -12,6 +12,8 @@
 //!   transaction: a refused request leaves nothing behind but its audit entry;
 //! * secrets, codes and challenges appear in response bodies only, never in
 //!   logs, errors, audit entries or URLs. The request types have no `Debug`.
+use std::net::IpAddr;
+
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -23,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::accounts;
-use crate::api::{ClientIp, check_budget, if_match, login_key, signed_in};
+use crate::api::{ClientIp, check_budget, if_match, ip_key, login_key, signed_in};
 use crate::audit::{self, Actor};
 use crate::auth::{hash_token, now, session, user};
 use crate::session::{self as sessions, Authed};
@@ -54,7 +56,7 @@ fn code_key(user_id: i32) -> String {
 }
 
 /// What the client offers as the second factor.
-enum Factor {
+pub(crate) enum Factor {
     Code(String),
     Recovery(String),
 }
@@ -66,6 +68,14 @@ impl Factor {
             (None, Some(code)) => Ok(Self::Recovery(code)),
             _ => Err(ApiError::BadRequest("Send either code or recovery_code.".into())),
         }
+    }
+
+    /// For a form with one field for both: six digits are a code of the app, anything else a recovery code.
+    pub(crate) fn from_input(input: &str) -> Self {
+        let mut digits = input.chars().filter(|c| !c.is_whitespace());
+        let is_code =
+            digits.by_ref().take(6).filter(char::is_ascii_digit).count() == 6 && digits.next().is_none();
+        if is_code { Self::Code(input.to_owned()) } else { Self::Recovery(input.to_owned()) }
     }
 
     fn name(&self) -> &'static str {
@@ -111,17 +121,22 @@ async fn record_failure(state: &AdminState, user: &user::Model, during: &str, fa
 
 // ----- login ----------------------------------------------------------------
 
-/// The answer to a right password when a code is still needed: 202, no cookie,
-/// no CSRF token.
-pub(crate) async fn challenge(state: &AdminState, user: &user::Model) -> Result<Response, ApiError> {
+/// The state between the two steps, for an account whose password was right.
+pub(crate) async fn challenge(state: &AdminState, user: &user::Model) -> Result<String, ApiError> {
     let challenge = totp::create_challenge(&state.db, user).await.map_err(internal)?;
     audit::record(&state.db, actor(user), "login_code_required", None, None, None).await;
+    Ok(challenge)
+}
+
+/// The JSON answer to a right password when a code is still needed: 202, no
+/// cookie, no CSRF token.
+pub(crate) fn code_required(challenge: &str) -> Response {
     let body = json!({
         "totp_required": true,
         "challenge": challenge,
         "expires_in": totp::CHALLENGE_TTL_SECS,
     });
-    Ok((StatusCode::ACCEPTED, Json(body)).into_response())
+    (StatusCode::ACCEPTED, Json(body)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -144,13 +159,22 @@ async fn login(
         return Err(ApiError::Forbidden("Cross-origin request rejected."));
     }
     let factor = Factor::from_body(body.code, body.recovery_code)?;
-    let ip_key = format!("totp:{}", ip.map_or_else(|| "unknown".into(), |ip| ip.to_string()));
-    check_budget(&*state.ip_limiter, &ip_key).await?;
+    let (user, token, csrf) = second_step(&state, ip, &body.challenge, factor).await?;
+    Ok(signed_in(&state, &user, &token, &csrf))
+}
 
-    let challenge = totp::find_challenge(&state.db, &body.challenge)
-        .await
-        .map_err(internal)?
-        .ok_or(ApiError::Unauthorized)?;
+/// The second step, for the admin and for public pages. Returns the account, the session token and its CSRF token.
+/// The caller has refused cross-origin requests.
+pub(crate) async fn second_step(
+    state: &AdminState,
+    ip: Option<IpAddr>,
+    challenge: &str,
+    factor: Factor,
+) -> Result<(user::Model, String, String), ApiError> {
+    check_budget(&*state.ip_limiter, &ip_key("totp", ip)).await?;
+
+    let challenge =
+        totp::find_challenge(&state.db, challenge).await.map_err(internal)?.ok_or(ApiError::Unauthorized)?;
     // Only a holder of a challenge gets here, so strangers cannot use up an account's budget.
     let key = code_key(challenge.user_id);
     check_budget(&*state.user_limiter, &key).await?;
@@ -171,7 +195,7 @@ async fn login(
     let enrolled = totp::find_active(&txn, user.id).await.map_err(internal)?.ok_or(ApiError::Unauthorized)?;
     if !factor.consume(&txn, &user, &enrolled).await? {
         txn.rollback().await.map_err(internal)?;
-        record_failure(&state, &user, "login", factor.name()).await;
+        record_failure(state, &user, "login", factor.name()).await;
         return Err(INVALID_CODE);
     }
     let (token, csrf) = sessions::create(&txn, user.id, &state.config).await.map_err(internal)?;
@@ -181,7 +205,7 @@ async fn login(
 
     state.user_limiter.reset(&key).await;
     state.user_limiter.reset(&login_key(&user.username)).await;
-    Ok(signed_in(&state, &user, &token, &csrf))
+    Ok((user, token, csrf))
 }
 
 // ----- the account's own settings ---------------------------------------------
@@ -406,6 +430,22 @@ async fn reset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_field_takes_both_kinds_of_code() {
+        for (input, name) in [
+            ("123456", "totp"),
+            (" 123 456 ", "totp"),
+            ("12345", "recovery_code"),
+            ("1234567", "recovery_code"),
+            ("12345a", "recovery_code"),
+            ("ABCD-EFGH-IJKL-MNOP", "recovery_code"),
+            ("2345-6723-4567-2345", "recovery_code"),
+            ("", "recovery_code"),
+        ] {
+            assert_eq!(Factor::from_input(input).name(), name, "{input:?}");
+        }
+    }
 
     #[test]
     fn a_qr_code_is_a_path_over_its_dark_modules() {

@@ -22,7 +22,7 @@ use crate::audit;
 use crate::auth::{self, user};
 use crate::export::export_records;
 use crate::permissions::{Action, Permissions};
-use crate::session::{self, Authed};
+use crate::session::{self, Authed, SignedIn};
 use crate::site::AdminState;
 
 pub(crate) fn router() -> Router<AdminState> {
@@ -69,13 +69,37 @@ async fn login(
     if !caravel_http::origin_allowed(&headers, &state.config.trusted_origins) {
         return Err(ApiError::Forbidden("Cross-origin request rejected."));
     }
-    let ip_key = format!("ip:{}", ip.map_or_else(|| "unknown".into(), |ip| ip.to_string()));
-    let user_key = login_key(&body.username);
-    check_budget(&*state.ip_limiter, &ip_key).await?;
+    match password_step(&state, ip, &body.username, body.password).await? {
+        PasswordStep::SignedIn { user, token, csrf } => Ok(signed_in(&state, &user, &token, &csrf)),
+        PasswordStep::CodeRequired(challenge) => Ok(crate::totp_api::code_required(&challenge)),
+    }
+}
+
+/// What a right password leads to.
+pub(crate) enum PasswordStep {
+    SignedIn {
+        user: Box<user::Model>,
+        token: String,
+        csrf: String,
+    },
+    /// The challenge for `totp_api::second_step`.
+    CodeRequired(String),
+}
+
+/// The first step of a login, for the admin and for public pages ([`crate::AdminAccounts`]). The caller has refused
+/// cross-origin requests. 401 for an unknown user, an inactive user and a wrong password alike.
+pub(crate) async fn password_step(
+    state: &AdminState,
+    ip: Option<IpAddr>,
+    username: &str,
+    password: String,
+) -> Result<PasswordStep, ApiError> {
+    let user_key = login_key(username);
+    check_budget(&*state.ip_limiter, &ip_key("ip", ip)).await?;
     check_budget(&*state.user_limiter, &user_key).await?;
 
     let found = user::Entity::find()
-        .filter(user::Column::Username.eq(body.username.as_str()))
+        .filter(user::Column::Username.eq(username))
         .one(&state.db)
         .await
         .map_err(|e| {
@@ -84,8 +108,6 @@ async fn login(
         })?
         .filter(|u| u.is_active);
 
-    let attempted = body.username.clone();
-    let password = body.password;
     let verified = tokio::task::spawn_blocking(move || match found {
         Some(u) => auth::verify_password(&password, &u.password_hash).then_some(u),
         None => {
@@ -96,31 +118,28 @@ async fn login(
     .await
     .map_err(|_| ApiError::Internal)?;
 
-    // Same response for unknown user, inactive user and wrong password.
     let Some(user) = verified else {
-        audit::record(
-            &state.db,
-            audit::Actor { user_id: None, username: &attempted },
-            "login_failed",
-            None,
-            None,
-            None,
-        )
-        .await;
+        audit::record(&state.db, audit::Actor { user_id: None, username }, "login_failed", None, None, None)
+            .await;
         return Err(ApiError::Unauthorized);
     };
 
-    let Some((token, csrf)) = password_session(&state, &user).await.map_err(|e| {
+    let Some((token, csrf)) = password_session(state, &user).await.map_err(|e| {
         tracing::error!(error = %e, "could not create session");
         ApiError::Internal
     })?
     else {
         // The password alone is no login: no session, and the attempt keeps counting until the code is right.
-        return crate::totp_api::challenge(&state, &user).await;
+        return crate::totp_api::challenge(state, &user).await.map(PasswordStep::CodeRequired);
     };
     state.user_limiter.reset(&user_key).await;
     audit::record(&state.db, actor(&user), "login", None, None, None).await;
-    Ok(signed_in(&state, &user, &token, &csrf))
+    Ok(PasswordStep::SignedIn { user: Box::new(user), token, csrf })
+}
+
+/// The limiter key of a peer's address. Callers without a known address share one.
+pub(crate) fn ip_key(purpose: &str, ip: Option<IpAddr>) -> String {
+    format!("{purpose}:{}", ip.map_or_else(|| "unknown".into(), |ip| ip.to_string()))
 }
 
 /// A session for an account that needs no code; `None` if two-factor login is enabled.
@@ -177,7 +196,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     }
 }
 
-async fn logout(State(state): State<AdminState>, auth: Authed) -> Response {
+/// For every account: one that may not use the admin can still end its session.
+async fn logout(State(state): State<AdminState>, SignedIn(auth): SignedIn) -> Response {
     session::destroy(&state.db, &auth.token_hash).await;
     audit::record(&state.db, actor(&auth.user), "logout", None, None, None).await;
     let mut res = StatusCode::NO_CONTENT.into_response();

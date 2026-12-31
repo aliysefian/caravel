@@ -12,7 +12,8 @@
 caravel-core = { version = "0.0.1", features = ["smtp"] }
 ```
 
-The framework itself does not send email: account recovery tokens still travel out of band.
+The framework itself sends one kind of mail, and only if you ask for it: password reset links
+([web.md](web.md#forgotten-passwords)).
 
 ## Sending a message
 

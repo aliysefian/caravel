@@ -95,14 +95,16 @@ five-field expressions in UTC, ADR-0023), and any workers the project adds in `P
 refuses to start while migrations are pending or the URL is malformed. Stops cleanly (exit 0) on SIGTERM / Ctrl-C. See the
 [production guide](/caravel/guides/production/).
 
-### `createsuperuser --username <NAME>`
+### `createsuperuser --username <NAME> [--email <ADDRESS>]`
 Creates a fully privileged administrator. Password: prompted twice (hidden) on a terminal; otherwise read from the
 first line of stdin (`printf 'pw\n' | blog createsuperuser --username admin`). Rules: username 1–150 chars of
 `A-Za-z0-9_.@+-`; password ≥ 12 characters, ≤ 1024 bytes, not equal to the username. Fails if the username exists.
+`--email` is where password reset links may be mailed, if the application offers them ([web.md](web.md#forgotten-passwords)). It is not
+verified, and one address belongs to one account.
 
-### `createuser --username <NAME> [--staff]`
+### `createuser --username <NAME> [--staff] [--email <ADDRESS>]`
 Same as above but the account starts with **no** permissions, and — unless `--staff` is given — with `is_staff = false`:
-a non-staff account can sign in, but every `/admin/` route is a **403** with its session (ADR-0021); its grants then
+a non-staff account can sign in, but every `/admin/` route except logout is a **403** with its session (ADR-0021); its grants then
 apply to the REST API (which is unaffected by the flag). Use `--staff` when the account should be able to reach
 `/admin/` (the grants still decide what it may do there). There is no command to flip the flag afterwards; it is a
 creation-time decision (see `docs/known-issues.md`).
@@ -157,8 +159,12 @@ Issues a single-use password-reset token for `<NAME>` (M4-07). The token is prin
 SHA-256 is stored), expires one hour after issuance, and issuance supersedes the account's outstanding tokens. The
 owner redeems it with `POST /admin/api/reset-password`, which replaces the password and destroys every session of the
 account. Refuses unknown and inactive owners (the same rule the admin API applies). Audited as
-`reset_token_created` with actor `cli`. The token is not emailed (accounts have no email address): it travels
-out of band.
+`reset_token_created` with actor `cli`. The command mails nothing: hand the token over yourself. The owner can
+also enter it on the application's `/accounts/reset-password` page, if there is one.
+
+### `setemail --username <NAME> (--email <ADDRESS> | --clear)`
+Sets or removes the account's email address. Reset links that were already sent stop working. Audited as `email_changed` with
+actor `cli`.
 
 ### `resettotp --username <NAME>`
 Removes the two-factor login of `<NAME>`, with its recovery codes, and ends every session of the account; the password
@@ -185,6 +191,7 @@ myapp createtoken --username bob --name deploy-key --ttl 7776000
 myapp tokens --username bob
 myapp revoketoken --id 1
 myapp resetpassword --username bob
+myapp setemail --username bob --email bob@example.com
 myapp resettotp --username alice
 myapp runserver --addr 0.0.0.0:8000 --behind-tls-proxy --trusted-origin https://admin.example.com
 ```

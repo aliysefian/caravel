@@ -56,6 +56,18 @@ In a scaffolded project, add the `register` line to the `admin_site` function in
 | `max_bytes = N` | `image`, `file` | largest upload; default 5 MiB, at most 32 MiB |
 | `unique` | any non-PK | expect a database unique constraint or index (one-to-one fields) |
 
+### Primary keys
+
+A model has one primary key: an auto-increment integer, or a UUID that the framework generates. Keys of several columns, and keys
+that the application or a client chooses, are not supported and will not be
+([ADR-0026](adr/0026-composite-and-app-assigned-primary-keys.md)). The derive refuses them. Give such a model a normal key and
+make the value from outside unique:
+
+* one column, such as a country code: a field with `#[admin(unique)]` and a unique index;
+* several columns, such as a table that connects two models: `unique_together = "post_id,tag_id"` and a unique index over both.
+
+### Uniqueness and model rules
+
 At the model level, `unique_together = "field_a,field_b"` may be repeated for
 composite unique indexes. `clean = "path"` installs a model-level validator over
 the complete candidate record, including stored values merged with a PATCH.

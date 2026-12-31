@@ -1,7 +1,7 @@
 # ADR-0026: Composite and application-assigned primary keys — decision record
 
-**Status:** Proposed (2026-12-24). Gates task M6-04 in [docs/tasks.md](../tasks.md), which allows either support
-or a documented "never"; this record proposes the decision and the alternatives.
+**Status:** Accepted (2026-12-31). Closes task M6-04 in [docs/tasks.md](../tasks.md): neither is supported. The workaround is in
+[docs/models.md](../models.md#primary-keys); the derive refuses such keys (`crates/caravel-orm/tests/ui/fail_composite_pk.rs`).
 
 ## Context
 
@@ -38,7 +38,7 @@ Composite keys would touch all six, in both backends (SQLite and PostgreSQL), pl
 for a pattern the framework's own docs already tell applications to avoid (model join tables as relation fields,
 not as first-class models).
 
-## Decision (proposed)
+## Decision
 
 ### 1. Composite primary keys: **never supported — documented**
 

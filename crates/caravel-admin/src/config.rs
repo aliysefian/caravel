@@ -8,7 +8,8 @@ pub struct AdminConfig {
     pub secure_cookies: bool,
     /// `Path` attribute of the session cookie. `/admin` (default) keeps the cookie away from every other
     /// route. An application that serves a REST API next to the admin and wants it to accept the same
-    /// session must widen this to a prefix covering both (e.g. `/`); see docs/rest-framework.md.
+    /// session must widen this to a prefix covering both (e.g. `/`); see docs/rest-framework.md. Public sign-in
+    /// pages ([`AdminSite::accounts`](crate::AdminSite::accounts)) need `/`.
     pub session_cookie_path: String,
     /// Extra `Origin` values (e.g. `https://admin.example.com`) accepted for
     /// state-changing requests, for deployments where the proxy rewrites `Host`.

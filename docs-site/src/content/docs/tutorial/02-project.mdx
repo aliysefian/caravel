@@ -142,7 +142,7 @@ caravel migrate
 ```
 
 ```text
-Applied 8 migration(s).
+Applied 9 migration(s).
 ```
 
 Eight ran. See them with `--status`:
@@ -159,10 +159,11 @@ caravel migrate --status
 [applied] m20260105_000000_caravel_auth_tokens
 [applied] m20260106_000000_caravel_auth_password_resets
 [applied] m20260107_000000_caravel_auth_totp
+[applied] m20260108_000000_caravel_auth_account_email
 [applied] m0001_create_note
 ```
 
-The first seven belong to Caravel itself: accounts, sessions, permissions, groups, tokens, two-factor login and the audit log. The last is the
+The first eight belong to Caravel itself: accounts, sessions, permissions, groups, tokens, two-factor login and the audit log. The last is the
 example `Note` model. A file called `db.sqlite3` now sits in your project folder. That is your entire database.
 
 <Why title="How are migrations tracked?">

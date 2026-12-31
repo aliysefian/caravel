@@ -4,11 +4,13 @@
 //! * [`StaticFiles`]: files embedded in the binary, served under names that contain a hash of their content.
 //! * [`Web`]: templates plus the application's `Authenticator`; put it in the router's state.
 //! * [`Visitor`]: extractor for the caller of a page; the only way to create a [`Page`].
+//! * [`AccountPages`]: sign-in, sign-out and password recovery with the application's own templates.
 //! * [`Form`]: extractor for a `POST`ed form, implemented for types with a hand-written [`FromForm`].
 //!
 //! Like all routes outside the admin, page routes must be wrapped in [`caravel_http::apply_base_layers`], which adds
 //! the Content-Security-Policy and the other security headers. The guide is `docs/web.md`.
 
+mod accounts;
 mod error;
 mod form;
 mod page;
@@ -20,6 +22,7 @@ mod templates;
 #[doc = include_str!("../../../docs/web.md")]
 mod guide {}
 
+pub use accounts::AccountPages;
 pub use error::PageError;
 pub use form::{CSRF_FIELD, Form, FormData, FormField, FormView, FromForm, MAX_FORM_FIELDS};
 pub use page::{Page, Visitor, Web, see_other};

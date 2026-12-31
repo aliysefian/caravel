@@ -70,7 +70,7 @@ can be picked up at any time.
 |---|---|---|---|---|---|
 | M4-10 | P0 | ✅ | Accept [ADR-0022](adr/0022-release-and-publication.md) | status Accepted; version and MSRV policy written into `CONTRIBUTING.md` | approval |
 | M4-11 | P0 | ✅ | `caravel-admin` package includes `frontend/dist`; `cargo package --list` proves it | a release workflow builds the UI before `cargo publish --dry-run`; packaging fails if `dist/index.html` is missing | M4-10 |
-| M4-12 | P0 | ⏸ | Publish the eight crates in lockstep; `cargo install caravel-cli` | `caravel new demo` (no `--framework-path`) compiles, migrates and serves on a clean machine; `scaffold_e2e` gains a registry-mode variant | M4-11 |
+| M4-12 | P0 | ⏸ | Publish the ten crates in lockstep; `cargo install caravel-cli` | `caravel new demo` (no `--framework-path`) compiles, migrates and serves on a clean machine; `scaffold_e2e` gains a registry-mode variant | M4-11 |
 | M4-13 | P1 | ⏸ | `v0.1.0`: tag, CHANGELOG section, GitHub Release with CLI binaries (Linux x86_64/aarch64, macOS) and build-provenance attestations | release workflow green; `SECURITY.md` names the supported version | M4-12 |
 | M4-14 | P1 | ⏸ | Security advisory process | GitHub private reporting enabled; RustSec advisory template; documented in `SECURITY.md` | M4-10 |
 | M4-15 | P2 | ✅ | Generated TypeScript client exercised in CI | client generated from the exported document calls the blog API in a test (`examples/blog-client`, SQLite) | — |
@@ -115,8 +115,8 @@ can be picked up at any time.
 | M5-09 | P2 | ⬜ | Signals/events (in-process, typed) | ADR; no global registries | ADR |
 | M5-10 | P2 | ⬜ | WebSocket live updates in the admin | ADR; auth and CSP covered | ADR |
 | M5-11 | P2 | ✅ | Fixtures and factories for tests | `docs/development.md`; blog tests use them | — |
-| M5-13 | P1 | ⏸ | Account recovery by email (follow-up of M4-07) | single-use link mailed on request; no account enumeration; rate-limited | decision: accounts have no email address, and it adds a public endpoint |
-| M5-14 | P1 | ⬜ | Accounts on public pages: sign-in and sign-out that non-staff accounts can use, and a session that survives arriving from another site | non-staff can end their session; an external link does not lead to a 403 on the first form | decision: `SameSite=Lax` or a second cookie |
+| M5-13 | P1 | ✅ | Account recovery by email (follow-up of M4-07), with an optional address per account ([ADR-0029](adr/0029-accounts-on-public-pages.md)) | single-use link mailed on request; no account enumeration; rate-limited | — |
+| M5-14 | P1 | ✅ | Accounts on public pages ([ADR-0029](adr/0029-accounts-on-public-pages.md)): sign-in and sign-out that non-staff accounts can use, and a session that survives arriving from another site | non-staff can end their session; an external link does not lead to a 403 on the first form | — |
 | M5-15 | P1 | ✅ | Image and file fields, media storage, uploads in the admin and REST ([ADR-0028](adr/0028-media-files-and-uploads.md)) | content checked against the type; size limits; `If-Match` and audit; upload from Swagger UI; hostile cases on both databases | — |
 | M5-12 | P2 | ✅ | Hot reload for `runserver`; richer scaffolding | documented | — |
 
@@ -126,9 +126,9 @@ can be picked up at any time.
 |---|---|---|---|---|---|
 | M6-01 | P0 | ✅ | Public API review and freeze; deprecation policy | `#[non_exhaustive]`/sealed where needed; `cargo semver-checks` in CI | — |
 | M6-02 | P0 | ✅ | Independent security review of admin, REST and auth | findings fixed or documented in `known-issues.md` | M4-04 |
-| M6-03 | P1 | ⬜ | Field-level permissions and time-limited grants | both surfaces; matrix tests | [ADR-0025](adr/0025-field-permissions-and-time-limited-grants.md) (Proposed) |
-| M6-04 | P1 | ⬜ | Composite / application-assigned primary keys — or a documented "never" | decision recorded | [ADR-0026](adr/0026-composite-and-app-assigned-primary-keys.md) (Proposed) |
-| M6-05 | P1 | ⬜ | Plugin points: admin pages, CLI subcommands, REST authenticators (explicit registration) | no `inventory`/`linkme`; example plugin in the repo | [ADR-0027](adr/0027-plugin-points.md) (Proposed) |
+| M6-03 | P1 | ⏸ | Field-level permissions and time-limited grants | both surfaces; matrix tests | [ADR-0025](adr/0025-field-permissions-and-time-limited-grants.md) (Accepted); starts after M4-13 |
+| M6-04 | P1 | ✅ | Composite / application-assigned primary keys: documented as not supported | decision recorded | [ADR-0026](adr/0026-composite-and-app-assigned-primary-keys.md) (Accepted) |
+| M6-05 | P1 | ⏸ | Plugin points: admin pages, CLI subcommands, REST authenticators (explicit registration) | no `inventory`/`linkme`; example plugin in the repo | [ADR-0027](adr/0027-plugin-points.md) (Proposed); waits until someone needs plugins |
 | M6-06 | P1 | ✅ | Performance: `COUNT(*)` strategy for large tables; server-side export cursors; FTS relevance ranking | measured with `bench/run.sh` before and after | — |
 | M6-07 | P2 | ⬜ | Support policy and release cadence | `SECURITY.md` and `CONTRIBUTING.md` | M4-13 |
 

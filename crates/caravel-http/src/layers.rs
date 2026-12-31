@@ -96,7 +96,10 @@ where
         .layer(axum::middleware::from_fn(move |req: Request, next: Next| bounded(uploads.clone(), req, next)))
         // Outside the limits above, so their own 413 and 408 responses carry the headers too.
         .layer(axum::middleware::from_fn(security_headers))
-        .layer(TraceLayer::new_for_http())
+        // The path only: the query can hold a secret (the token of a password reset link).
+        .layer(TraceLayer::new_for_http().make_span_with(
+            |req: &Request| tracing::debug_span!("request", method = %req.method(), path = req.uri().path()),
+        ))
 }
 
 async fn bounded(uploads: Arc<UploadRoutes>, req: Request, next: Next) -> Response {

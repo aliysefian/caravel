@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, LogOut, Menu, Moon, ShieldCheck, Sun } from 'lucide-react'
+import { KeyRound, Mail, LogOut, Menu, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '@/api'
 import { AuditPage } from '@/components/AuditPage'
 import { GroupsPage } from '@/components/GroupsPage'
 import { JobsPage } from '@/components/JobsPage'
 import { ModelPage } from '@/components/ModelPage'
+import { EmailDialog } from '@/components/EmailDialog'
 import { PasswordDialog } from '@/components/PasswordDialog'
 import { SecurityDialog } from '@/components/SecurityDialog'
 import { SessionsPage } from '@/components/SessionsPage'
@@ -74,6 +75,7 @@ export function Shell({ username }: { username: string }) {
   const [theme, toggleTheme] = useTheme()
   const [menuOpen, setMenuOpen] = useState(false)
   const [passwordOpen, setPasswordOpen] = useState(false)
+  const [emailOpen, setEmailOpen] = useState(false)
   const [securityOpen, setSecurityOpen] = useState(false)
   const models = useQuery({ queryKey: ['models'], queryFn: api.models })
   const signOutLocally = () => {
@@ -138,6 +140,7 @@ export function Shell({ username }: { username: string }) {
             {username}
           </span>
           <Button variant="ghost" size="icon" aria-label="Change password" title="Change password" onClick={() => setPasswordOpen(true)}><KeyRound /></Button>
+          <Button variant="ghost" size="icon" aria-label="Email address" title="Email address" onClick={() => setEmailOpen(true)}><Mail /></Button>
           <Button variant="ghost" size="icon" aria-label="Two-factor login" title="Two-factor login" onClick={() => setSecurityOpen(true)}><ShieldCheck /></Button>
           <Button variant="outline" size="sm" onClick={() => logout.mutate()} disabled={logout.isPending}>
             <LogOut /> <span className="hidden sm:inline">Sign out</span>
@@ -145,6 +148,7 @@ export function Shell({ username }: { username: string }) {
         </div>
       </header>
       {passwordOpen && <PasswordDialog onClose={() => setPasswordOpen(false)} />}
+      {emailOpen && <EmailDialog onClose={() => setEmailOpen(false)} />}
       {securityOpen && <SecurityDialog onClose={() => setSecurityOpen(false)} />}
 
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>

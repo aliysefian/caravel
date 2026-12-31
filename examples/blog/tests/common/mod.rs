@@ -1,12 +1,14 @@
 #![allow(dead_code)]
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use blog::migrator::Migrator;
-use caravel_admin::{AdminConfig, auth};
+use caravel_admin::{AdminConfig, PasswordResetMail, auth};
+use caravel_core::mail::{Mailbox, MemoryMailer};
 use caravel_orm::testing::{Factory, TestDatabase};
 use http_body_util::BodyExt;
 use sea_orm::{ActiveValue::Set, DatabaseConnection};
@@ -40,7 +42,12 @@ pub struct TestApp {
     pub t: TestDatabase,
     /// The media directory, removed afterwards.
     pub media: tempfile::TempDir,
+    /// Where the blog's mails end up.
+    pub mailer: MemoryMailer,
 }
+
+/// The configured address of the site, unlike the `Host` the tests send.
+pub const PUBLIC_URL: &str = "https://blog.example.com";
 
 #[derive(Clone)]
 pub struct Session {
@@ -82,8 +89,11 @@ impl TestApp {
         let media = tempfile::tempdir().unwrap();
         let settings =
             blog::settings::BlogSettings { media_dir: media.path().to_owned(), ..Default::default() };
-        let router = blog::router(db.clone(), config, &settings);
-        Self { router, db, t, media }
+        let mailer = MemoryMailer::new();
+        let from = Mailbox::new("noreply@example.com").unwrap();
+        let reset_mail = PasswordResetMail::new(Arc::new(mailer.clone()), from, PUBLIC_URL).unwrap();
+        let router = blog::router(db.clone(), config, &settings, Some(reset_mail));
+        Self { router, db, t, media, mailer }
     }
 
     pub async fn send(

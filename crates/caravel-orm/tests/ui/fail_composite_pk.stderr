@@ -1,0 +1,5 @@
+error: AdminModel does not support composite primary keys
+ --> tests/ui/fail_composite_pk.rs:7:12
+  |
+7 | pub struct Model {
+  |            ^^^^^

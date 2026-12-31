@@ -671,7 +671,7 @@ fn bad_settings_stop_the_serving_commands_with_a_readable_message() {
         assert_eq!(
             stderr,
             "error: invalid settings (2 problems)\n  \
-             - api_doc: unknown setting; expected one of `api_docs`, `reload_templates`, `media_dir` \
+             - api_doc: unknown setting; expected one of `api_docs`, `reload_templates`, `media_dir`, `public_url`, `smtp` \
              (environment variable BLOG_API_DOC)\n  \
              - api_docs: expected one of `off`, `public`, `authenticated`, `admin` \
              (environment variable BLOG_API_DOCS)\n"
@@ -693,6 +693,85 @@ fn bad_settings_stop_the_serving_commands_with_a_readable_message() {
     assert!(!stderr.contains("hunter2"), "{stderr}");
 
     assert!(!dir.path().join("never-created.sqlite3").exists(), "settings are checked before the database");
+}
+
+/// `setemail`, and `--email` when an account is created: checked, unique, audited, and never half done.
+#[tokio::test]
+async fn setemail_sets_replaces_and_removes_an_address() {
+    let t = TestDatabase::new().await;
+    assert_eq!(run_with::<Blog>(args(&t.url, &["migrate"])).await, ExitCode::SUCCESS);
+    let cli = |rest: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_blog"))
+            .env("DATABASE_URL", &t.url)
+            .args(rest)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Commands that fail before they ask for a password have closed it.
+        let _ = child.stdin.take().unwrap().write_all(b"correct horse battery\n");
+        let out = child.wait_with_output().unwrap();
+        (out.status.success(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    assert!(cli(&["createsuperuser", "--username", "root", "--email", "Root@Example.com"]).0);
+    assert!(cli(&["createuser", "--username", "carol"]).0);
+
+    let (ok, _, err) = cli(&["createuser", "--username", "dave", "--email", "root@example.com"]);
+    assert!(!ok && err.contains("another account has that email address"), "{err}");
+    let (ok, _, err) = cli(&["createuser", "--username", "dave", "--email", "nonsense"]);
+    assert!(!ok && err.contains("enter a valid email address"), "{err}");
+    use sea_orm::EntityTrait;
+    let users = caravel_admin::auth::user::Entity::find().all(&t.db).await.unwrap();
+    let mut found: Vec<_> = users.iter().map(|u| (u.username.as_str(), u.email.as_deref())).collect();
+    found.sort();
+    assert_eq!(found, [("carol", None), ("root", Some("root@example.com"))], "dave was not created");
+
+    let (ok, out, _) = cli(&["setemail", "--username", "carol", "--email", "Carol@example.com"]);
+    assert!(ok && out.contains("Email address of 'carol' set to carol@example.com."), "{out}");
+    let (ok, out, _) = cli(&["setemail", "--username", "carol", "--clear"]);
+    assert!(ok && out.contains("Email address of 'carol' removed."), "{out}");
+    for wrong in [
+        &["setemail", "--username", "carol"][..],
+        &["setemail", "--username", "carol", "--clear", "--email", "c@example.com"],
+        &["setemail", "--username", "nobody", "--clear"],
+        &["setemail", "--username", "carol", "--email", "root@example.com"],
+    ] {
+        assert!(!cli(wrong).0, "{wrong:?}");
+    }
+    let changes = caravel_admin::audit::entity::Entity::find().all(&t.db).await.unwrap();
+    assert_eq!(changes.iter().filter(|e| e.event == "email_changed").count(), 2);
+}
+
+/// Mail settings are complete and safe, or the server does not start.
+#[test]
+fn mail_settings_are_checked_together() {
+    let load = |vars: &[(&str, &str)]| {
+        blog::settings::BlogSettings::loader()
+            .environment(vars.iter().copied())
+            .load_with(blog::settings::BlogSettings::check)
+            .map(|s| s.reset_mail().unwrap().is_some())
+            .map_err(|e| e.to_string())
+    };
+    let url = ("BLOG_PUBLIC_URL", "https://blog.example.com");
+    let (host, from) = (("BLOG_SMTP__HOST", "mail.example.com"), ("BLOG_SMTP__FROM", "blog@example.com"));
+    let password = ("BLOG_SMTP__PASSWORD", "hunter2-planted");
+    assert_eq!(load(&[]), Ok(false));
+    assert_eq!(load(&[url]), Ok(false));
+    assert_eq!(load(&[url, host, from]), Ok(true));
+    assert_eq!(load(&[url, host, from, password, ("BLOG_SMTP__USERNAME", "blog")]), Ok(true));
+    for (vars, reason) in [
+        (&[host, from][..], "public_url"),
+        (&[("BLOG_PUBLIC_URL", "http://blog.example.com"), host, from], "https"),
+        (&[url, host], "from"),
+        (&[url, host, ("BLOG_SMTP__FROM", "nonsense")], "from"),
+        (&[url, host, from, password], "both username and password"),
+        // Plain text over the network.
+        (&[url, host, from, ("BLOG_SMTP__SECURITY", "plaintext")], "loopback"),
+    ] {
+        let error = load(vars).unwrap_err();
+        assert!(error.contains(reason) && !error.contains("hunter2"), "{reason}: {error}");
+    }
 }
 
 /// `blog.toml` and then the environment decide what the running server does.

@@ -96,3 +96,13 @@ Passed to `RestRouter::build`. Full guide: [rest-framework.md](rest-framework.md
 Per resource (`ModelResource`): `permission`, `scope`, `object_permission`, `query_spec`, `pagination` (default 25, max 100 per page).
 Per ViewSet: `operations(...)`, `if_match(IfMatch::Required | Optional)`. The blog example additionally reads `BLOG_API_DOCS=off|public|authenticated|admin`
 (or `api_docs` in `blog.toml`) and, in debug builds, `BLOG_RELOAD_TEMPLATES=true` (templates and static files, [web.md](web.md)); any other value stops the server at startup. `BLOG_MEDIA_DIR` is the directory for uploaded files ([media.md](media.md)).
+
+Password reset links by mail need both of these in the blog (without `BLOG_SMTP__*` it does not offer them):
+
+| Variable | Meaning |
+|---|---|
+| `BLOG_PUBLIC_URL` | the address visitors use, such as `https://blog.example.com`; `http://` only for this machine |
+| `BLOG_SMTP__HOST`, `BLOG_SMTP__FROM` | mail server and sender address, required |
+| `BLOG_SMTP__SECURITY` | `starttls` (default), `tls`, or `plaintext` for a server on this machine |
+| `BLOG_SMTP__PORT` | default: 587, 465 or 25, by `security` |
+| `BLOG_SMTP__USERNAME`, `BLOG_SMTP__PASSWORD` | both or neither |

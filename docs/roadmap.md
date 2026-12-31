@@ -91,7 +91,7 @@ Work items (see [tasks.md](tasks.md#m4--beyond-one-box-identity-distribution-ope
   ✅ `is_staff` gates the admin (M4-03); ✅ REST gets `Authorization: Bearer` tokens (hashed at rest, expiring, revocable,
   rate-limited issuance) behind the existing `Authenticator` trait (M4-04); ✅ tokens are manageable in the admin UI and
   CLI (`createtoken`/`revoketoken`/list, secret shown once, M4-05); ✅ admin-issued single-use password-reset tokens
-  (M4-07: hashed at rest, one-hour expiry, single use, audited; email delivery is M5-13); ✅ own-session
+  (M4-07: hashed at rest, one-hour expiry, single use, audited; email delivery came with M5-13); ✅ own-session
   management in the admin UI and API (list/revoke own sessions, a revoked session is 401 on its next request, M4-08);
   ✅ optional two-factor login (TOTP, recovery codes, superuser and CLI reset, M4-06)
 * 🔧 **M3 follow-ups**: ✅ group management UI; ✅ request-context create hook for ownership (`RowPolicy::on_create`); ✅ nested relation writes (explicit, allowlisted);
@@ -117,8 +117,8 @@ plus the supporting services applications always end up needing.
 * ✅ Templates and forms ([ADR-0024](adr/0024-templates-and-forms.md)): engine, autoescaping, CSRF, forms that reuse
   `ValidationErrors`; the blog gets a public HTML front end
 * ✅ Email backend (SMTP + in-memory test backend, M5-05); ✅ application cache (in-memory + Redis, M5-06)
-* ✅ Static files (embedded, hashed names, cache headers, M5-04); ✅ typed settings from environment/files (M5-07); ⏸ password recovery by email
-  (M5-13: accounts have no email address yet)
+* ✅ Static files (embedded, hashed names, cache headers, M5-04); ✅ typed settings from environment/files (M5-07); ✅ sign-in, sign-out and
+  password recovery by email on public pages (M5-13, M5-14, [ADR-0029](adr/0029-accounts-on-public-pages.md))
 * ✅ Image and file fields, uploads in the admin and REST, media storage (M5-15,
   [ADR-0028](adr/0028-media-files-and-uploads.md))
 * ⬜ i18n: message catalogs for the admin UI and validation messages; e2e in two locales
@@ -139,8 +139,10 @@ Goal: an API someone else can depend on.
   vulnerabilities; hardening fixes shipped — per-account rate limit on password-change verification, fail-closed
   `Contains`/`StartsWith` filters, integer-bound rejection for non-integer JSON numbers, unified FK-violation
   classifier; the CSRF-at-rest asymmetry is documented as deliberate (`docs/security.md`)
-* ⬜ Field-level permissions and time-limited grants; composite / application-assigned primary keys (or a documented "never")
-* ⬜ Plugin points (admin pages, CLI subcommands, REST authenticators) — explicit registration, still no global registries
+* ⏸ Field-level permissions and time-limited grants (ADR-0025, accepted; after `v0.1.0`); ✅ composite and application-assigned
+  primary keys: documented as not supported (ADR-0026)
+* ⏸ Plugin points (admin pages, CLI subcommands, REST authenticators) — explicit registration, still no global registries;
+  waits until someone needs them (ADR-0027)
 * ✅ Performance (M6-06, measured 2026-12-24): cached list totals (`CountCache`, bounded staleness — authenticated list
   281 → 1,284–1,314 req/s at 64 connections), streaming export (sea-orm `stream`; peak RSS 86 → 27 MB at the default pool,
   40 req/s at 8 connections), FTS relevance ranking on admin lists (SQLite bm25, PostgreSQL `ts_rank`)
@@ -148,10 +150,9 @@ Goal: an API someone else can depend on.
 
 ## Now / next / later
 
-* **Now:** the rest of M5 (accounts on public pages, M5-14), and review of the proposed
-  ADR-0025/0026/0027 (they gate M6-03/04/05 and authorize nothing until accepted).
-* **Next:** M4-24 (MySQL) needs an ADR; M5-08 (translations).
-* **Later:** the rest of M5; `v0.1.0` once crates.io credentials exist; M6 when there are users.
+* **Now:** `v0.1.0` (M4-12…M4-14), which needs crates.io credentials.
+* **Next:** permissions per field and grants that expire (M6-03, ADR-0025).
+* **Later:** M5-08 (translations) and M4-24 (MySQL), which need an ADR each; the rest of M5; M6 when there are users.
 
 ## Explicitly not planned
 

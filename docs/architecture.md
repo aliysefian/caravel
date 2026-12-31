@@ -24,7 +24,8 @@ sits between `admin` and `cli`. An eighth, **`caravel-rest`** ([ADR-0015](adr/00
 ([ADR-0021](adr/0021-auth-crate.md)), owns identity — accounts, sessions, grants, groups, bearer tokens (M4-04) and
 the optional second factor (M4-06) — and depends only downward
 (`core`, `http`, `orm`); `admin` consumes it, `rest` depends on neither. A tenth, **`caravel-web`** ([ADR-0024](adr/0024-templates-and-forms.md)),
-renders HTML pages and forms outside the admin; it depends on `core` and `http` and learns the caller through `Authenticator`. The application (e.g. `examples/blog`) wires the two together.)
+renders HTML pages and forms outside the admin; it depends on `core` and `http` and learns the caller through `Authenticator`, and signs people in and out
+through `Accounts` ([ADR-0029](adr/0029-accounts-on-public-pages.md)), both implemented by `admin`. The application (e.g. `examples/blog`) wires the two together.)
 Rationale: [ADR-0001](adr/0001-workspace-and-crate-boundaries.md), [ADR-0021](adr/0021-auth-crate.md).
 
 ## One model, end to end

@@ -1,6 +1,7 @@
 //! HTTP-level building blocks. Knows about Axum and `caravel-core`, nothing
 //! about the database or the admin.
 
+mod accounts;
 pub mod cache;
 mod conditional;
 mod error;
@@ -14,6 +15,7 @@ mod security;
 mod serve;
 mod token;
 
+pub use accounts::{Accounts, PasswordResetError, SignIn};
 pub use conditional::if_none_match;
 pub use error::{ApiError, ApiJson};
 pub use layers::{

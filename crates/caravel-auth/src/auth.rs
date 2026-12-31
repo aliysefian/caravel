@@ -1,7 +1,7 @@
 //! Accounts and sessions (ADR-0021).
 //!
 //! * Passwords: Argon2id (library defaults), PHC strings, 12-char minimum.
-//! * Sessions: 256-bit random token in an `HttpOnly; SameSite=Strict` cookie;
+//! * Sessions: 256-bit random token in an `HttpOnly; SameSite=Lax` cookie (ADR-0029);
 //!   only its SHA-256 is stored, so a database leak does not yield usable
 //!   sessions. Idle and absolute expiry are enforced server-side.
 //! * CSRF: per-session synchronizer token, required in `X-CSRF-Token` on every
@@ -15,14 +15,17 @@ use std::sync::OnceLock;
 
 use argon2::Argon2;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
+use caravel_core::mail::Mailbox;
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MIN_PASSWORD_LEN: usize = 12;
 pub const MAX_PASSWORD_BYTES: usize = 1024;
 pub const MAX_USERNAME_LEN: usize = 150;
+/// The longest address a mail server has to accept (RFC 5321).
+pub const MAX_EMAIL_LEN: usize = 254;
 
 pub mod user {
     use super::*;
@@ -42,6 +45,10 @@ pub mod user {
         /// which gates what a staff account may do inside it.
         pub is_staff: bool,
         pub is_superuser: bool,
+        /// Where password reset links go, in the form of [`normalize_email`]. Optional, unique, and not verified:
+        /// whoever reads this mailbox can take over the account (ADR-0029).
+        #[sea_orm(unique)]
+        pub email: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -78,6 +85,10 @@ pub enum AuthError {
     Invalid(String),
     #[error("a user with that username already exists")]
     Duplicate,
+    #[error("another account has that email address")]
+    DuplicateEmail,
+    #[error("no such user")]
+    NoSuchUser,
     #[error("database error: {0}")]
     Db(#[from] DbErr),
     #[error("password hashing failed")]
@@ -138,9 +149,54 @@ pub fn validate_new_password(username: &str, password: &str) -> Result<(), AuthE
     Ok(())
 }
 
+/// The form an address is stored and looked up in: without surrounding space and in lower case, so that `Ann@Example.com`
+/// finds `ann@example.com`. ASCII addresses only, as in `caravel_core::mail`.
+pub fn normalize_email(email: &str) -> Result<String, AuthError> {
+    let email = email.trim();
+    if email.len() > MAX_EMAIL_LEN || Mailbox::new(email).is_err() {
+        return Err(AuthError::Invalid("enter a valid email address".into()));
+    }
+    Ok(email.to_ascii_lowercase())
+}
+
+/// Set or remove an account's address. Reset links that were already sent stop working, because they went to the old
+/// one. Run it in a transaction. Returns the stored form.
+pub async fn set_email(
+    db: &impl ConnectionTrait,
+    user_id: i32,
+    email: Option<&str>,
+) -> Result<Option<String>, AuthError> {
+    let email = email.map(normalize_email).transpose()?;
+    if let Some(email) = &email {
+        // For the common case; the unique index decides (and on PostgreSQL its error ends the transaction).
+        let taken = user::Entity::find()
+            .filter(user::Column::Email.eq(email.as_str()))
+            .filter(user::Column::Id.ne(user_id))
+            .one(db)
+            .await?;
+        if taken.is_some() {
+            return Err(AuthError::DuplicateEmail);
+        }
+    }
+    let updated = user::Entity::update_many()
+        .filter(user::Column::Id.eq(user_id))
+        .col_expr(user::Column::Email, Expr::value(email.clone()))
+        .exec(db)
+        .await
+        .map_err(|e| match e.sql_err() {
+            Some(sea_orm::SqlErr::UniqueConstraintViolation(_)) => AuthError::DuplicateEmail,
+            _ => AuthError::Db(e),
+        })?;
+    if updated.rows_affected == 0 {
+        return Err(AuthError::NoSuchUser);
+    }
+    crate::resets::revoke_outstanding(db, user_id).await?;
+    Ok(email)
+}
+
 /// Create a fully privileged administrator. There are deliberately no default credentials.
 pub async fn create_admin_user(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     username: &str,
     password: &str,
 ) -> Result<(), AuthError> {
@@ -152,7 +208,7 @@ pub async fn create_admin_user(
 /// bypasses the per-model grants inside it. Non-superusers can do nothing until
 /// granted permissions (see [`crate::permissions::grant`]).
 pub async fn create_user(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     username: &str,
     password: &str,
     is_superuser: bool,
@@ -191,4 +247,31 @@ pub fn hash_token(token: &str) -> String {
         let _ = write!(s, "{b:02x}");
         s
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_have_one_stored_form() {
+        assert_eq!(normalize_email(" Ann.B+x@Example.COM ").unwrap(), "ann.b+x@example.com");
+        let long = format!("{}@example.com", "a".repeat(MAX_EMAIL_LEN));
+        for bad in [
+            "",
+            " ",
+            "ann",
+            "ann@",
+            "@example.com",
+            "a b@example.com",
+            "ann@example.com\r\nBcc: x@y.test",
+            "Ann <ann@example.com>",
+            "a@example.com,b@example.com",
+            "\u{e9}@example.com",
+            "a\0@example.com",
+            &long,
+        ] {
+            assert!(matches!(normalize_email(bad), Err(AuthError::Invalid(_))), "{bad:?}");
+        }
+    }
 }

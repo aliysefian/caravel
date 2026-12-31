@@ -14,7 +14,7 @@ use utoipa_swagger_ui::{Config, SwaggerUi};
 
 use crate::session::{AdminAuditSink, CompositeAuthenticator, SessionAuthenticator};
 use crate::tokens::BearerAuthenticator;
-use crate::{AdminConfig, api, assets};
+use crate::{AccountsError, AdminAccounts, AdminConfig, api, assets};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -52,6 +52,27 @@ pub struct AdminSite {
     models: Vec<Arc<dyn ModelAdapter>>,
     config: AdminConfig,
     media: Option<Arc<dyn Storage>>,
+    limits: Limits,
+}
+
+/// One budget each for the admin and the public sign-in pages together ([`AdminSite::accounts`]).
+#[derive(Clone)]
+struct Limits {
+    ip: Arc<dyn RateLimit>,
+    user: Arc<dyn RateLimit>,
+    token: Arc<dyn RateLimit>,
+    reset: Arc<dyn RateLimit>,
+}
+
+impl Limits {
+    fn new(c: &AdminConfig) -> Self {
+        Self {
+            ip: limiter(c, "login:ip", c.login_attempts_per_ip),
+            user: limiter(c, "login:user", c.login_attempts_per_user),
+            token: limiter(c, "token", c.login_attempts_per_ip),
+            reset: limiter(c, "reset", c.login_attempts_per_ip),
+        }
+    }
 }
 
 /// Read-only model information used by project tooling such as `makemigrations`.
@@ -85,7 +106,8 @@ pub type AdminState = Arc<Inner>;
 
 impl AdminSite {
     pub fn new(db: DatabaseConnection, config: AdminConfig) -> Self {
-        Self { db, models: vec![], config, media: None }
+        let limits = Limits::new(&config);
+        Self { db, models: vec![], config, media: None, limits }
     }
 
     /// Where uploaded files are kept, for models with `#[admin(file)]` or `#[admin(image)]` fields. Give the REST
@@ -143,6 +165,27 @@ impl AdminSite {
         CompositeAuthenticator::new(session, bearer)
     }
 
+    /// The admin's accounts for public sign-in pages (`caravel_web::AccountPages`): the same sessions, the same limits
+    /// and the same audit log as the admin's own login. Fails unless
+    /// [`session_cookie_path`](AdminConfig::session_cookie_path) is `/`, because the pages would not see the session.
+    pub fn accounts(&self) -> Result<AdminAccounts, AccountsError> {
+        AdminAccounts::new(self.state())
+    }
+
+    fn state(&self) -> AdminState {
+        let limits = self.limits.clone();
+        Arc::new(Inner {
+            ip_limiter: limits.ip,
+            user_limiter: limits.user,
+            token_limiter: limits.token,
+            reset_limiter: limits.reset,
+            media: self.media.clone(),
+            db: self.db.clone(),
+            models: self.models.clone(),
+            config: self.config.clone(),
+        })
+    }
+
     /// Audit sink writing to the admin's audit log.
     pub fn audit_sink(&self) -> AdminAuditSink {
         AdminAuditSink { db: self.db.clone() }
@@ -162,17 +205,7 @@ impl AdminSite {
     /// Use this to mount additional API trees under the admin's protection, e.g. the
     /// jobs dashboard: `site.merge_api(caravel_tasks::jobs::router(&config, schedules))`.
     pub fn merge_api(self, extra: Router<AdminState>) -> Router {
-        let c = &self.config;
-        let state: AdminState = Arc::new(Inner {
-            ip_limiter: limiter(c, "login:ip", c.login_attempts_per_ip),
-            user_limiter: limiter(c, "login:user", c.login_attempts_per_user),
-            token_limiter: limiter(c, "token", c.login_attempts_per_ip),
-            reset_limiter: limiter(c, "reset", c.login_attempts_per_ip),
-            media: self.media,
-            db: self.db,
-            models: self.models,
-            config: self.config,
-        });
+        let state = self.state();
         let router = Router::new()
             .nest("/admin/api", api::router())
             .route("/admin", get(assets::redirect_to_slash))

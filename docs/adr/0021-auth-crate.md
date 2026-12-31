@@ -79,6 +79,8 @@ A superuser or the CLI issues a single-use reset link (hashed token, 1-hour expi
 revokes other sessions and is audited. Delivery is out of band until M5's email backend exists (M5-05), at which point
 self-service "forgot password" becomes a thin layer over the same tokens.
 
+*Built 2026-12-31 (M5-13):* see [ADR-0029](0029-accounts-on-public-pages.md).
+
 ## Alternatives considered
 
 * **Keep everything in `caravel-admin`.** Rejected: forces the admin crate on every application with login and breaks

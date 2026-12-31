@@ -9,11 +9,13 @@ Base path: `/admin/api`. All bodies are JSON; requests with a body must send `Co
 
 | Method & path | Body / headers | Response |
 |---|---|---|
-| `POST /login` | `{"username","password"}` | `200 {"user":{"username"},"csrf_token"}` + `Set-Cookie: caravel_admin_session=…; Path=/admin; HttpOnly; SameSite=Strict[; Secure]`. `401` on failure (same body for unknown user, inactive user and wrong password). `429` + `Retry-After` when rate-limited. `403` if `Origin` is present and not trusted. |
+| `POST /login` | `{"username","password"}` | `200 {"user":{"username"},"csrf_token"}` + `Set-Cookie: caravel_admin_session=…; Path=/admin; HttpOnly; SameSite=Lax[; Secure]`. `401` on failure (same body for unknown user, inactive user and wrong password). `429` + `Retry-After` when rate-limited. `403` if `Origin` is present and not trusted. |
 | | | `202 {"totp_required":true,"challenge","expires_in"}` when the password is right and the account has [two-factor login](#two-factor-login): nobody is signed in yet, no cookie is set |
 | `POST /login/totp` | `{"challenge","code"}` or `{"challenge","recovery_code"}` | `200` with the same body and cookie as `POST /login`. `401`: the challenge is unknown, expired or used, or the account changed; sign in again. `403`: the code is wrong or was used before; the challenge stays usable. `429` + `Retry-After` when rate-limited |
-| `POST /logout` | session cookie + `X-CSRF-Token` | `204`, clears the cookie, deletes the session server-side |
+| `POST /logout` | session cookie + `X-CSRF-Token` | `204`, clears the cookie, deletes the session server-side. Also for accounts without `is_staff` |
 | `GET /session` | session cookie | `200 {"user","csrf_token","permissions":{"is_superuser","models":{slug:[actions]}}}` |
+
+Applications can offer the same sign-in and sign-out as HTML pages for every account: [web.md](web.md#sign-in-sign-out-and-forgotten-passwords).
 
 Every other endpoint requires the session cookie (**401** otherwise) **and** a staff account (**403** otherwise: a
 valid session belonging to a non-staff account cannot reach `/admin/` at all — ADR-0021). Every non-GET request
@@ -26,15 +28,20 @@ additionally requires `X-CSRF-Token: <csrf_token>` (**403** otherwise) and, if t
 `PUT /account/password` accepts `{ "current_password": "...", "new_password": "..." }` with `If-Match`
 and `X-CSRF-Token`. The old password is checked server-side; the new one follows the same policy as
 `createsuperuser`. A successful change returns **204** and revokes other sessions on that account.
+`PUT /account/email` accepts `{ "current_password": "...", "email": "..." }` (`null` removes the address), also with `If-Match` and
+`X-CSRF-Token`, and returns **204**. It needs the password because reset links are mailed there.
+
+An address is optional, belongs to one account (**400** when it is taken) and is stored in lower case. It is not verified. Changing
+it, or the password, ends the account's outstanding reset links.
 
 Only superusers may manage other accounts:
 
 | Method & path | Body / headers | Response |
 |---|---|---|
-| `GET /users` | session | `{"results":[{id,username,is_active,is_staff,is_superuser,totp_enabled,created_at,grants: [{model,action}]}]}` |
-| `POST /users` | `{username,password}` + CSRF | **201**, staff account (may sign in to `/admin/`) with no grants |
+| `GET /users` | session | `{"results":[{id,username,email,is_active,is_staff,is_superuser,totp_enabled,created_at,grants: [{model,action}]}]}` |
+| `POST /users` | `{username,password,email?}` + CSRF | **201**, staff account (may sign in to `/admin/`) with no grants |
 | `GET /users/{id}` | session | account + current `ETag`; **404** when missing |
-| `PUT /users/{id}` | `{is_active,grants:[{model,action}]}` + CSRF + `If-Match` | **200** + new `ETag`; replaces grants atomically, rejects unknown model/action |
+| `PUT /users/{id}` | `{is_active,grants:[{model,action}],email?}` + CSRF + `If-Match` | **200** + new `ETag`; replaces grants atomically, rejects unknown model/action. Without `email` the address stays; `null` removes it |
 | `PUT /users/{id}/password` | `{new_password}` + CSRF + `If-Match` | **204**, revokes the target's sessions |
 | `DELETE /users/{id}/totp` | CSRF + `If-Match` (the account's `ETag`) | **204**, removes the target's two-factor login and revokes its sessions; **404** when it has none, **400** for your own account |
 
@@ -75,12 +82,16 @@ expires one hour after issuance (server-fixed), and it is redeemed exactly once.
 | `POST /password-resets` | `{"username"}` + CSRF, superuser session | **201** `{"id","token","user_id","username","created_at","expires_at"}` — the plaintext exists exactly once, here; **400** for an unknown or inactive owner (one generic body either way); **429** + `Retry-After` when rate-limited |
 | `POST /reset-password` | `{"token","new_password"}` — public: no session, no CSRF, no `If-Match` | **204**; one generic **400** for invalid, expired, already-used and forged tokens (not an account-existence oracle); **429** + `Retry-After` when rate-limited; **403** on a cross-origin `Origin` |
 
-Issuance supersedes the account's outstanding tokens. The exchange checks the new password against the same policy as
+Issuance here supersedes the account's outstanding tokens. The exchange checks the new password against the same policy as
 `createsuperuser` **before** consuming the token (a rejected password does not burn it), then replaces the password and
 destroys every session of the account — in the same transaction as the `password_reset` audit row (detail
 `{"via":"reset_token"}` distinguishes it from a superuser's direct reset). The exchange deliberately does not check
 `is_active`: a token issued while the account was active stays redeemable after deactivation (the account still cannot
-sign in). The token is not emailed: accounts have no email address.
+sign in).
+
+These endpoints mail nothing. An application with [public account pages](web.md#sign-in-sign-out-and-forgotten-passwords) and a mail
+server lets people ask for a link themselves; such a request is audited as `reset_token_requested` and does not end earlier links.
+A changed address is audited as `email_changed` with the old and the new one.
 
 ## Groups
 

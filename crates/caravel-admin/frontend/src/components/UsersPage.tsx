@@ -22,9 +22,10 @@ export function UsersPage({ models, currentUser }: { models: ModelMeta[]; curren
   const [error, setError] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [email, setEmail] = useState('')
   const create = useMutation({
-    mutationFn: () => api.createUser(username, password),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['users'] }); setCreating(false); setUsername(''); setPassword(''); setError('') },
+    mutationFn: () => api.createUser(username, password, email.trim() || null),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['users'] }); setCreating(false); setUsername(''); setPassword(''); setEmail(''); setError('') },
     onError: (e: Error) => setError(e.message),
   })
 
@@ -56,6 +57,8 @@ export function UsersPage({ models, currentUser }: { models: ModelMeta[]; curren
           <form onSubmit={(e: FormEvent) => { e.preventDefault(); create.mutate() }} className="grid gap-4">
             <div className="grid gap-2"><Label htmlFor="new-username">Username</Label><Input id="new-username" value={username} onChange={(e) => setUsername(e.target.value)} required /></div>
             <div className="grid gap-2"><Label htmlFor="new-password">Password</Label><Input id="new-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></div>
+            <div className="grid gap-2"><Label htmlFor="new-email">Email (optional)</Label><Input id="new-email" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} aria-describedby="new-email-help" />
+              <p id="new-email-help" className="text-muted-foreground text-sm">Password reset links are mailed here.</p></div>
             {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
             <Button type="submit" disabled={create.isPending}>Create user</Button>
           </form>
@@ -79,7 +82,7 @@ function ManageUser({ id, models, currentUser, onClose, onSaved }: {
   const save = useMutation({
     mutationFn: async () => {
       if (!query.data || !u) return
-      await api.updateUser(id, { is_active: u.is_active, grants: u.grants }, query.data.etag)
+      await api.updateUser(id, { is_active: u.is_active, grants: u.grants, email: u.email?.trim() || null }, query.data.etag)
     },
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['user', id] }); onSaved(); onClose() },
     onError: (e: Error) => setError(e.message),
@@ -107,6 +110,9 @@ function ManageUser({ id, models, currentUser, onClose, onSaved }: {
       {u && <div className="grid gap-5">
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={u.is_active}
           disabled={u.username === currentUser} onChange={(e) => setDraft({ ...u, is_active: e.target.checked })} /> Active</label>
+        <div className="grid gap-2"><Label htmlFor="user-email">Email</Label>
+          <Input id="user-email" type="email" autoComplete="off" value={u.email ?? ''} onChange={(e) => setDraft({ ...u, email: e.target.value })} aria-describedby="user-email-help" />
+          <p id="user-email-help" className="text-muted-foreground text-sm">Password reset links are mailed here. Whoever reads this mailbox can take over the account.</p></div>
         {!u.is_superuser && <fieldset className="grid gap-3"><legend className="text-sm font-semibold">Model permissions</legend>
           {models.map((m) => <fieldset key={m.slug} className="border-t pt-2"><legend className="mb-2 text-sm font-medium">{m.verbose_name_plural}</legend>
             <div className="flex flex-wrap gap-3">{actions.map((a) => <label key={a} className="flex items-center gap-1 text-sm capitalize">
@@ -114,7 +120,7 @@ function ManageUser({ id, models, currentUser, onClose, onSaved }: {
                 onChange={(e) => toggle(m.slug, a, e.target.checked)} />{a}</label>)}</div></fieldset>)}
         </fieldset>}
         {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
-        <Button onClick={() => save.mutate()} disabled={save.isPending}>Save permissions</Button>
+        <Button onClick={() => save.mutate()} disabled={save.isPending}>Save account</Button>
         <form className="grid gap-2 border-t pt-4" onSubmit={(e) => { e.preventDefault(); reset.mutate() }}>
           <Label htmlFor="reset-password">Reset password</Label>
           <Input id="reset-password" type="password" autoComplete="new-password" value={password}

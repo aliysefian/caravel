@@ -37,9 +37,11 @@ impl Authed {
     }
 }
 
+/// `SameSite=Lax` (ADR-0029): the browser sends the cookie when a link on another site leads here, but not with what
+/// another site embeds or posts. No `GET` route changes anything, and every other method needs the CSRF token.
 pub(crate) fn set_cookie(token: &str, cfg: &AdminConfig) -> String {
     format!(
-        "{COOKIE_NAME}={token}; Path={}; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        "{COOKIE_NAME}={token}; Path={}; HttpOnly; SameSite=Lax; Max-Age={}{}",
         cfg.session_cookie_path,
         cfg.session_max_age.as_secs(),
         if cfg.secure_cookies { "; Secure" } else { "" }
@@ -48,13 +50,13 @@ pub(crate) fn set_cookie(token: &str, cfg: &AdminConfig) -> String {
 
 pub(crate) fn clear_cookie(cfg: &AdminConfig) -> String {
     format!(
-        "{COOKIE_NAME}=; Path={}; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        "{COOKIE_NAME}=; Path={}; HttpOnly; SameSite=Lax; Max-Age=0{}",
         cfg.session_cookie_path,
         if cfg.secure_cookies { "; Secure" } else { "" }
     )
 }
 
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -108,6 +110,17 @@ impl FromRequestParts<AdminState> for Authed {
             return Err(ApiError::Forbidden("This account cannot access the admin."));
         }
         Ok(authed)
+    }
+}
+
+/// A valid session of any account, staff or not, for what everyone may do with their own session: end it.
+pub(crate) struct SignedIn(pub(crate) Authed);
+
+impl FromRequestParts<AdminState> for SignedIn {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, ApiError> {
+        authenticate(&state.db, &state.config, parts).await.map(Self)
     }
 }
 

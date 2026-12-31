@@ -16,6 +16,8 @@ pub enum TemplateError {
     NotUtf8(String),
     #[error("{0}")]
     Syntax(String),
+    #[error("template {0:?} is needed and does not exist")]
+    Missing(&'static str),
     #[error("cannot read template {name:?} from disk: {reason}")]
     Read { name: String, reason: String },
     #[error("reading templates from disk is only available in debug builds")]
@@ -131,6 +133,10 @@ impl Templates {
             add_static(&mut env, files);
         }
         Ok(env)
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.0.env.get_template(name).is_ok()
     }
 
     pub(crate) fn render(&self, name: &str, context: Value) -> Result<String, RenderFailed> {

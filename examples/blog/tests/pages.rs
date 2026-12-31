@@ -547,7 +547,7 @@ async fn the_reload_setting_serves_the_files_on_disk() {
     let mut app = TestApp::new().await;
     app.add_post("Hello", "World", true).await;
     let settings = blog::settings::BlogSettings::loader().environment([("BLOG_RELOAD_TEMPLATES", "true")]);
-    app.router = blog::router(app.db.clone(), AdminConfig::default(), &settings.load().unwrap());
+    app.router = blog::router(app.db.clone(), AdminConfig::default(), &settings.load().unwrap(), None);
     let r = app.get("/", None).await;
     assert_page(&r, StatusCode::OK);
     assert!(r.html().contains("Hello"));

@@ -73,7 +73,7 @@ minor version.
 ### The session cookie must reach the API
 The admin cookie is `Path=/admin`. A REST API at `/api/v1` would never receive it. `AdminConfig::session_cookie_path` (default
 `/admin`, unchanged) lets an application widen it; the blog example sets `/`. Cost: the cookie is now sent to every route of the
-application (still `HttpOnly`, `SameSite=Strict`, `Secure` when configured; CSRF is enforced on the REST routes by the same
+application (still `HttpOnly`, `SameSite=Lax` since ADR-0029, `Secure` when configured; CSRF is enforced on the REST routes by the same
 authenticator). This is the one place where adding REST changes an admin-visible attribute, and it is opt-in per application.
 
 ### Docs

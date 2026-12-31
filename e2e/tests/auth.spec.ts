@@ -29,12 +29,12 @@ test.describe('authentication', () => {
     expect(res.status()).toBe(401)
   })
 
-  test('session cookie is HttpOnly and SameSite=Strict', async ({ page, context }) => {
+  test('session cookie is HttpOnly and SameSite=Lax', async ({ page, context }) => {
     await login(page)
     const cookies = await context.cookies()
     const c = cookies.find((x) => x.name === 'caravel_admin_session')!
     expect(c.httpOnly).toBe(true)
-    expect(c.sameSite).toBe('Strict')
+    expect(c.sameSite).toBe('Lax')
     expect(PASSWORD).not.toContain(c.value)
   })
 })

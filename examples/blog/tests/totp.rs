@@ -376,7 +376,7 @@ async fn login_takes_two_steps_only_for_enrolled_accounts() {
     assert_eq!(second.status, StatusCode::OK, "{:?}", second.body);
     assert_eq!(second.body["user"], json!({"username": "admin"}));
     let cookie = second.headers[header::SET_COOKIE].to_str().unwrap();
-    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"), "{cookie}");
+    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"), "{cookie}");
     let s = session_of(&second);
     assert_eq!(app.get(ACCOUNT, Some(&s)).await.status, StatusCode::OK);
     assert_eq!(app.post("/admin/api/logout", json!({}), Some(&s)).await.status, StatusCode::NO_CONTENT);
@@ -439,7 +439,7 @@ async fn a_code_works_once() {
 /// Two instances: separate routers, connection pools and in-memory limiters on one database.
 async fn second_instance(app: &TestApp) -> Router {
     let db = caravel_orm::connect(&app.t.url).await.unwrap();
-    blog::router(db, roomy(), &Default::default())
+    blog::router(db, roomy(), &Default::default(), None)
 }
 
 #[tokio::test]
@@ -775,7 +775,7 @@ async fn the_budget_for_codes_is_shared_through_redis() {
     let app = TestApp::with_config(config.clone()).await;
     let e = enable(&app, &app.login().await).await;
     let db = caravel_orm::connect(&app.t.url).await.unwrap();
-    let other = blog::router(db, config, &Default::default());
+    let other = blog::router(db, config, &Default::default(), None);
 
     let body = json!({
         "challenge": password_step(&app, "admin", "10.3.0.1:1").await,

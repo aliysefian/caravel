@@ -39,6 +39,10 @@ impl Web {
         Self(Arc::new(Inner { templates, authenticator, trusted_origins }))
     }
 
+    pub(crate) fn templates(&self) -> &Templates {
+        &self.0.templates
+    }
+
     /// Who is asking? Fails if the authenticator refuses the request, or if an anonymous state-changing request
     /// comes from another site.
     pub(crate) async fn visitor(&self, parts: &Parts) -> Result<Visitor, PageError> {
@@ -165,11 +169,19 @@ impl IntoResponse for Page {
 /// resolve to another site (`//host`, `/\host`, a scheme, control characters) is a 400, so a target taken from the
 /// request cannot become an open redirect.
 pub fn see_other(path: &str) -> Result<Response, PageError> {
+    if is_local_path(path) {
+        Ok(Redirect::to(path).into_response())
+    } else {
+        Err(PageError::new(StatusCode::BAD_REQUEST))
+    }
+}
+
+/// Whether a browser resolves `path` on this site, whatever it contains.
+pub(crate) fn is_local_path(path: &str) -> bool {
     let mut bytes = path.bytes();
-    let local = bytes.next() == Some(b'/')
+    bytes.next() == Some(b'/')
         && !matches!(bytes.next(), Some(b'/' | b'\\'))
-        && path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\');
-    if local { Ok(Redirect::to(path).into_response()) } else { Err(PageError::new(StatusCode::BAD_REQUEST)) }
+        && path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
 }
 
 #[cfg(test)]

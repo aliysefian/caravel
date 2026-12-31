@@ -141,7 +141,7 @@ async fn partial_state_resumes_without_data_loss_and_existing_admins_stay_superu
     // Simulate a deployment from before permissions existed: only the first admin
     // migration applied, one account created with the old schema.
     Migrator::up(db, Some(1)).await.unwrap();
-    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 10);
+    assert_eq!(Migrator::get_pending_migrations(db).await.unwrap().len(), 11);
     db.execute_unprepared(
         "INSERT INTO admin_users (username, password_hash, is_active, created_at) VALUES ('old','h',TRUE,0)",
     )
@@ -159,6 +159,8 @@ async fn partial_state_resumes_without_data_loss_and_existing_admins_stay_superu
         users[0].is_staff,
         "pre-existing administrators must not be locked out by the staff flag (ADR-0021)"
     );
+
+    assert_eq!(users[0].email, None);
 
     for table in ["admin_permissions", "admin_audit_log"] {
         db.execute_unprepared(&format!("SELECT 1 FROM {table} LIMIT 1")).await.unwrap();

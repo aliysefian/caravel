@@ -67,8 +67,8 @@ ViewSets and actions produce JSON only. A function-based view that returns somet
 Both controls are opt-in. Supply full origins (scheme, host, optional port), not a wildcard, in
 `RestConfig::cors_origins`. Only those origins receive CORS response headers; preflights allow the
 registered HTTP methods plus `Content-Type`, `If-Match` and `X-CSRF-Token`. Credentials remain
-subject to the authenticator's CSRF/Origin checks. The admin session cookie uses `SameSite=Strict`,
-so cross-site cookie authentication is not enabled by this CORS setting.
+subject to the authenticator's CSRF/Origin checks. The admin session cookie uses `SameSite=Lax`, which browsers
+do not send with another site's scripts, so cross-site cookie authentication is not enabled by this CORS setting.
 
 ```rust
 use std::{sync::Arc, time::Duration};
